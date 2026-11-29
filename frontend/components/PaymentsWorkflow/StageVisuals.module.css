@@ -15,7 +15,7 @@
 }
 
 .factLabel {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   color: var(--pw-muted);
@@ -41,7 +41,7 @@
   align-items: center;
   gap: 6px;
   overflow-x: auto;   /* scroll rather than squeeze nodes until labels collide */
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--pw-card-border);
   box-shadow: var(--pw-card-shadow);
   border-radius: var(--pw-radius);
@@ -54,7 +54,7 @@
   gap: 2px;
   flex: 1 0 auto;
   min-width: 104px;   /* fits "PAY-" + 8 hex chars at 12px without breaking mid-token */
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-radius: 6px;
   border: 1px solid var(--pw-border);
   background: var(--pw-bg);
@@ -109,10 +109,10 @@
 
 .deltaChip {
   margin-left: 8px;
-  padding: 4px 10px;
+  padding: 4px 8px;
   border-radius: 12px;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .deltaShort {
@@ -157,7 +157,7 @@
 }
 
 .clock {
-  padding: 12px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--pw-border-light);
   border-radius: var(--pw-radius);
   background: var(--pw-surface);
@@ -207,7 +207,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 12px;
   color: var(--pw-muted);
 }
@@ -253,7 +253,7 @@
   background: var(--pw-accent-light);
   color: var(--pw-accent);
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .partyId {
@@ -266,7 +266,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   color: var(--pw-muted);
@@ -279,7 +279,7 @@
   border-radius: 8px;
   background: var(--pw-surface);
   border: 1px solid var(--pw-border);
-  font-size: 10px;
+  font-size: 12px;
   text-transform: none;
   letter-spacing: 0;
 }
@@ -332,7 +332,7 @@
 .flowAmount {
   font-size: 16px;
   line-height: 24px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .flowArrow {
@@ -353,7 +353,7 @@
 }
 
 .flowRail {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--pw-muted);
 }
@@ -383,7 +383,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 12px;
   line-height: 16px;
   color: var(--pw-muted);
@@ -412,7 +412,7 @@
 }
 
 .envelopeChip {
-  padding: 2px 10px;
+  padding: 2px 8px;
   border: 1px dashed var(--pw-border);
   border-radius: 12px;
   font-size: 12px;
@@ -437,7 +437,7 @@
 }
 
 .stateChip {
-  padding: 2px 10px;
+  padding: 2px 8px;
   border: 1px dashed var(--pw-border);
   border-radius: 4px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -528,7 +528,7 @@
 .trackOptional {
   font-family: inherit;
   font-weight: 400;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pw-muted);
 }
 
@@ -567,7 +567,7 @@
 .bianDomainChip {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  padding: 4px 8px;
   border-radius: 999px;
   border: 1px solid #00A35C;
   background: #E3FCF7;
@@ -593,8 +593,11 @@
   gap: 8px;
   margin-bottom: 8px;
   font-size: 12px;
-  line-height: 20px;
+  line-height: 16px;
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--pw-muted);
 }
 
 .cardTag {
@@ -602,7 +605,7 @@
   border: 1px solid var(--pw-border);
   border-radius: 6px;
   background: var(--pw-surface);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--pw-muted);
 }
@@ -625,8 +628,8 @@
 .verdict {
   padding: 1px 8px;
   border-radius: 10px;
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .verdictGood { background: #e3fcf7; color: #00684a; }
@@ -642,7 +645,7 @@
   line-height: 22px;
 }
 
-.gateMark { width: 14px; flex: none; font-weight: 700; }
+.gateMark { width: 14px; flex: none; font-weight: 600; }
 .markPass { color: #00684a; }
 .markWarn { color: #8b5a00; }
 .markFail { color: #970606; }
@@ -650,7 +653,7 @@
 
 .gateMode {
   margin-left: auto;
-  font-size: 10px;
+  font-size: 12px;
   letter-spacing: .04em;
   color: var(--pw-faint);
 }
@@ -676,7 +679,7 @@
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 .tile {
@@ -689,9 +692,9 @@
 .tileOn { border: 1px solid #00684a; color: var(--pw-text); background: var(--pw-bg); }
 .tileOnWarn { border-color: #8b5a00; }
 .tileOnBad { border-color: #970606; }
-.tileName { font-size: 12px; font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tileName { font-size: 12px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .tileRule { margin-top: 2px; font-size: 12px; line-height: 18px; }
-.tileNext { margin-top: 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.tileNext { margin-top: 4px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
 
 .chipRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .chip {

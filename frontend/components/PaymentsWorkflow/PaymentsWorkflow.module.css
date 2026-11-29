@@ -17,13 +17,18 @@
   --pw-text: #1c2d38;           /* gray.dark3 — primary text */
   --pw-muted: #3d4f58;          /* gray.dark2 — secondary text */
   --pw-danger: #b4502b;         /* red.dark2 — inline error text */
-  --pw-faint: #889397;          /* gray.base — meta / timestamps */
+  --pw-faint: #5c6c75;          /* gray.dark1 — meta / timestamps; gray.base (#889397) failed WCAG 4.5:1 */
   --pw-accent: #00684a;         /* green.dark2 — brand / primary actions */
   --pw-accent-light: #c0fae6;   /* green.light2 — active tint (was light3, too pale to read) */
   --pw-tray: #f1f4f3;           /* page tray the white cards sit on */
   --pw-card-border: #c9d1cf;    /* visible card edge, darker than the hairline */
   --pw-card-shadow: 0 1px 2px rgba(6, 22, 33, 0.08);
   --pw-surface: #f9fbfa;        /* gray.light3 — subtle in-card fill */
+  /* Callout roles (see .stageIntro): information vs action-needed. */
+  --pw-info-bar: #889397;       /* gray.base — decorative bar only, never text */
+  --pw-action-bar: #944f01;     /* yellow.dark2 */
+  --pw-action-border: #ffec9e;  /* yellow.light2 */
+  --pw-action-bg: #fef7db;      /* yellow.light3 */
   --pw-radius: 12px;            /* borderRadius.300 — cards */
   --pw-shadow: 0 1px 2px rgba(16,36,43,.06), 0 4px 16px rgba(16,36,43,.06);  /* panel elevation */
   --pw-shadow-card: 0 1px 2px rgba(16,36,43,.05);                            /* nested section-card elevation */
@@ -115,7 +120,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 20px;
+  padding: 16px 20px;
   border-bottom: 1px solid var(--pw-border-light);
   background: var(--pw-surface);
 }
@@ -147,9 +152,11 @@
 
 .panelHeadRight {
   display: flex;
+  flex-wrap: wrap;           /* five controls overflowed narrow screens when forced onto one line */
+  justify-content: flex-end;
   align-items: center;
   gap: 12px;
-  flex: none;
+  flex: 0 1 auto;
 }
 
 /* The Generate Incoming Wire modal (GenerateIncomingWireModal.js). */
@@ -423,10 +430,10 @@
   align-items: center;
   height: 16px;
   margin-right: 6px;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 4px;
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.06em;
   line-height: 16px;
   vertical-align: 2px;
@@ -528,8 +535,9 @@
   outline-offset: 1px;
 }
 
+/* .45 dropped label contrast below WCAG 4.5:1; .7 still reads as "not yet" without failing. */
 .miniNodeDimmed {
-  opacity: .45;
+  opacity: .7;
 }
 
 .miniNodeActive {
@@ -546,7 +554,7 @@
   justify-content: center;
   flex: none;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   border: 1px solid transparent;
 }
@@ -577,7 +585,7 @@
 }
 
 .miniLabel {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
   font-weight: 600;
   max-width: 92px;
@@ -606,21 +614,22 @@
   white-space: nowrap;
 }
 
-/* Sits level with the 24px circle's centre (6px node padding + 12px). */
+/* Sits level with the 24px circle's centre (6px node padding + 12px), snapped to the
+   spacing scale — 16px puts the 2px line within 1px of centre. */
 .miniConnector {
   flex: 1 1 12px;
   min-width: 12px;
   height: 2px;
   background: var(--pw-border);
-  margin-top: 18px;
+  margin-top: 16px;
 }
 
 .miniConnectorDone {
   background: #00684a;   /* green.dark2 */
 }
 
+/* No margin: both parents (.stagePane, .reconTieOut) are flex columns that space it via gap. */
 .failedBanner {
-  margin: 4px 0 12px;
   padding: 8px 12px;
   border: 1px solid #970606;   /* red.dark2 */
   border-radius: 6px;
@@ -646,7 +655,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 /* Top-right of the stage header: BIAN service domains, then the payment ID. */
@@ -658,6 +667,7 @@
 }
 
 .stagePaneLabel {
+  margin: 0;
   font-size: 16px;
   font-weight: 600;
   line-height: 24px;
@@ -666,7 +676,6 @@
 .stagePaneMeta {
   font-size: 12px;
   color: var(--pw-faint);
-  margin-left: auto;
 }
 
 .outcomeLine {
@@ -675,16 +684,17 @@
   color: var(--pw-text);
 }
 
-/* Main column and MongoDB rail. The lens sets the split; the rail drops below on narrow
-   screens. In the business lens the rail is a one-line strip, so it spans the full width. */
+/* Main column and MongoDB rail. Fixed 60/40 split in both detailed lenses — the technical
+   lens used to give the rail 60%, which squeezed chains, legs and ISO rows into 40%. In the
+   business lens the rail is a one-line strip, so it spans the full width. */
 .paneLayout {
   display: grid;
-  gap: 20px;
+  gap: 16px;
   align-items: start;
 }
 
-.lens_both { grid-template-columns: minmax(0, 58fr) minmax(0, 42fr); }
-.lens_technical { grid-template-columns: minmax(0, 40fr) minmax(0, 60fr); }
+.lens_both,
+.lens_technical { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 .lens_business { grid-template-columns: minmax(0, 1fr); }
 
 .paneMain,
@@ -696,9 +706,26 @@
   min-width: 0;
 }
 
-@media (max-width: 1100px) {
+/* The rail stays in view while the (usually longer) main column scrolls, and scrolls on its
+   own when its documents are taller than the viewport. */
+.lens_both .paneRail,
+.lens_technical .paneRail {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+/* LG Desktop breakpoint (1024): below it the rail drops under the main column. */
+@media (max-width: 1023px) {
   .lens_both,
   .lens_technical { grid-template-columns: minmax(0, 1fr); }
+  .lens_both .paneRail,
+  .lens_technical .paneRail {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
 }
 
 .nextActionChip {
@@ -717,7 +744,7 @@
 .groupPanelHead {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   margin-bottom: 12px;
 }
 
@@ -742,7 +769,7 @@
 .detailColumns {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 24px;
+  gap: 16px;
   align-items: start;
 }
 
@@ -752,7 +779,7 @@
 
 .detailBlockTitle {
   font-size: 12px;
-  line-height: 20px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--pw-muted);
   text-transform: uppercase;
@@ -760,15 +787,18 @@
   margin-bottom: 8px;
 }
 
-/* ── stage intro callout (what a stage does) ── */
+/* ── stage intro callout (what a stage does) ──
+   Callout roles, so the bar colour carries meaning:
+     information  → gray bar   (.stageIntro, .dualApprovalCallout)
+     action needed → yellow bar (.stepUpCallout, .resolveCallout)
+     AI analysis   → green bar  (.agentBlock) */
 .stageIntro {
   border: 1px solid var(--pw-card-border);
-  border-left: 3px solid var(--pw-accent);
+  border-left: 3px solid var(--pw-info-bar);
   border-radius: var(--pw-radius);
   background: var(--pw-bg);
   box-shadow: var(--pw-card-shadow);
   padding: 12px 16px;
-  margin-bottom: 20px;
 }
 
 .stageIntroLabel {
@@ -798,13 +828,13 @@
 .initBody {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .initDetails {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 20px;
+  gap: 16px;
   align-items: stretch;
 }
 
@@ -838,16 +868,16 @@
 }
 
 .stageNote {
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 12px;
   line-height: 18px;
   color: var(--pw-muted);
 }
 
-/* Dual-approval rule (stage 2) — a green-accented callout, same treatment as stageIntro. */
+/* Dual-approval rule (stage 2) — information, same treatment as stageIntro. */
 .dualApprovalCallout {
   border: 1px solid var(--pw-border);
-  border-left: 3px solid var(--pw-accent);
+  border-left: 3px solid var(--pw-info-bar);
   border-radius: var(--pw-radius);
   background: var(--pw-surface);
   padding: 12px 16px;
@@ -861,11 +891,11 @@
    proceed, so it spans the full panel width and leads with an accent bar + icon. */
 .stepUpCallout {
   grid-column: 1 / -1;
-  border: 1px solid var(--pw-border);
-  border-left: 3px solid var(--pw-accent);
+  border: 1px solid var(--pw-action-border);
+  border-left: 3px solid var(--pw-action-bar);
   border-radius: var(--pw-radius);
-  background: var(--pw-accent-light);
-  padding: 16px 18px;
+  background: var(--pw-action-bg);
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -875,11 +905,11 @@
   align-items: center;
   gap: 8px;
   font-weight: 600;
-  font-size: 15px;
+  font-size: 16px;
   color: var(--pw-text);
 }
 .stepUpCallout .stepUpCalloutTitle svg {
-  color: var(--pw-accent);
+  color: var(--pw-action-bar);
 }
 /* FR-4.13 — the Approve / Decline row in the manual-review callout. */
 .resolveActions {
@@ -916,7 +946,8 @@
   grid-column: 1 / -1;
 }
 
-@media (max-width: 900px) {
+/* LG Desktop (1024): the stage 2/3 side-by-side grids stack below it. */
+@media (max-width: 1023px) {
   .stageTwoGrid,
   .stageThreeGrid {
     grid-template-columns: minmax(0, 1fr);
@@ -1127,10 +1158,10 @@
 
 .reconLegTag {
   color: var(--pw-muted);
-  font-weight: 700;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .reconLegDesc {
@@ -1141,7 +1172,7 @@
 
 /* The backend's verdict sentence for this leg, set apart from the static description. */
 .reconLegResult {
-  padding-left: 10px;
+  padding-left: 12px;
   border-left: 2px solid var(--pw-border);
   font-size: 13px;
   line-height: 20px;
@@ -1229,7 +1260,7 @@
 
 .checkPhaseLabel {
   font-size: 12px;
-  line-height: 20px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--pw-muted);
   text-transform: uppercase;
@@ -1241,8 +1272,8 @@
 .checkRow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 0;
+  gap: 12px;
+  padding: 8px 0;
   font-size: 13px;
   line-height: 20px;
   min-width: 0;
@@ -1271,7 +1302,7 @@
 }
 
 .checkMode {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pw-faint);
   flex: none;
 }
@@ -1283,7 +1314,7 @@
 .checkSummary {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--pw-border);
@@ -1318,7 +1349,7 @@
 }
 
 .checkSummaryChevron {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   color: var(--pw-muted);
   flex: none;
@@ -1608,7 +1639,7 @@
   align-items: center;
   gap: 4px;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 12px;
   font-size: 12px;
@@ -1677,7 +1708,7 @@
   border: 1px solid var(--pw-card-border);
   border-radius: var(--pw-radius);
   box-shadow: var(--pw-card-shadow);
-  padding: 16px 18px;
+  padding: 16px;
   background: var(--pw-bg);
 }
 .exceptionRowHead {
@@ -1746,12 +1777,12 @@
 .agentBlock {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   border: 1px solid var(--pw-border);
   border-left: 3px solid var(--pw-accent);
   border-radius: var(--pw-radius);
   background: var(--pw-accent-light);
-  padding: 14px 16px;
+  padding: 16px;
 }
 .agentBlockHead {
   display: flex;
@@ -1789,7 +1820,7 @@
   font-size: 13px;
   line-height: 20px;
   color: var(--pw-muted);
-  margin: 0 0 0 18px;
+  margin: 0 0 0 16px;
   padding: 0;
   list-style: disc;
 }
@@ -1808,14 +1839,14 @@
   color: var(--pw-muted);
 }
 .resolveCallout {
-  border: 1px solid var(--pw-border);
-  border-left: 3px solid var(--pw-accent);
+  border: 1px solid var(--pw-action-border);
+  border-left: 3px solid var(--pw-action-bar);
   border-radius: var(--pw-radius);
-  padding: 14px 16px;
-  background: var(--pw-surface);
+  padding: 16px;
+  background: var(--pw-action-bg);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .resolveCalloutTitle {
   display: flex;
@@ -1823,7 +1854,7 @@
   gap: 8px;
   font-size: 14px;
   font-weight: 600;
-  color: var(--pw-accent);
+  color: var(--pw-text);
 }
 .resolveField {
   display: flex;
@@ -1831,7 +1862,7 @@
   gap: 4px;
 }
 .resolveFieldLabel {
-  font-size: 11px;
+  font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--pw-faint);
@@ -1936,7 +1967,7 @@
   padding-top: 0;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--pw-border);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: .04em;
   text-transform: uppercase;
@@ -1980,7 +2011,8 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 700px) {
+/* LG Tablet (768): below it the enrichment table becomes a stacked list. */
+@media (max-width: 767px) {
   .enrichHead { display: none; }
   .enrichRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }

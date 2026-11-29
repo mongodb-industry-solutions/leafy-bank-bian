@@ -477,13 +477,14 @@ function gateChecksHeadline(checks) {
 }
 
 // Each entry: [label, value, tone]. tone "warn" marks a value that needs a second look.
+// Facts a stage's own visual already shows are left out (payment id → header, per-payment
+// limit → LimitGauge, FX rate → FxProvenance, fraud → FraudMeter, amounts → FundsFlow).
 function factsFor(stage, payment) {
   const d = stage.data;
   const ccy = payment?.currency;
   switch (stage.key) {
     case "initiation":
       return [
-        ["Payment", d?.paymentId],
         ["Rail", d?.rail],
         ["Amount", fmtAmount(d?.amount, d?.currency)],
         ["Charge bearer", d?.chargeBearer],
@@ -505,7 +506,6 @@ function factsFor(stage, payment) {
         ["Authentication", a?.method],
         ["Step-up", a ? yesNo(a.stepUp) : null],
         ["Segment", e?.segment],
-        ["Per-payment limit", e?.perPaymentLimit != null ? fmtAmount(e.perPaymentLimit, ccy) : null],
         ["Dual approval", e ? (e.dualApprovalRequired ? `Required · ${e.dualApprovalBy || "—"}` : "Not required") : null],
       ];
     }
@@ -515,7 +515,6 @@ function factsFor(stage, payment) {
       const failed = checks.filter((c) => c.result === "FAIL").length;
       return [
         ["Fields enriched", d?.enrichment?.resolved?.length],
-        ["FX rate", payment?.fxRate],
         ["Charges", payment?.fees?.length
           ? payment.fees.map((f) => `${fmtAmount(f.amount, f.currency)} ${f.type}`).join(", ")
           : null],
@@ -534,10 +533,7 @@ function factsFor(stage, payment) {
           ["Sanctions/AML", ad?.sanctionsStatus],
         ];
       }
-      const f = d?.fraud;
       return [
-        ["Fraud decision", f?.decision],
-        ["Fraud score", f?.score != null ? `${f.score}/100` : null],
         ["Clearing network", d?.network],
         ["Sanctions/AML", d?.sanctions?.status],
         ["Confirmation", payment?.confirmation?.confirmationId],
@@ -559,7 +555,9 @@ function factsFor(stage, payment) {
       const sub = child(stage, "subLedger")?.data;
       const totals = ev?.legs ? legTotals(ev.legs) : null;
       return [
-        ["Posting status", ev?.status],
+        // The event's real posting status (PENDING until the GL batch, then POSTED) — the
+        // panel's own status is pinned to COMPLETED once the event is captured.
+        ["Posting status", ev?.data?.postingStatus || ev?.status],
         ["Journal entry", ev?.data?.postingResult?.journalEntryId],
         ["Period", sub?.[0]?.periodCode],
         ["Sub-ledger entries", sub?.length],
@@ -572,14 +570,9 @@ function factsFor(stage, payment) {
     case "g:Clearing & Settlement": {
       const conf = child(stage, "settlementConfirm")?.data;
       const pos = conf?.position;
-      const delta = settlementDelta(pos);
-      const pccy = pos?.currency || ccy;
       return [
         ["Outcome", pos?.outcome],
         ["Settlement status", pos?.settlementStatus || payment?.lifecycle?.settlementStatus],
-        ["Expected", pos?.expectedAmount != null ? fmtAmount(pos.expectedAmount, pccy) : null],
-        ["Booked", delta ? fmtAmount(delta.actual, pccy) : null],
-        ["Short by", delta?.delta ? fmtAmount(delta.delta, pccy) : null, "warn"],
         ["Settled", conf?.clearing?.settledAt ? fmtWhen(conf.clearing.settledAt) : null],
       ];
     }

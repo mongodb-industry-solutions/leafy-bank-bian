@@ -17,8 +17,15 @@ const OP_VARIANT = { insert: "green", upsert: "green", update: "blue" };
 
 function WriteRow({ write, sources, open }) {
   const docs = write.pick(sources);
+  // `open` is only the initial state. Driving it from props re-opened or closed rows on
+  // every poll as documents landed; after mount the reader's toggle wins.
+  const [isOpen, setIsOpen] = useState(open);
   return (
-    <details className={styles.row} open={open}>
+    <details
+      className={styles.row}
+      open={isOpen}
+      onToggle={(e) => setIsOpen(e.currentTarget.open)}
+    >
       <summary className={styles.summary}>
         <span className={styles.head}>
           <span className={styles.collection}>{write.collection}</span>

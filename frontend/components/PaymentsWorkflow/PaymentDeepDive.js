@@ -266,7 +266,7 @@ function NextAction({ attention, onApprove, onResolve, onDecideApproval }) {
           <Icon glyph="Warning" />
           <span>
             {openExceptions} open exception{openExceptions > 1 ? "s" : ""} on this stage —
-            resolve {openExceptions > 1 ? "them" : "it"} in the Exceptions section below.
+            resolve {openExceptions > 1 ? "them" : "it"} in the Exceptions section above.
           </span>
         </div>
       )}
@@ -298,12 +298,16 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
   const bian = stageBian(stage, payment?.direction);
   const facts = stageFacts(stage, payment);
   const settlementPosition = stage.children?.find((c) => c.key === "settlementConfirm")?.data?.position;
+  // Group keys ("g:Accounting & Posting") hold spaces, which would split an IDREF.
+  const headingId = `stage-${stage.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
   return (
-    <section className={styles.stagePane} aria-live="polite">
+    <section className={styles.stagePane} aria-labelledby={headingId}>
       <div className={styles.stagePaneHead}>
-        <span className={styles.stagePaneLabel}>{stage.label}</span>
-        {stage.status && <StatusPill status={stage.status} />}
+        <h3 id={headingId} className={styles.stagePaneLabel}>{stage.label}</h3>
+        {/* Only the status is announced: the pane re-renders on every 2-3s poll, and a
+            live region over the whole pane made screen readers re-read it each time. */}
+        <span aria-live="polite">{stage.status && <StatusPill status={stage.status} />}</span>
         <div className={styles.stagePaneRight}>
           <BianStrip bian={bian} />
           {stage.meta && <span className={styles.stagePaneMeta}>{stage.meta}</span>}
@@ -324,7 +328,11 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
         </div>
       )}
 
-      {outcome && <div className={styles.outcomeLine}>{outcome}</div>}
+      {/* The outcome copy describes a successful stage; it would contradict a failed or
+          not-yet-reached one. */}
+      {outcome && stage.reached && state !== "failed" && (
+        <div className={styles.outcomeLine}>{outcome}</div>
+      )}
 
       {!stage.reached ? (
         <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
@@ -355,7 +363,6 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
               <FxProvenance payment={payment} />
             </>
           )}
-          {stage.key === "authorization" && <CutoffClock snapshot={stage.data?.routingSnapshot} />}
           {stage.key === "g:Accounting & Posting" && (
             <>
               <PostingChain payment={payment} trace={trace} />
@@ -382,8 +389,11 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
                         {c.status && <StatusPill status={c.status} />}
                         {c.meta && <span className={styles.groupPanelMeta}>{c.meta}</span>}
                       </div>
+                      {/* The group already has its "What this stage does" box; a panel's own
+                          intro is a plain note so the pane never shows two such boxes. */}
+                      {c.intro && <div className={styles.stageNote}>{c.intro}</div>}
                       <StageDetailBody
-                        stage={{ ...c, exceptions: [] }}
+                        stage={{ ...c, intro: undefined, exceptions: [] }}
                         payment={payment}
                         {...actions}
                       />
@@ -1594,6 +1604,8 @@ function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onL
 
         {kind === "authorization" && (
           <div className={styles.stageStack}>
+            {/* The cut-off clock reads the same routing snapshot as RouteMap, so they sit together. */}
+            <CutoffClock snapshot={stage.data?.routingSnapshot} />
             <RouteMap snapshot={stage.data?.routingSnapshot} payment={payment} />
             <div className={styles.cardGrid}>
               <RoutingDecision snapshot={stage.data?.routingSnapshot} />
@@ -1934,6 +1946,16 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   }
 
   const canResolve = !!open && (onResolve || onResolveUta || onLedgerAction) && actions.length > 0;
+  // One primary per view: an AI proposal awaiting approval is the recommended path, so it
+  // takes the solid button; otherwise the first non-closing action does. DISMISS and RETURN
+  // never do — RETURN credits no customer and closes the payment.
+  const proposalPending = !!(
+    onAcknowledgeAgent && open?.status === "OPEN" && open?.agent?.proposedAction &&
+    !acknowledged.has(open.exceptionId)
+  );
+  const primaryAction = proposalPending
+    ? null
+    : actions.find((a) => a !== "DISMISS" && a !== "RETURN");
   const resolveBlock = canResolve ? (
         <div className={styles.resolveCallout}>
           <div className={styles.resolveCalloutTitle}>
@@ -2036,10 +2058,8 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
               <Button
                 key={a}
                 size="small"
-                // RETURN is destructive in the sense that matters here — no customer is
-                // credited and the payment closes — so it does not get the primary styling
-                // that would make it the obvious default next to Repair.
-                variant={a === "DISMISS" || a === "RETURN" ? "default" : "primary"}
+                // See primaryAction: exactly one solid button in the panel.
+                variant={a === primaryAction ? "primary" : "default"}
                 // Repair needs an account: either the operator typed one or the system
                 // suggested one. Without this the button posts an empty id and 422s.
                 disabled={

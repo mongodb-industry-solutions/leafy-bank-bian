@@ -992,9 +992,12 @@ export function usePaymentWorkflow(paymentId, refreshKey = 0, pollMs = 3000) {
   const [payment, setPayment] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Which payment is on screen, so a refresh of the same one keeps it instead of blanking.
+  const loadedIdRef = useRef(null);
 
   useEffect(() => {
     if (!paymentId) {
+      loadedIdRef.current = null;
       setPayment(null);
       setError(null);
       return;
@@ -1024,8 +1027,14 @@ export function usePaymentWorkflow(paymentId, refreshKey = 0, pollMs = 3000) {
       const { data, error: err } = await workflowApi(`payments/${encodeURIComponent(paymentId)}`);
       if (cancelled) return;
       if (err) {
-        setPayment(null);
-        setError(err.startsWith("404") ? null : err);
+        const notFound = err.startsWith("404");
+        // A transient failure keeps the payment already on screen; only a 404 (deleted or
+        // never existed) clears it. Wiping the view on a blip lost the whole lifecycle.
+        if (notFound) {
+          setPayment(null);
+          loadedIdRef.current = null;
+        }
+        setError(notFound ? null : err);
         setLoading(false);
         return; // stop polling on error (incl. 404)
       }
@@ -1037,7 +1046,13 @@ export function usePaymentWorkflow(paymentId, refreshKey = 0, pollMs = 3000) {
       }
     };
 
-    setLoading(true);
+    // Only a first load of this payment shows "Loading…"; a refresh (refreshKey bump) keeps
+    // the current view in place so the page does not jump.
+    if (loadedIdRef.current !== paymentId) {
+      loadedIdRef.current = paymentId;
+      setPayment(null);
+      setLoading(true);
+    }
     poll();
 
     return () => {
