@@ -15,8 +15,8 @@ const FEATURES = [
     badge: { variant: "green", text: "Live lifecycle" },
   },
   {
-    icon: "Bulb", title: "Scenarios", href: "/showcase",
-    body: "Walk through reconciliation breaks, cutoff risk and concurrent wires, with agents or the database deciding.",
+    icon: "Bulb", title: "Agentic Scenarios", href: "/showcase",
+    body: "Walk through reconciliation breaks, cutoff risk and concurrent wires, with agents or HITL deciding.",
     badge: { variant: "blue", text: "Agents + MongoDB" },
   },
   {

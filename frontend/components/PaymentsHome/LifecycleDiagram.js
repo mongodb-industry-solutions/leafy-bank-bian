@@ -48,15 +48,19 @@ const AGENTS = [
     tools: [["MagnifyingGlass", "Payment trace lookup"], ["Warning", "Reconciliation analysis"], ["Person", "Exception & resolution"]] },
 ];
 
-const COLLECTIONS = [
-  ["payments", "Canonical payment and lifecycle"],
-  ["routingSnapshots", "Beneficiaries, banks, routing"],
-  ["ledgerEvents", "Append-only change-stream events"],
-  ["subLedgerEntries", "Operational balances"],
-  ["journalEntries", "General ledger"],
-  ["settlementPositions", "External confirmations"],
-  ["reconciliationItems", "Three-way match results"],
-  ["exceptions", "Issues, returns, resolutions"],
+const CAPABILITIES = [
+  ["Coin", "ACID Transactions"],
+  ["TimeSeries", "Time Series"],
+  ["Refresh", "Change Streams"],
+  ["MagnifyingGlass", "Search (Text | Vector | Hybrid)"],
+  ["Streaming", "Stream Processing"],
+  ["PersonWithLock", "Security & RBAC"],
+  ["Lock", "Queryable Encryption"],
+  ["Save", "Governance & Backup"],
+  ["ReplicaSet", "High Availability"],
+  ["GlobeAmericas", "Multi-Region, Global"],
+  ["Gauge", "Observability & Monitoring"],
+  ["Bulb", "Agent Memory"],
 ];
 
 function LayerLabel({ icon, title, body }) {
@@ -158,12 +162,12 @@ export default function LifecycleDiagram() {
         </div>
 
         <div className={`${styles.layer} ${styles.forest}`}>
-          <LayerLabel icon="Database" title="Enterprise Data & Systems (MongoDB Atlas)" body="Event-driven architecture with full traceability" />
-          <div className={styles.collections}>
-            {COLLECTIONS.map(([c, d]) => (
-              <div key={c} className={styles.coll}>
-                <Icon glyph="Database" />
-                <div><code>{c}</code><span>{d}</span></div>
+          <LayerLabel icon="Database" title="MongoDB Platform Capabilities" body="One developer data platform under every stage" />
+          <div className={styles.capabilities}>
+            {CAPABILITIES.map(([g, label]) => (
+              <div key={label} className={styles.cap}>
+                <Icon glyph={g} size="xlarge" />
+                <span>{label}</span>
               </div>
             ))}
           </div>
