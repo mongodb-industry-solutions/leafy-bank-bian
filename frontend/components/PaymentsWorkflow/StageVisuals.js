@@ -455,16 +455,15 @@ export function IntakeOrder() {
   );
 }
 
-/** BIAN service domains for the stage; the operation is shown to technical readers only. */
-export function BianStrip({ bian, showOperation }) {
-  if (!bian) return null;
+/** BIAN service domains for the stage, each shown as a highlighted chip. */
+export function BianStrip({ bian }) {
+  if (!bian?.domains?.length) return null;
   return (
     <div className={styles.bianStrip}>
       <span className={styles.bianLabel}>BIAN service domain</span>
-      <span className={styles.bianDomains}>{bian.domains.join(" · ")}</span>
-      {showOperation && bian.operation && (
-        <code className={styles.bianOperation}>{bian.operation}</code>
-      )}
+      {bian.domains.map((d) => (
+        <span key={d} className={styles.bianDomainChip}>{d}</span>
+      ))}
     </div>
   );
 }

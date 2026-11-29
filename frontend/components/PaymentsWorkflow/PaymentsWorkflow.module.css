@@ -645,7 +645,16 @@
 .stagePaneHead {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
+}
+
+/* Top-right of the stage header: BIAN service domains, then the payment ID. */
+.stagePaneRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
 }
 
 .stagePaneLabel {

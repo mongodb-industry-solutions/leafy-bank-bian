@@ -304,8 +304,19 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       <div className={styles.stagePaneHead}>
         <span className={styles.stagePaneLabel}>{stage.label}</span>
         {stage.status && <StatusPill status={stage.status} />}
-        {stage.meta && <span className={styles.stagePaneMeta}>{stage.meta}</span>}
+        <div className={styles.stagePaneRight}>
+          <BianStrip bian={bian} />
+          {stage.meta && <span className={styles.stagePaneMeta}>{stage.meta}</span>}
+        </div>
       </div>
+
+      {/* Every stage explains itself right under its name, before any data. */}
+      {stage.intro && (
+        <div className={styles.stageIntro}>
+          <div className={styles.stageIntroLabel}>What this stage does</div>
+          <div className={styles.stageIntroText}>{stage.intro}</div>
+        </div>
+      )}
 
       {state === "failed" && (
         <div className={styles.failedBanner}>
@@ -313,20 +324,10 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
         </div>
       )}
 
-      <BianStrip bian={bian} showOperation={lens !== "business"} />
-
       {outcome && <div className={styles.outcomeLine}>{outcome}</div>}
 
       {!stage.reached ? (
-        <>
-          {stage.intro && (
-            <div className={styles.stageIntro}>
-              <div className={styles.stageIntroLabel}>What this stage does</div>
-              <div className={styles.stageIntroText}>{stage.intro}</div>
-            </div>
-          )}
-          <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
-        </>
+        <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
       ) : (
         <>
         {/* Full width, straight under the stage header: the agent's analysis and the resolve
@@ -369,12 +370,6 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
           )}
           {grouped ? (
             <>
-              {stage.intro && (
-                <div className={styles.stageIntro}>
-                  <div className={styles.stageIntroLabel}>What this stage does</div>
-                  <div className={styles.stageIntroText}>{stage.intro}</div>
-                </div>
-              )}
               <Tabs
                 aria-label={`${stage.label} panels`}
                 selected={panelIdx}
@@ -398,7 +393,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
               </Tabs>
             </>
           ) : (
-            <StageDetailBody stage={{ ...stage, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} {...actions} refreshKey={refreshKey} />
+            <StageDetailBody stage={{ ...stage, intro: undefined, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} {...actions} refreshKey={refreshKey} />
           )}
           </div>
           <div className={styles.paneRail}>

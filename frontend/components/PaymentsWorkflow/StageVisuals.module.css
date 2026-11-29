@@ -549,8 +549,8 @@
 .bianStrip {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+  align-items: center;
+  gap: 6px 8px;
   font-size: 12px;
   line-height: 18px;
   color: var(--pw-muted);
@@ -560,15 +560,20 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: .04em;
+  margin-right: 4px;
 }
 
-.bianDomains {
-  color: var(--pw-text);
-}
-
-.bianOperation {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+/* Each BIAN service domain is a highlighted chip so the domain names stand out. */
+.bianDomainChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #00A35C;
+  background: #E3FCF7;
+  color: #00684A;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 /* Shared card for secondary blocks (same look as the stage 1 party and instruction cards). */
