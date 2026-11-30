@@ -15,6 +15,9 @@ const User = ({
     setLocalSelectedUser = null,
     onBeforeSelect = null,
     onExternalOpen = null,
+    // False lets setLocalSelectedUser own when the modal closes — e.g. the
+    // retail login flow waits for dashboard data before closing itself.
+    closeOnSelect = true,
 }) => {
     const { markIntentionalNavigation } = useUser();
     const handleClick = async () => {
@@ -42,7 +45,7 @@ const User = ({
         }
         if (!setLocalSelectedUser) return;
         setLocalSelectedUser(user);
-        setOpen(false);
+        if (closeOnSelect) setOpen(false);
     };
 
     return (
@@ -53,11 +56,6 @@ const User = ({
             <img src={`/users/${user.id}.png`} alt="User Avatar" />
             <Body className={styles.userName}>{user.name}</Body>
             <Body className={styles.userRole}>{user.role}</Body>
-            {user.spendingProfile && (
-                <span className={`${styles.spendingBadge} ${styles[`spending${user.spendingProfile}`]}`}>
-                    {user.spendingProfile}
-                </span>
-            )}
             {user.features && user.features.length > 0 && (
                 <>
                     <hr className={styles.featureDivider} />
