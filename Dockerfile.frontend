@@ -1,7 +1,9 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY frontend/package*.json ./
-RUN npm install
+# .npmrc carries legacy-peer-deps; without it npm re-resolves the LeafyGreen/React 19 peer
+# tree instead of trusting the lockfile. `npm ci` installs the lockfile as-is.
+COPY frontend/package*.json frontend/.npmrc ./
+RUN npm ci --no-audit --no-fund
 COPY frontend/ .
 # Browser-facing URL of the standalone BIAN Data Model Explorer. Baked at
 # build time because pages are statically prerendered — a runtime env var

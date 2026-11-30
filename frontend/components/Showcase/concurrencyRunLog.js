@@ -119,10 +119,16 @@ export function deriveConcurrencyEvents({ queued, live, payments, statement }) {
   }
   if (live) {
     out.push(...raceEvents(live), ...lifecycleEvents(live, payments));
-    if (statement) {
+    if (statement?.id) {
       out.push({
         key: "statement", phase: RECONCILIATION, lane: "code", dwell: BEAT_DWELL_MS,
         title: `Statement ${statement.id} received`, detail: `${statement.lines} line${statement.lines === 1 ? "" : "s"} booked against our nostro.`,
+      });
+    } else if (statement) {
+      out.push({
+        key: "statement", phase: RECONCILIATION, lane: "code", dwell: BEAT_DWELL_MS,
+        title: "Statement already received",
+        detail: "The correspondent's regular statement booked these wires first.",
       });
     }
   }
