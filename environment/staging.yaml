@@ -12,18 +12,47 @@ env:
   EOD_TOPUP_INTERVAL_SECONDS: "-1"
   EOD_TOPUP_THRESHOLD: "500"
   EOD_TOPUP_AMOUNT: "500"
-  PAYMENT_LIMIT_USD: "500"
+  # A sanity bound on malformed input, NOT an entitlement limit. The real
+  # per-payment decision is stage 2's segment-keyed entitlement policy
+  # (transactions `contexts/party_authentication/domain/entitlement_policy.py`).
+  # It was "500", which rejected Doina's flagship $25,000 wire at stage 1 before
+  # entitlement was ever evaluated. Keep it above every segment limit.
+  PAYMENT_LIMIT_USD: "1000000"
+  # BIAN PartyAuthentication (SD 38917). The accounts service signs an assessment token,
+  # the transactions service verifies it, and the payment's caller identity comes from the
+  # token rather than from the request body.
+  #
+  # `PARTY_AUTH_SECRET` comes from `envSecrets` below, never plain `env` — HS256 is a
+  # shared secret, so anyone holding it can mint a token for any customer.
+  PARTY_AUTH_TOKEN_TTL_SECONDS: "3600"
+  # false = a request with no token still works, using the body's `customerId` (stage 2
+  # records the authentication check as SKIP). Flip to "true" once every caller sends a
+  # token; an unauthenticated initiate then gets a 401.
+  REQUIRE_AUTHENTICATION: "false"
   TRANSACTIONS_BASE_URL: http://leafy-bank-bian-transactions-web-app:80
   CONSENT_BACKEND_URL: http://open-finance-next-gen-web-app:80
   ACCOUNTS_BACKEND_URL: http://leafy-bank-bian-accounts-web-app:80
   TRANSACTIONS_BACKEND_URL: http://leafy-bank-bian-transactions-web-app:80
   LEDGER_BACKEND_URL: http://leafy-bank-bian-ledger-web-app:80
+  AGENTS_BACKEND_URL: http://leafy-bank-bian-payment-agent-web-app:80
+  # payment_agent → ledger (TRANSACTIONS_BASE_URL above serves it too).
+  LEDGER_BASE_URL: http://leafy-bank-bian-ledger-web-app:80
+  AWS_REGION: us-east-1
+  # Singleton DB workers: exactly ONE deployment per database may run each of these.
+  # Staging owns the `leafy-bank-bian` DB (staging-dev uses `leafy-bank-bian-dev`), so
+  # they are on here; any local .env pointed at this DB must keep them false.
+  ENABLE_RECONCILIATION_AGENT: "true"   # payment_agent
+  ENABLE_CUTOFF_AGENT: "true"           # payment_agent
+  ENABLE_CUTOFF_RELEASE_JANITOR: "true" # transactions
+  CUTOFF_RELEASE_AFTER_SECONDS: "1200"  # transactions
   CHATBOT_BACKEND_URL: http://cross-be-pdf-rag-web-app:80
   OPENFINANCE_CHATBOT_BACKEND_URL: http://openfinance-chatbot-web-app:80
 
 envSecrets:
   MONGODB_URI: leafy-bank-bian
   LEAFYBANK_DB_NAME: leafy-bank-bian
+  # HS256 key: accounts signs, transactions verifies — same value for both.
+  PARTY_AUTH_SECRET: leafy-bank-bian
 
 serviceAccount:
   enabled: true

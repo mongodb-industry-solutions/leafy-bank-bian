@@ -1,0 +1,2104 @@
+/* Payments Workflow — back-office surface for the Payments Analyst persona.
+   Tokens and the reset are scoped under .pwRoot with :where() so this route's styling
+   cannot leak into the rest of the app, and so LeafyGreen's own component styles win
+   over ours (a :where() selector has zero specificity). Same approach as GlMonitor.module.css.
+
+   Every length below comes from LeafyGreen's spacing scale
+   (0 1 2 4 6 8 12 16 20 24 32 36 40 48 56 64 72) — `kg spacing -s leafygreen`.
+   Breakpoint 1024 is LG's Desktop — `kg breakpoints -s leafygreen`. */
+
+.pwRoot {
+  /* LeafyGreen palette only (research §2). Page = gray.light3, cards flat white,
+     hairlines = gray.light2, elevation by contrast + whitespace — not shadow. */
+  --pw-page: #e8edeb;          /* gray.light2 — page canvas, one step below the cards so white surfaces read */
+  --pw-bg: #ffffff;             /* card surface */
+  --pw-border: #e8ebeb;         /* gray.light2 — hairline */
+  --pw-border-light: #e8ebeb;   /* gray.light2 — inner dividers, same hairline */
+  --pw-text: #1c2d38;           /* gray.dark3 — primary text */
+  --pw-muted: #3d4f58;          /* gray.dark2 — secondary text */
+  --pw-danger: #b4502b;         /* red.dark2 — inline error text */
+  --pw-faint: #5c6c75;          /* gray.dark1 — meta / timestamps; gray.base (#889397) failed WCAG 4.5:1 */
+  --pw-accent: #00684a;         /* green.dark2 — brand / primary actions */
+  --pw-accent-light: #c0fae6;   /* green.light2 — active tint (was light3, too pale to read) */
+  --pw-tray: #f1f4f3;           /* page tray the white cards sit on */
+  --pw-card-border: #c9d1cf;    /* visible card edge, darker than the hairline */
+  --pw-card-shadow: 0 1px 2px rgba(6, 22, 33, 0.08);
+  --pw-surface: #f9fbfa;        /* gray.light3 — subtle in-card fill */
+  /* Callout roles (see .stageIntro): information vs action-needed. */
+  --pw-info-bar: #889397;       /* gray.base — decorative bar only, never text */
+  --pw-action-bar: #944f01;     /* yellow.dark2 */
+  --pw-action-border: #ffec9e;  /* yellow.light2 */
+  --pw-action-bg: #fef7db;      /* yellow.light3 */
+  --pw-radius: 12px;            /* borderRadius.300 — cards */
+  --pw-shadow: 0 1px 2px rgba(16,36,43,.06), 0 4px 16px rgba(16,36,43,.06);  /* panel elevation */
+  --pw-shadow-card: 0 1px 2px rgba(16,36,43,.05);                            /* nested section-card elevation */
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: var(--pw-text);
+  background: var(--pw-page);
+  padding: 24px 24px 88px; /* bottom room for the fixed New payment button */
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+:where(.pwRoot, .pwRoot *, .pwRoot *::before, .pwRoot *::after) {
+  box-sizing: border-box;
+}
+
+/* ── header ── */
+
+.subtitle {
+  color: var(--pw-muted);
+}
+
+/* The lens wrapper carries the column gap itself because .pwRoot's gap only reaches its own
+   direct children. The lens itself is switched from the NavBar top bar, not a local toggle. */
+.lensPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* ── new-payment wizard modal ── */
+
+/* Rendered inside .pwRoot (not portalled) so the --pw-* tokens the wizard uses still resolve. */
+.wizardOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(28, 45, 56, 0.6);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  overflow-y: auto;
+  padding: 48px 24px;
+}
+
+.wizardDialog {
+  position: relative;
+  width: 100%;
+  max-width: 1400px;
+}
+
+.wizardClose {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 4px;
+  color: var(--pw-muted);
+  line-height: 0;
+}
+
+.wizardClose:hover {
+  background: var(--pw-surface);
+}
+
+/* The wizard's header actions (Clear / Autopopulate / Review / Submit) are inside the
+   dialog, so reserve room on the right for the close button instead of overlapping it. */
+.wizardDialog :where(.createHeader) {
+  padding-right: 40px;
+}
+
+/* ── generic panel ── */
+
+.panel {
+  background: var(--pw-bg);
+  border: 1px solid var(--pw-border);
+  border-radius: var(--pw-radius);
+  box-shadow: var(--pw-shadow);
+  overflow: hidden;
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--pw-border-light);
+  background: var(--pw-surface);
+}
+
+.panelHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.panelTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panelTitle {
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.panelDesc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--pw-muted);
+}
+
+.panelHeadRight {
+  display: flex;
+  flex-wrap: wrap;           /* five controls overflowed narrow screens when forced onto one line */
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  flex: 0 1 auto;
+}
+
+/* The Generate Incoming Wire modal (GenerateIncomingWireModal.js). */
+.wireModal {
+  width: 520px;
+  max-width: 92vw;
+}
+
+.wireForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.wireRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.wireHint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--pw-muted, #5c6c75);
+  margin-top: -6px;
+}
+
+.wireFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.panelBody {
+  padding: 20px;
+}
+
+/* Separates the drill-out control from the title it sits beside. */
+.backButton {
+  margin-right: 4px;
+}
+
+.muted {
+  color: var(--pw-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.emptyState {
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--pw-muted);
+  font-size: 13px;
+}
+
+/* ── stacked full-width layout ──
+   The list and the lifecycle each get the whole width. An earlier side-by-side split gave
+   each half ~50% and made both congested: the table lost its columns to horizontal scroll
+   and the lifecycle lost the room a horizontal rail needs. */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* ── filters ── */
+
+.filterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--pw-border);
+  border-radius: var(--pw-radius);
+  background: var(--pw-surface);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  flex: 1;
+}
+
+.filterField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+}
+
+.filterLabel {
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--pw-muted);
+}
+
+.filterInput {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  font-size: 13px;
+  background: var(--pw-bg);
+  color: var(--pw-text);
+}
+
+.filterInput:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: 1px;
+}
+
+/* ── table ──
+   Hand-rolled: there is no @leafygreen-ui/table in this app's dependencies. */
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--pw-muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--pw-border);
+  white-space: nowrap;
+}
+
+/* Amount is right-aligned in header and cells alike (the th rule above forces left). */
+.table th.numeric {
+  text-align: right;
+}
+
+.table td {
+  padding: 14px 16px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--pw-border-light);
+}
+
+.row {
+  cursor: pointer;
+}
+
+/* Payment ID is the keyboard/AT entry point to the lifecycle view. */
+.rowLink {
+  all: unset;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.rowLink:hover {
+  text-decoration: underline;
+}
+
+.rowLink:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: 2px;
+}
+
+.reloading {
+  opacity: 0.55;
+  pointer-events: none;
+  transition: opacity 120ms;
+}
+
+.row:hover {
+  background: var(--pw-surface);
+}
+
+/* A 2px green accent on the row's left edge marks the selection — an inset shadow,
+   so the accent never shifts the row's content. */
+.rowActive {
+  background: var(--pw-accent-light);
+}
+
+.rowActive:hover {
+  background: var(--pw-accent-light);
+}
+
+.rowActive td:first-child {
+  box-shadow: inset 2px 0 0 var(--pw-accent);
+}
+
+/* B6: a resolved/dismissed exception dims its row so an operator scanning the Operations
+ * queue can tell open work from closed history at a glance. */
+.statusCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exceptionIconOpen,
+.exceptionIconResolved {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.exceptionIconOpen {
+  color: #b86c00; /* amber dark2 — same warning tone the text line used */
+}
+
+.exceptionIconResolved {
+  color: var(--pw-faint);
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Beneficiary is the primary, human-relevant cell: it gets the room and truncates,
+   instead of forcing a wide nowrap table that needs horizontal scroll. */
+.beneficiary {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--pw-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.beneficiarySub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--pw-faint);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The IN/OUT direction marker on each Activity row (2026-09-29). Compact on purpose —
+   it sits inside the truncating beneficiary line, so it must be small enough to leave
+   the counterparty name the room. Inbound = the accent green (money in); outbound = the
+   muted rail-tag look (money out) — the same done-vs-neutral pairing the status pills
+   use, so the direction read and the status read don't compete for attention. */
+.directionBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 16px;
+  vertical-align: 2px;
+}
+
+.directionIn {
+  border: 1px solid var(--pw-accent);
+  background: var(--pw-accent-light);
+  color: var(--pw-accent);
+}
+
+.directionOut {
+  border: 1px solid var(--pw-border);
+  background: var(--pw-surface);
+  color: var(--pw-muted);
+}
+
+.cellMuted {
+  color: var(--pw-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cellAmount {
+  font-weight: 600;
+  color: var(--pw-text);
+  white-space: nowrap;
+}
+
+/* Rail as a quiet tag chip rather than a bare enum string. */
+.railTag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  background: var(--pw-surface);
+  color: var(--pw-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--pw-border-light);
+}
+
+.pagerButtons {
+  display: flex;
+  gap: 8px;
+}
+
+/* ── lifecycle: stage stepper + stage pane ──
+   The horizontal stepper is the only navigation; the pane under it shows the selected stage. */
+
+.miniStepperScroll {
+  overflow-x: auto;
+  padding: 4px 4px 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--pw-border-light);
+}
+
+.miniStepperTrack {
+  display: flex;
+  align-items: flex-start;
+  min-width: min-content;
+}
+
+.miniNode {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  min-width: 92px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border-radius: 6px;
+  text-align: center;
+}
+
+.miniNode:hover {
+  background: var(--pw-surface);
+}
+
+.miniNode:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: 1px;
+}
+
+/* .45 dropped label contrast below WCAG 4.5:1; .7 still reads as "not yet" without failing. */
+.miniNodeDimmed {
+  opacity: .7;
+}
+
+.miniNodeActive {
+  background: var(--pw-accent-light);
+}
+
+.miniCircle {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+
+.miniCompleted {
+  background: #00684a;   /* green.dark2 */
+  color: #ffffff;
+  border-color: #00684a;
+}
+
+.miniCurrent {
+  background: #c3e7fe;   /* blue.light2 */
+  color: #083c90;        /* blue.dark2 */
+  border-color: #083c90;
+  animation: pwPulse 1.8s ease-in-out infinite;
+}
+
+.miniFailed {
+  background: #970606;   /* red.dark2 */
+  color: #ffffff;
+  border-color: #970606;
+}
+
+.miniPending {
+  background: var(--pw-bg);
+  color: var(--pw-faint);
+  border-color: var(--pw-border);
+}
+
+.miniLabel {
+  font-size: 12px;
+  line-height: 14px;
+  font-weight: 600;
+  max-width: 92px;
+  color: var(--pw-muted);
+}
+
+/* Orange dot on a node whose stage has an open exception or a held action. */
+.miniIssueDot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ed6c02;
+  border: 2px solid var(--pw-bg);
+}
+
+.miniMeta {
+  font-size: 10px;
+  line-height: 12px;
+  max-width: 92px;
+  color: var(--pw-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Sits level with the 24px circle's centre (6px node padding + 12px), snapped to the
+   spacing scale — 16px puts the 2px line within 1px of centre. */
+.miniConnector {
+  flex: 1 1 12px;
+  min-width: 12px;
+  height: 2px;
+  background: var(--pw-border);
+  margin-top: 16px;
+}
+
+.miniConnectorDone {
+  background: #00684a;   /* green.dark2 */
+}
+
+/* No margin: both parents (.stagePane, .reconTieOut) are flex columns that space it via gap. */
+.failedBanner {
+  padding: 8px 12px;
+  border: 1px solid #970606;   /* red.dark2 */
+  border-radius: 6px;
+  background: #ffcdc7;         /* red.light2 */
+  color: #970606;              /* red.dark2 */
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+/* ── stage pane ── */
+.stagePane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--pw-radius);
+  background: var(--pw-tray);
+  animation: pwExpand 200ms ease;
+}
+
+.stagePaneHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* Top-right of the stage header: BIAN service domains, then the payment ID. */
+.stagePaneRight {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.stagePaneLabel {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.stagePaneMeta {
+  font-size: 12px;
+  color: var(--pw-faint);
+}
+
+.outcomeLine {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--pw-text);
+}
+
+/* Main column and MongoDB rail. Fixed 60/40 split in both detailed lenses — the technical
+   lens used to give the rail 60%, which squeezed chains, legs and ISO rows into 40%. In the
+   business lens the rail is a one-line strip, so it spans the full width. */
+.paneLayout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+.lens_both,
+.lens_technical { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.lens_business { grid-template-columns: minmax(0, 1fr); }
+
+.paneMain,
+.paneRail {
+  container: pane / inline-size;   /* lets flow diagrams react to the column, not the window */
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* The rail stays in view while the (usually longer) main column scrolls, and scrolls on its
+   own when its documents are taller than the viewport. */
+.lens_both .paneRail,
+.lens_technical .paneRail {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
+/* LG Desktop breakpoint (1024): below it the rail drops under the main column. */
+@media (max-width: 1023px) {
+  .lens_both,
+  .lens_technical { grid-template-columns: minmax(0, 1fr); }
+  .lens_both .paneRail,
+  .lens_technical .paneRail {
+    position: static;
+    max-height: none;
+    overflow-y: visible;
+  }
+}
+
+.nextActionChip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #c25a00;   /* orange.dark2-ish */
+  border-radius: var(--pw-radius);
+  background: #fff4e5;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Sub-panel head inside a grouped stage's tab (status + meta; the tab carries the label). */
+.groupPanelHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.groupPanelMeta {
+  font-size: 12px;
+  color: var(--pw-faint);
+  margin-left: auto;
+}
+
+@keyframes pwPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(8, 60, 144, .35); }
+  50%      { box-shadow: 0 0 0 4px rgba(8, 60, 144, 0); }
+}
+
+@keyframes pwExpand {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Detail bodies sit in columns so a stage with several small blocks (key/values + legs +
+   JSON) uses the width the rail just bought us instead of stacking into a tall strip. */
+.detailColumns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.detailBlock {
+  min-width: 0;
+}
+
+.detailBlockTitle {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--pw-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin-bottom: 8px;
+}
+
+/* ── stage intro callout (what a stage does) ──
+   Callout roles, so the bar colour carries meaning:
+     information  → gray bar   (.stageIntro, .dualApprovalCallout)
+     action needed → yellow bar (.stepUpCallout, .resolveCallout)
+     AI analysis   → green bar  (.agentBlock) */
+.stageIntro {
+  border: 1px solid var(--pw-card-border);
+  border-left: 3px solid var(--pw-info-bar);
+  border-radius: var(--pw-radius);
+  background: var(--pw-bg);
+  box-shadow: var(--pw-card-shadow);
+  padding: 12px 16px;
+}
+
+.stageIntroLabel {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--pw-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  margin-bottom: 4px;
+}
+
+.stageIntroText {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-text);
+}
+
+/* ── stage 1: immutable parties + rail-specific initiation envelope ── */
+.partyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.initBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.initDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.partyCard {
+  border: 1px solid var(--pw-card-border);
+  box-shadow: var(--pw-card-shadow);
+  border-radius: var(--pw-radius);
+  background: var(--pw-bg);
+  padding: 12px 16px;
+}
+
+.partyLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--pw-text);
+  margin-bottom: 8px;
+}
+
+.partyExternal {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pw-muted);
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  padding: 0 6px;
+  background: var(--pw-surface);
+}
+
+.stageNote {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--pw-muted);
+}
+
+/* Dual-approval rule (stage 2) — information, same treatment as stageIntro. */
+.dualApprovalCallout {
+  border: 1px solid var(--pw-border);
+  border-left: 3px solid var(--pw-info-bar);
+  border-radius: var(--pw-radius);
+  background: var(--pw-surface);
+  padding: 12px 16px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-text);
+}
+
+/* 2026-09-09 (Kiran): the step-up approval CTA in the stage-2 panel. Deliberately louder than
+   the dual-approval note — this is the ONE thing the analyst must do before the payment can
+   proceed, so it spans the full panel width and leads with an accent bar + icon. */
+.stepUpCallout {
+  grid-column: 1 / -1;
+  border: 1px solid var(--pw-action-border);
+  border-left: 3px solid var(--pw-action-bar);
+  border-radius: var(--pw-radius);
+  background: var(--pw-action-bg);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stepUpCalloutTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--pw-text);
+}
+.stepUpCallout .stepUpCalloutTitle svg {
+  color: var(--pw-action-bar);
+}
+/* FR-4.13 — the Approve / Decline row in the manual-review callout. */
+.resolveActions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Stage 2: the two gates beside the checks, so the panel uses the width instead of a tall
+   narrow column. Checks get slightly more room than the gate cards. */
+.stageTwoGrid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 24px;
+  align-items: start;
+}
+
+/* Stage 3 — controlled grid, not the auto-fit `detailColumns`. Stage 3 is the densest
+   (a checks trail + a summary + a before/after diff + three transitions), and four
+   auto-fit columns crammed them together. Checks collapses to a summary banner, so it
+   gets the full width on top (no dead column under a collapsed trail); Summary and
+   State transitions share a row beneath it; the before/after diff spans the full width
+   last so its As-captured / After-enrichment pair has room. */
+.stageThreeGrid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.stageThreeGrid > .detailBlockWide {
+  grid-column: 1 / -1;
+}
+
+/* LG Desktop (1024): the stage 2/3 side-by-side grids stack below it. */
+@media (max-width: 1023px) {
+  .stageTwoGrid,
+  .stageThreeGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── scrollable code block (RailViews JSON/XML tabs) ── */
+.codeScroll {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+}
+
+/* ── stage 5: BUSINESS VIEW / ISO VIEW (her L548-565) ── */
+
+/* The two-tab pair spans the whole detail grid rather than sharing a 280px column with the
+   summary: an ISO element list in a narrow column wraps every row, which is exactly what
+   made the first deep-dive layout congested (Kiran, 2026-08-30). */
+.detailBlockWide {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.tabBody {
+  padding-top: 16px;
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* One row per produced ISO element, element name beside the value it was mapped to. Her
+   L565 — "demonstrates the relationship between business-domain data and payment messaging"
+   — is the reason this is a two-column pairing and not a JSON dump. The dump is below it,
+   for the reader who wants the whole message. */
+.isoRows {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.isoRow {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) 1fr;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  align-items: baseline;
+}
+
+.isoRow:nth-child(odd) {
+  background: var(--pw-surface);
+}
+
+.isoElement {
+  font-family: "Source Code Pro", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pw-accent);
+  overflow-wrap: anywhere;
+}
+
+.isoValue {
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* ── double-entry legs ── */
+
+.legs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 0 16px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.legsHead {
+  font-weight: 600;
+  color: var(--pw-muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--pw-border);
+}
+
+.legRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  min-width: 0;
+}
+
+/* Long values (an enrichment before/after object string) must wrap rather than push the
+   column open; ledger amounts are short so wrapping them is a no-op. */
+.legRow > * {
+  min-width: 0;
+}
+
+.legAmount {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Ledger legs (stage 6/7 Dr/Cr): amounts are short and must stay on one line; the account
+   name ellipsizes if long. Scoped via `.legsLedger` so the enrichment diff (long object
+   strings in `.legAmount`) keeps wrapping. Credit column is wider (see `.legs`). */
+.legsLedger .legAmount {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  flex: none;
+}
+
+/* Account code and name wrap rather than truncate: Doina needs the full account on screen. */
+.legsLedger .legRow > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.legsLedger .legsFoot .legRow > span:first-child {
+  white-space: nowrap;
+}
+
+.legsFoot {
+  border-top: 1px solid var(--pw-border);
+  margin-top: 4px;
+  padding-top: 4px;
+  font-weight: 600;
+}
+
+.balanced {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+}
+
+/* ── stage 8: three-way reconciliation tie-out ── */
+
+.reconTieOut {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.reconRows {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.reconRow {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--pw-border);
+}
+
+.reconRow:last-child {
+  border-bottom: none;
+}
+
+.reconLabel {
+  color: var(--pw-muted);
+}
+
+.reconAmount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reconVerdict {
+  margin-top: 4px;
+}
+
+.reconLegs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--pw-border);
+}
+
+.reconLeg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reconLegHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reconLegTitle {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reconLegTag {
+  color: var(--pw-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 12px;
+}
+
+.reconLegDesc {
+  color: var(--pw-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* The backend's verdict sentence for this leg, set apart from the static description. */
+.reconLegResult {
+  padding-left: 12px;
+  border-left: 2px solid var(--pw-border);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* ── key/value ── */
+
+.kv {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.kv td {
+  padding: 4px 0;
+  vertical-align: top;
+}
+
+.kv td:first-child {
+  color: var(--pw-muted);
+  width: 40%;
+  padding-right: 12px;
+}
+
+/* ── events ── */
+
+.event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pw-border-light);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* Let the reason cell shrink below its content's min-width, so a long reason that wraps
+   stays inside the column instead of pushing it open. */
+.event > div:first-child {
+  min-width: 0;
+}
+
+.event:last-child {
+  border-bottom: none;
+}
+
+.eventState {
+  display: inline-block;
+  min-width: 96px;
+  margin-right: 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pw-text);
+}
+
+.eventReason {
+  color: var(--pw-muted);
+  font-size: 12px;
+}
+
+.eventWhen {
+  color: var(--pw-faint);
+  font-size: 12px;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* ── checks ── */
+
+/* ── checks as a progressive gate flow (Identity → Account → Entitlement → Limit → Approval) ── */
+.checkFlow {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.checkPhase {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.checkPhaseLabel {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--pw-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: 8px 0 4px;
+  border-bottom: 1px solid var(--pw-border);
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 20px;
+  min-width: 0;
+  border-bottom: 1px solid var(--pw-border-light);
+}
+
+.checkRow:last-child {
+  border-bottom: none;
+}
+
+.checkName {
+  font-weight: 600;
+  color: var(--pw-text);
+  white-space: nowrap;
+  flex: none;
+}
+
+/* The full check detail, shown in the hover tooltip instead of truncated inline text.
+   `white-space: normal` (not the row's nowrap) so a long reason wraps its full width in the
+   tooltip rather than ellipsizing. */
+.checkDetailTip {
+  display: block;
+  max-width: 360px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.checkMode {
+  font-size: 12px;
+  color: var(--pw-faint);
+  flex: none;
+}
+
+/* ── checks summary banner (collapse/expand) ──
+   The top-level "is this stage clean?" answer, with the per-check trail behind a click.
+   Styled like the raw-document toggle so a summary banner and an expandable trail read
+   as the same interaction on this surface. */
+.checkSummary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  background: var(--pw-surface);
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+
+.checkSummary:hover {
+  border-color: var(--pw-accent);
+}
+
+.checkSummaryCount {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--pw-text);
+  flex: none;
+}
+
+.checkSummaryBreakdown {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--pw-muted);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checkSummaryChevron {
+  font-size: 12px;
+  line-height: 1;
+  color: var(--pw-muted);
+  flex: none;
+}
+
+.checkDetail {
+  margin-top: 12px;
+}
+
+/* ── create-payment form ──
+   One comprehensive "Enter details" screen rather than a four-step drip: numbered sections,
+   canonical fields beside the rail-specific envelope. The section split mirrors the request
+   contract — section 2 is the common layer, section 3 is `wireDetails`/`internalDetails`. */
+
+/* One row: title | stepper | actions. The stepper used to sit in its own ~100px band
+   below the header; sharing the row reclaims that height. Wraps on narrow dialogs. */
+.createHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+/* Sits on the subtitle's line rather than the title's, so it reads as quiet metadata. */
+.headerStepper {
+  display: flex;
+  align-items: center;
+  align-self: flex-end;
+  margin-bottom: 6px;
+}
+
+.stepDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pw-card-border);
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+/* Current step stretches into a pill so position reads without colour alone. */
+.stepDotCurrent {
+  width: 24px;
+  border-radius: 4px;
+  background: var(--pw-accent);
+}
+
+.stepDotDone {
+  background: var(--pw-accent);
+  opacity: 0.45;
+}
+
+.headerActions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.autofillLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.autofillInfo {
+  display: inline-flex;
+  color: var(--pw-muted);
+}
+
+.autofillTip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 320px;
+  text-align: left;
+  line-height: 1.4;
+}
+
+.autofillTipNote {
+  opacity: 0.75;
+  font-size: 12px;
+}
+
+.stepperBar {
+  /* LG Stepper centers its steps internally, so the bar only needs to be a
+     centered box for the whole cluster to sit on the axis. */
+  margin: 0 auto 24px;
+  max-width: 640px;
+  display: flex;
+  justify-content: center;
+}
+
+/* Canonical details get twice the room of the rail envelope, matching their field count.
+   Below LG's Desktop breakpoint the envelope drops beneath rather than being squeezed. */
+.createGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .createGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.fullSpan {
+  grid-column: 1 / -1;
+}
+
+.sectionCard {
+  background: var(--pw-bg);
+  border: 1px solid var(--pw-border);
+  border-radius: var(--pw-radius);
+  padding: 20px;
+  box-shadow: var(--pw-shadow-card);
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 20px;
+  margin-bottom: 4px;
+}
+
+/* Numbered section badge — a solid green circle instead of a plain "1.", so the
+   three sections read as steps rather than footnotes. */
+.sectionNum {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--pw-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.sectionSub {
+  color: var(--pw-muted);
+  font-size: 12px;
+  line-height: 20px;
+  margin-bottom: 16px;
+}
+
+/* Two columns inside the canonical section: debit side left, beneficiary side right. */
+.twoCol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.fieldStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.colHeading {
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--pw-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.balanceHint {
+  color: var(--pw-accent);
+  font-size: 12px;
+  line-height: 20px;
+  margin-top: -8px;
+}
+
+/* Boxed asides in the rail envelope column. */
+.infoBox {
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  background: var(--pw-surface);
+  padding: 12px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.infoBoxTitle {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.subPanel {
+  border: 1px solid var(--pw-border);
+  border-left: 4px solid var(--pw-accent);
+  border-radius: var(--pw-radius);
+  background: var(--pw-surface);
+  padding: 16px;
+}
+
+.subPanelTitle {
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 20px;
+  margin-bottom: 12px;
+}
+
+/* Payment-type option: label left, availability right. */
+.optionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.disclosure {
+  background: none;
+  border: none;
+  padding: 4px 0;
+  color: var(--pw-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.formActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--pw-border-light);
+}
+
+.formActionsRight {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+/* ── confirmation ── */
+
+.confirmBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 16px;
+  text-align: center;
+}
+
+.confirmId {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+/* ── status pill (replaces @leafygreen-ui/badge on this surface) ──
+   Research §3.4: 24px tall, 12px uppercase 600, 1px solid border in the status color,
+   light2 background + dark2 text, pill radius. Scoped here — the rest of the app keeps LG
+   Badge. Colors are LeafyGreen palette pairs (research §2): border + text = dark2 of the
+   family, background = light2; pending/draft/neutral = gray outline. */
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  text-transform: uppercase;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+
+.pillGreen {
+  border-color: #00684a;   /* green.dark2 */
+  background: #c0fae6;     /* green.light2 */
+  color: #00684a;          /* green.dark2 */
+}
+
+.pillBlue {
+  border-color: #083c90;   /* blue.dark2 */
+  background: #c3e7fe;     /* blue.light2 */
+  color: #083c90;          /* blue.dark2 */
+}
+
+.pillYellow {
+  border-color: #944f01;   /* yellow.dark2 */
+  background: #ffec9e;     /* yellow.light2 */
+  color: #944f01;          /* yellow.dark2 */
+}
+
+.pillRed {
+  border-color: #970606;   /* red.dark2 */
+  background: #ffcdc7;     /* red.light2 */
+  color: #970606;          /* red.dark2 */
+}
+
+.pillGray {
+  border-color: #c1c7c6;   /* gray.light1 */
+  background: #f9fbfa;     /* gray.light3 */
+  color: #3d4f58;          /* gray.dark2 */
+}
+
+.pillPurple {
+  border-color: #5b2a86;   /* purple.dark2 */
+  background: #e9d7fd;     /* purple.light2 */
+  color: #5b2a86;          /* purple.dark2 */
+}
+
+/* Muted subline under the list's status pill — the posting + settlement axes (Doina
+   Sep 17). Smaller and fainter than the pill so the primary `status` stays the lead,
+   with the two lagging axes as supporting context ("posting pending · settlement —"). */
+/* Stage 9 — the Operations queue row's exception reason (R15's $25-discrepancy line).
+   Warn-toned so it reads as the WHY the row is queued, distinct from the neutral axis subline. */
+/* ── Stage 9 Exceptions panel (doc 24 §3 step 8) ── */
+.exceptionsPanel {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+/* Each exception is a white card like the stage cards; the agent's findings sit inside it as
+   a tinted block with the same green left edge the stage intro uses. */
+.exceptionRow {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--pw-card-border);
+  border-radius: var(--pw-radius);
+  box-shadow: var(--pw-card-shadow);
+  padding: 16px;
+  background: var(--pw-bg);
+}
+.exceptionRowHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.exceptionSeverity,
+.exceptionStatus {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  color: var(--pw-faint);
+}
+.exceptionStatus {
+  margin-left: auto;
+}
+.exceptionDetail {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-text);
+}
+.calloutText {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-text);
+}
+.calloutMuted {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-muted);
+}
+/* AI analysis on the left, the operator's resolve controls on the right: one screen, no scroll. */
+.excSplit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.excSplit > * {
+  min-width: 0;
+}
+.whyBox {
+  border: 1px solid var(--pw-card-border);
+  border-radius: var(--pw-radius);
+  background: var(--pw-bg);
+  padding: 8px 16px;
+}
+.whyBox summary,
+.agentEvidenceBox summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pw-muted);
+}
+.whyBox[open] summary {
+  margin-bottom: 6px;
+}
+.agentEvidenceBox[open] summary {
+  margin-bottom: 4px;
+}
+.agentBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid var(--pw-border);
+  border-left: 3px solid var(--pw-accent);
+  border-radius: var(--pw-radius);
+  background: var(--pw-accent-light);
+  padding: 16px;
+}
+.agentBlockHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--pw-accent);
+}
+.agentField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.agentFieldLabel {
+  font-size: 12px;
+  line-height: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 600;
+  color: var(--pw-muted);
+}
+.agentAction {
+  align-self: flex-start;
+  font-family: var(--pw-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pw-accent);
+  background: var(--pw-bg);
+  border: 1px solid var(--pw-card-border);
+  border-radius: 4px;
+  padding: 2px 8px;
+}
+.agentEvidence {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--pw-muted);
+  margin: 0 0 0 16px;
+  padding: 0;
+  list-style: disc;
+}
+.agentEvidence li {
+  margin: 2px 0;
+}
+.resolutionLog {
+  font-size: 13px;
+  color: var(--pw-muted);
+}
+.resolutionLabel {
+  font-weight: 600;
+  color: var(--pw-accent);
+}
+.resolutionNote {
+  color: var(--pw-muted);
+}
+.resolveCallout {
+  border: 1px solid var(--pw-action-border);
+  border-left: 3px solid var(--pw-action-bar);
+  border-radius: var(--pw-radius);
+  padding: 16px;
+  background: var(--pw-action-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.resolveCalloutTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--pw-text);
+}
+.resolveField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.resolveFieldLabel {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--pw-faint);
+  font-weight: 600;
+}
+.resolveActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── command-palette search (research §3.1 #2 / §4) ──
+   One box, prefix-routed on Enter. PAY- deep-links, CUST- filters the list, the other refs
+   surface an explicit "needs backend resolve route" notice rather than a silent no-op. */
+
+.commandSearch {
+  margin-bottom: 16px;
+}
+
+.commandForm {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 480px;
+}
+
+.commandIcon {
+  position: absolute;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  color: var(--pw-faint);
+  pointer-events: none;
+}
+
+.commandInput {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px 0 36px;
+  border: 1px solid var(--pw-border);
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--pw-text);
+  background: var(--pw-bg);
+}
+
+.commandInput:focus-visible {
+  outline: 2px solid var(--pw-accent);
+  outline-offset: 1px;
+}
+
+.commandNotice {
+  margin-top: 8px;
+  max-width: 480px;
+  padding: 6px 10px;
+  border: 1px solid #944f01;   /* yellow.dark2 */
+  border-radius: 6px;
+  background: #ffec9e;         /* yellow.light2 */
+  color: #944f01;              /* yellow.dark2 */
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* A stage body that is a vertical stack of cards, spanning the whole detail grid. */
+.stageStack {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* ── stage 3 enrichment table: field, optional before, after, source ── */
+.enrichTable {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.enrichWithBefore { --enrich-cols: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1.3fr); }
+.enrichNoBefore { --enrich-cols: minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(0, 1.4fr); }
+
+.enrichHead,
+.enrichRow {
+  display: grid;
+  grid-template-columns: var(--enrich-cols);
+  gap: 16px;
+  align-items: start;
+  padding: 8px 0;
+}
+
+.enrichHead {
+  padding-top: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--pw-border);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--pw-muted);
+}
+
+.enrichRow + .enrichRow {
+  border-top: 1px solid var(--pw-border-light);
+}
+
+.enrichRow > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.enrichField {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--pw-muted);
+}
+
+.enrichValue {
+  font-weight: 600;
+}
+
+.enrichSource {
+  justify-self: start;
+  max-width: 100%;
+}
+
+/* A long source name (REGULATORY-REPORTING-RULES) wraps inside its column instead of
+   running past the card edge. */
+.enrichSource > span {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* LG Tablet (768): below it the enrichment table becomes a stacked list. */
+@media (max-width: 767px) {
+  .enrichHead { display: none; }
+  .enrichRow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+/* ---- SWIFT gpi tracker (GpiTracker.js) ---- */
+/* A compact strip, not a card of its own: one header line, one hop chain, the report table
+   behind a disclosure. Shown only on the stages that write gpi reports (5 and 7). */
+.gpiTracker {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  background: var(--pw-surface);
+  border: 1px solid var(--pw-border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.gpiHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--pw-text);
+}
+.gpiTitle {
+  font-weight: 600;
+}
+.gpiNarrative {
+  color: var(--pw-muted);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.gpiChain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.gpiChainItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gpiArrow {
+  color: var(--pw-faint);
+}
+.gpiHop {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--pw-card-border);
+  border-radius: 999px;
+  background: var(--pw-bg);
+}
+.gpiHopStatus {
+  color: var(--pw-muted);
+  font-size: 12px;
+}
+.gpiHopDone {
+  border-color: var(--pw-accent);
+  background: var(--pw-accent-light);
+}
+.gpiHopBad {
+  border-color: var(--pw-danger);
+}
+.gpiTable {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.gpiTable th,
+.gpiTable td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--pw-border-light);
+}
+.gpiTable th {
+  color: var(--pw-faint);
+  font-weight: 600;
+}
+.gpiRowFinal td {
+  font-weight: 600;
+}
+.gpiRowUnreported td {
+  color: var(--pw-faint);
+}

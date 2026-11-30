@@ -1,0 +1,3210 @@
+/* Type comes from LeafyGreen at baseFontSize 16 (ShowcaseView). Do not set font-size here
+   except for code blocks; spacing uses the 4/8/16/24/32 scale. */
+
+.root {
+  max-width: 1920px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.title {
+  margin: 0 0 4px;
+}
+
+.health {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 2px 10px;
+  font-size: 13px;
+  border: 1px solid #c9d1cf;
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+.health span {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #b8c4c2;
+}
+
+.dotUp {
+  background: #00a35c;
+  animation: dotPulse 1.8s ease-out infinite;
+}
+
+@keyframes dotPulse {
+  0% { box-shadow: 0 0 0 0 rgba(0, 163, 92, 0.55); opacity: 1; }
+  70% { box-shadow: 0 0 0 6px rgba(0, 163, 92, 0); opacity: 0.6; }
+  100% { box-shadow: 0 0 0 0 rgba(0, 163, 92, 0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dotUp { animation: none; }
+}
+
+.dotDown {
+  background: #db3030;
+}
+
+.muted {
+  color: #5c6c75;
+}
+
+.mono {
+  font-family: "Source Code Pro", Menlo, monospace;
+}
+
+.error {
+  color: #db3030;
+}
+
+/* Page canvas + hero */
+.page {
+  min-height: 100%;
+  background:
+    radial-gradient(900px 360px at 12% -80px, rgba(0, 237, 100, 0.12), transparent 70%),
+    radial-gradient(700px 320px at 92% -60px, rgba(1, 107, 248, 0.08), transparent 70%),
+    #f6f8f7;
+}
+
+.hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 24px;
+  padding: 8px 0 8px;
+}
+
+.heroText {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.eyebrow {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #e3fcf7;
+  color: #00684a;
+  font-weight: 600;
+}
+
+/* Picker */
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+/* Scenario matrix: a behaviour label, then one equal-width slot per agent. */
+.matrix {
+  --label-col: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.matrixRow {
+  display: grid;
+  grid-template-columns: var(--label-col) repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.matrixRow {
+  align-items: stretch;
+  padding-top: 24px;
+  border-top: 1px solid #e8edeb;
+}
+
+.matrixRow:first-child { border-top: 0; padding-top: 0; }
+
+.matrixCell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.matrixCell > .cardWrap { flex: 1; }
+
+.matrixEmpty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  border: 1px dashed #c9d1cf;
+  border-radius: 12px;
+  color: #889397;
+  font-size: 13px;
+}
+
+/* Two scenarios compared in one slot: one heading, two half-width cards. */
+.pair {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--accent-bg, #e8edeb);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent-bg, #e8edeb) 35%, #fff);
+}
+
+.pairHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 0 4px;
+  font-size: 13px;
+}
+
+.pairTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent, #1c2d38);
+}
+
+.pairCards {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.groupHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.groupHead h3 {
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.groupHead p {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.groupIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-bg, #e8edeb);
+  color: var(--accent, #3d4f58);
+  flex: none;
+}
+
+.groupTitle {
+  margin: 0;
+}
+
+/* Narrow screens: each behaviour stacks its cells; the card pills still name the agent. */
+@media (max-width: 1100px) {
+  .matrixRow { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 700px) {
+  .pairCards { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Mode themes feed both the group header and its cards. */
+.mode_approval {
+  --accent: #016bf8;
+  --accent-bg: #e1f0ff;
+}
+
+.mode_refuses {
+  --accent: #b45f06;
+  --accent-bg: #fff1d6;
+}
+
+.mode_autonomous {
+  --accent: #00684a;
+  --accent-bg: #d8f7e9;
+}
+
+.mode_integrity {
+  --accent: #5a3ec8;
+  --accent-bg: #ece8ff;
+}
+
+.scenarioCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 16px 16px 12px 19px;
+  overflow: hidden;
+  text-align: left;
+  font: inherit;
+  color: #1c2d38;
+  background: #ffffff;
+  border: 1px solid #dbe2e0;
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(6, 22, 33, 0.04);
+  cursor: pointer;
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+
+/* The mode shows as a left accent; the group heading above already names it. */
+.scenarioCard::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent, #889397);
+}
+
+.scenarioCard:hover {
+  border-color: var(--accent, #889397);
+  box-shadow: 0 6px 20px rgba(6, 22, 33, 0.1);
+}
+
+.scenarioCard:focus-visible {
+  outline: 3px solid #0498ec;
+  outline-offset: 2px;
+}
+
+/* Which agent (or none) owns the scenario. Colour is per agent, not per mode, so it never
+   competes with the mode accent on the card's left edge. */
+.agentPill {
+  position: absolute; /* on the title's line, just left of the absolutely-placed info button */
+  top: 16px;
+  right: 44px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  border: 1px solid #c1c7c6;
+  background: #f9fbfa;
+  color: #3d4f58;
+}
+
+.agentPill_recon { border-color: #c0e8d6; background: #e3fcf7; color: #00684a; }
+.agentPill_cutoff { border-color: #ffdcb0; background: #fef7e3; color: #944f01; }
+.agentPill_none { border-color: #dcd6ff; background: #f5f3ff; color: #5a3ec8; }
+
+.cardTitle {
+  padding-right: 180px; /* clear the agent pill and the info button */
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.cardStory {
+  font-size: 13px;
+  line-height: 19px;
+  color: #3d4f58;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.decision {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: #f6f8f7;
+  border-radius: 8px;
+}
+
+.decisionRow {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  align-items: baseline;
+  gap: 8px;
+  cursor: help;
+}
+
+.decisionName {
+  margin: 0;
+  color: #889397;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.decisionLabel {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: #3d4f58;
+}
+
+.decisionAction {
+  font-weight: 600;
+  color: var(--accent, #1c2d38);
+}
+
+.cardFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.cardMeta {
+  font-size: 12px;
+  line-height: 16px;
+  color: #5c6c75;
+}
+
+.cardBadges {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+
+.ranMark {
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.ranMark {
+  background: #e8edeb;
+  color: #3d4f58;
+}
+
+.ranMark::before {
+  content: "\2713\00a0";
+}
+
+/* Walkthrough */
+.walkthrough {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.narrationTitle {
+  margin: 0;
+}
+
+.beat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border-left: 4px solid #016bf8;
+  border-radius: 4px;
+  background: #f4f7fb;
+}
+
+.note {
+  color: #00684a;
+}
+
+.narrationActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 220px;
+}
+
+@media (max-width: 1100px) {
+  .narrationActions {
+    align-items: flex-start;
+  }
+}
+
+.paneTitle {
+  margin: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Agent thinking */
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 16px;
+  border-left: 2px solid #e8edeb;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 480px;
+  overflow-y: auto;
+}
+
+.tlThought {
+  white-space: pre-wrap;
+}
+
+.tlTool {
+  font-family: "Source Code Pro", Menlo, monospace;
+  color: #016bf8;
+}
+
+.tlPre {
+  white-space: pre-wrap;
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+
+.evidence {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.proposal {
+  border-top: 1px solid #e8edeb;
+  padding-top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.policy {
+  color: #00684a;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Written to MongoDB */
+.writeList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.write {
+  border: 1px solid #e8edeb;
+  border-radius: 6px;
+  padding: 4px 10px;
+}
+
+.write[open] {
+  padding-bottom: 8px;
+}
+
+.writeSummary {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  list-style: none;
+}
+
+.writeSummary::-webkit-details-marker {
+  display: none;
+}
+
+.writeHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.writeCode {
+  margin-top: 8px;
+  max-height: 420px;
+  overflow: auto;
+}
+
+/* Walkthrough v2: story bar,
+scene + rail. One tone drives every accent. */
+.walkthrough {
+  --tone: #889397;
+  --tone-bg: #f9fbfa;
+}
+
+.tone_alert {
+  --tone: #db3030;
+  --tone-bg: #fef2f2;
+}
+
+.tone_waiting {
+  --tone: #ffc010;
+  --tone-bg: #fffbea;
+}
+
+.tone_resolved {
+  --tone: #00a35c;
+  --tone-bg: #f0fbf5;
+}
+
+/* Explicit neutral and info, so nested elements do not inherit the walkthrough's tone. */
+.tone_neutral {
+  --tone: #889397;
+  --tone-bg: #f9fbfa;
+}
+
+.tone_info {
+  --tone: #0b61a4;
+  --tone-bg: #e3f1fb;
+}
+
+.storyBar {
+  display: flex;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.storyNode {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+  background: #fff;
+  color: #5c6c75;
+}
+
+.storyDot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #c1c7c6;
+  font-size: 12px;
+  flex: none;
+}
+
+.story_done {
+  color: #1c2d38;
+}
+
+.story_done .storyDot {
+  background: #00a35c;
+  border-color: #00a35c;
+  color: #fff;
+}
+
+.story_current {
+  color: #1c2d38;
+  font-weight: 600;
+  border-color: #1c2d38;
+}
+
+.story_current .storyDot {
+  border-color: #1c2d38;
+}
+
+.storyNode.tone_alert,
+.storyNode.tone_waiting,
+.storyNode.tone_resolved {
+  border-color: var(--tone);
+  background: var(--tone-bg);
+}
+
+.storyNode.tone_alert .storyDot,
+.storyNode.tone_waiting .storyDot,
+.storyNode.tone_resolved .storyDot {
+  border-color: var(--tone);
+}
+
+.storyNode.story_done.tone_alert .storyDot,
+.storyNode.story_done.tone_waiting .storyDot,
+.storyNode.story_done.tone_resolved .storyDot {
+  background: var(--tone);
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.scene {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+}
+
+.toneStripe {
+  border-top: 4px solid var(--tone);
+}
+
+.sceneHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notesSummary,
+.railDocsSummary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #3d4f58;
+}
+
+.rail {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.railCard,
+.railDocs {
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Tone marks the edge only; a tinted fill on every card turned the whole page pink. */
+.toneBorder {
+  border-color: var(--tone);
+  background: #fff;
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .stage {
+    grid-template-columns: 1fr;
+  }
+
+  .rail {
+    position: static;
+  }
+
+  .storyBar {
+    flex-wrap: wrap;
+  }
+}
+
+/* Scenes */
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #889397;
+}
+
+.checkDone {
+  color: #1c2d38;
+}
+
+.checkDone svg {
+  color: #00a35c;
+}
+
+.gapRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+
+.gapSide {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+}
+
+.gapFigure {
+  font-size: 32px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gapBad {
+  border-color: #db3030;
+  color: #b31b1b;
+}
+
+.gapOk {
+  border-color: #00a35c;
+  color: #00684a;
+}
+
+.exceptionCard {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+}
+
+.findingCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+  background: #f9fbfa;
+}
+
+.proposalAction {
+  font-size: 20px;
+  font-weight: 600;
+}
+
+/* Scene variants */
+.diffMark {
+  background: #ffe2e2;
+  color: #b31b1b;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.ringWrap {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 24px;
+  border: 2px dashed #c1c7c6;
+  border-radius: 12px;
+}
+
+.linesTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.linesTable th,
+.linesTable td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid #e8edeb;
+}
+
+.lineOrphan {
+  background: #fef2f2;
+  color: #b31b1b;
+  font-weight: 600;
+}
+
+.checkDone svg.refusedIcon,
+.refusedIcon {
+  color: #db3030;
+}
+
+/* Cut-off walkthrough */
+.agentToggle {
+  align-self: flex-start;
+}
+
+.clockStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 32px;
+  padding: 16px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+}
+
+.clockFigure {
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.presenterBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actionLog {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.closeOut {
+  gap: 12px;
+}
+
+.closeOut .actions {
+  margin-top: 4px;
+}
+
+/* Live events: newest on top, each line slides in from the right. */
+.liveLog {
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.liveLogHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #00a35c;
+  animation: livePulse 2s infinite;
+}
+
+.liveList {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px 0 0;
+  max-height: 340px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.liveItem {
+  --lane: #5c6c75;
+  border-left: 3px solid var(--lane);
+  background: #f9fbfa;
+  border-radius: 0 8px 8px 0;
+  padding: 6px 10px;
+  animation: liveSlideIn 0.35s ease-out;
+}
+
+.lane_agent { --lane: #7c3aed; }
+.lane_mongo { --lane: #00a35c; }
+.lane_human { --lane: #f57c00; }
+.lane_code { --lane: #0b61a4; }
+
+.liveTone_alert { background: #fef2f2; }
+.liveTone_good { background: #f0faf4; }
+.liveTone_wait { background: #fffbeb; }
+
+.liveMeta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.liveLane {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--lane);
+}
+
+.liveTitle {
+  font-weight: 600;
+}
+
+@keyframes liveSlideIn {
+  from { opacity: 0; transform: translateX(32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liveItem, .liveDot { animation: none; }
+}
+
+.liveWrites > summary {
+  cursor: pointer;
+}
+
+.liveWrites .writeList {
+  margin-top: 8px;
+}
+
+/* Scenario info: a small "i" that reveals the full brief on hover or focus. */
+.infoWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.infoBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #b8c4c2;
+  border-radius: 50%;
+  background: #fff;
+  color: #3d4f58;
+  cursor: help;
+}
+
+.infoBtn:hover,
+.infoBtn:focus-visible {
+  border-color: #00684a;
+  color: #00684a;
+}
+
+.infoPop {
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  width: 380px;
+  max-width: 80vw;
+  padding-top: 8px;
+  text-align: left;
+  cursor: default;
+}
+
+.infoPopInner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #d8e0dd;
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 30, 43, 0.16);
+}
+
+.infoWrap:hover .infoPop,
+.infoWrap:focus-within .infoPop {
+  display: block;
+}
+
+.briefFact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dial {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialTrack {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dialStop {
+  width: 18px;
+  height: 8px;
+  border-radius: 4px;
+  background: #d8e0dd;
+}
+
+.dialStopOn {
+  background: #00684a;
+}
+
+.dialLabel {
+  font-weight: 600;
+  color: #00684a;
+}
+
+
+.cardWrap {
+  position: relative;
+  display: flex;
+}
+
+.cardWrap > .scenarioCard {
+  flex: 1;
+}
+
+.cardInfo {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+
+.railTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Phase 1: always-visible brief, Guided/Explore toggle and the always-open MongoDB panel. */
+.headerControls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.briefStrip {
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+  padding: 16px 20px;
+}
+
+.briefSummary {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.briefSummary::-webkit-details-marker {
+  display: none;
+}
+
+.briefToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.briefStrip[open] .briefCaret {
+  transform: rotate(180deg);
+}
+
+.briefBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.briefDefinition {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.briefGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+.mongoPanel {
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.moment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* Run console: the central panel. Next bar, one chronological log, the decision pinned below. */
+.runControl {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 10px 16px;
+  background: #fff;
+  border: 1px solid #d5dedb;
+  border-left: 6px solid var(--tone);
+  border-radius: 12px;
+}
+
+.runRow {
+  display: flex;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.runRow > .runControl {
+  flex: 1;
+  min-width: 0;
+  /* Grow with the text: a fixed-height scroller clipped the narration mid-sentence. */
+  align-items: flex-start;
+}
+
+.runActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.runLogBox {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  position: relative;
+  /* Grows with its events up to the old fixed height; the inner list scrolls beyond that. */
+  max-height: 520px;
+  gap: 6px;
+  padding: 12px 16px;
+  border: 1px solid #d5dedb;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.stepCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.stepCardNav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepArrow {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid #c9d1cf;
+  border-radius: 999px;
+  background: #fff;
+  color: #3d4f58;
+  cursor: pointer;
+}
+
+.stepArrow:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.stepBack {
+  margin-left: 8px;
+  border: 0;
+  background: none;
+  color: #016bf8;
+  cursor: pointer;
+}
+
+.stepCols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.stepCol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stepBeat {
+  padding-left: 12px;
+  border-left: 3px solid #016bf8;
+}
+
+.runNext {
+  font-weight: 600;
+}
+
+.runLogHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e8edeb;
+}
+
+.runLogToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.runLogToggle:hover { background: #f4f7f6; }
+
+/* Folded: the header is the whole box, so drop its divider. */
+.runLogHead:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.runFilters {
+  display: flex;
+  gap: 4px;
+}
+
+.runFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border: 1px solid #c9d1cf;
+  border-radius: 999px;
+  background: #fff;
+  color: #3d4f58;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.runFilterOn {
+  background: #001e2b;
+  border-color: #001e2b;
+  color: #fff;
+}
+
+.runLog {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Reconciliation walkthrough: the console takes the whole page; scenario and payment sit in
+   a band across its top. */
+.stageFull {
+  display: flex;
+  flex-direction: column;
+}
+
+.stageFull .scene {
+  min-height: calc(100vh - 140px);
+}
+
+/* Console on the left, one card on the right: the run actions above the AI panel. */
+.consoleGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 16px;
+  align-items: start;
+}
+
+.rightCol {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  max-height: calc(100vh - 32px);
+  /* The rail scrolls as one column; only the tool-call list keeps its own scroller. */
+  overflow-y: auto;
+  padding: 24px;
+  background: #fff;
+  border: 1px solid #e8edeb;
+  border-top: 4px solid #7c3aed;
+  border-radius: 16px;
+}
+
+@media (max-width: 1280px) {
+  .consoleGrid { grid-template-columns: minmax(0, 1fr); }
+  .rightCol { position: static; max-height: none; }
+}
+
+.runTop {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.payCard {
+  gap: 3px;
+  padding: 10px 14px;
+}
+
+.payFact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.payFactIcon {
+  flex: none;
+  color: #5c6c75;
+}
+
+.briefTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.briefFeatures {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.runTop > .briefStrip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  /* The brief describes the scenario, not its state, so it stays neutral. */
+  background: #fff;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.briefHead,
+.briefMongo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.runTop > .railCard {
+  height: 100%;
+}
+
+.runPhase {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 2px;
+}
+
+.runPhaseRule {
+  flex: 1;
+  height: 1px;
+  background: #e8edeb;
+}
+
+.runEvent {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 2px 0;
+  animation: runIn 0.35s ease-out;
+}
+
+/* The timeline: a thin rail running down through the lane nodes. */
+.runEvent::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 26px;
+  bottom: -2px;
+  width: 2px;
+  background: #e3eae7;
+}
+
+.runLog > div:last-child .runEvent::before {
+  display: none;
+}
+
+.runNode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--lane);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--lane) 14%, #fff);
+  z-index: 1;
+}
+
+.runCard {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  background: #fff;
+  border: 1px solid #e3eae7;
+  border-left: 3px solid var(--lane);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* LeafyGreen Body is 16px; inside the log every text block follows the card's 13px instead. */
+.runCard :is(p, div, li, summary) {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+/* Routine events: no box of their own, just a rule, so milestones stand out. */
+.runCardQuiet {
+  background: transparent;
+  border-color: transparent;
+  border-left-color: color-mix(in srgb, var(--lane) 45%, #fff);
+}
+
+.logRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.logRow + .logRow {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid #eef2f0;
+}
+
+.logRowBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.logRowTime {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.jumpLatest {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: #001e2b;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 30, 43, 0.25);
+}
+
+.runCard_alert { background: #fef2f2; }
+.runCard_good { background: #f0faf4; }
+.runCard_wait { background: #fffbeb; }
+
+.runCardFeature {
+  padding: 8px 12px;
+  box-shadow: 0 1px 4px rgba(0, 30, 43, 0.08);
+}
+
+.featureList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.featureList li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.featureTick {
+  flex: none;
+  margin-top: 4px;
+  color: var(--lane);
+}
+
+.checkOk svg { flex: none; margin-top: 2px; color: #00a35c; }
+.checkBad svg { flex: none; margin-top: 2px; color: #db3030; }
+
+.thought {
+  color: #3d4f58;
+  padding-left: 8px;
+  border-left: 2px solid #e3eae7;
+}
+
+.runCard .mono {
+  font-size: 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.runMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.2;
+}
+
+.runMeta .muted {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.runLane {
+  color: var(--lane);
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.runPhaseChip {
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #001e2b;
+  color: #fff;
+  font-size: 10px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.runCount {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 30, 43, 0.08);
+  font-size: 11px;
+  text-align: center;
+}
+
+.runFilter svg {
+  color: var(--lane, currentColor);
+}
+
+.runFilterOn svg {
+  color: #fff;
+}
+
+.runFilterOn .runCount {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.runTitle {
+  cursor: default;
+  font-weight: 500;
+  color: #1c2d38;
+}
+
+summary.runTitle {
+  cursor: pointer;
+}
+
+.runTag {
+  margin-left: 8px;
+}
+
+/* The proposal waiting on the presenter: pinned to the bottom of the viewport so it is never
+   off screen, and compact so it does not cover the run. */
+.decisionDock {
+  position: sticky;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 2px solid #ffc010;
+  border-radius: 12px;
+  background: #fffbeb;
+  box-shadow: 0 -4px 16px rgba(28, 45, 56, 0.12);
+}
+
+.decisionDock .proposal.proposalCompact {
+  border-top: 0;
+  padding-top: 0;
+  gap: 4px;
+}
+
+.decisionDock .proposalAction { font-size: 16px; }
+
+.dockMore summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #5c6c75;
+}
+
+.dockMore > * { margin-top: 6px; }
+
+.reviewPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 20px;
+  border: 2px solid #ffc010;
+  border-radius: 12px;
+  background: #fffbeb;
+}
+
+@keyframes runIn {
+  from { opacity: 0; transform: translateX(12px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .runEvent { animation: none; }
+}
+
+/* The stall card's bar sweeps while the log holds, so the pause reads as a wait, not a freeze. */
+.stallBar {
+  height: 3px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #e5b3b3 0%, #db3030 50%, #e5b3b3 100%);
+  background-size: 200% 100%;
+  animation: stallSweep 1.6s linear infinite;
+}
+
+@keyframes stallSweep {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
+}
+
+.runPending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 2px 32px;
+  color: #5c6c75;
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stallBar { animation: none; }
+}
+
+/* Activity bar: always on screen at one height, status on the left, the step's control on the right. */
+.activity {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-height: 48px;
+  box-sizing: border-box;
+  margin: 8px 0;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--lane, #5c6c75);
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
+}
+
+.activityIcon {
+  display: inline-flex;
+  color: var(--lane, #5c6c75);
+  animation: livePulse 1.6s infinite;
+}
+
+.activityText {
+  font-weight: 600;
+}
+
+.activityStatus {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The step's control sits at the right end of its status line. */
+.activityActions {
+  margin-left: auto;
+}
+
+.lane_idle { --lane: #889397; }
+
+.activityIconIdle { animation: none; }
+
+/* Indeterminate progress line along the bar's bottom edge while a step works. */
+.activityBusy::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 30%;
+  background: var(--lane, #5c6c75);
+  animation: activitySweep 1.4s ease-in-out infinite;
+}
+
+@keyframes activitySweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(400%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activityBusy::after { animation: none; width: 100%; opacity: 0.4; }
+}
+
+.activityTime {
+  color: #5c6c75;
+  font-variant-numeric: tabular-nums;
+}
+
+.activityHint {
+  color: #5c6c75;
+  font-size: 13px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activityIcon { animation: none; }
+}
+
+/* Payment lifecycle pipeline (cut-off walkthrough) */
+.pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid #e8edeb;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.pipelineHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.pipelineNow {
+  font-weight: 600;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* Nothing sent yet: read as a quiet hint, not a status. */
+.pipelineIdle {
+  font-weight: 400;
+  color: #5c6c75;
+}
+
+.pipelineTrackIdle {
+  opacity: 0.6;
+}
+
+.pipelineState {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f1f5f4;
+  font-family: "Source Code Pro", monospace;
+  font-size: 12px;
+}
+
+.pipelineTrack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(80px, 1fr));
+  overflow-x: auto;
+}
+
+.pipeStage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  text-align: center;
+}
+
+/* The connector runs from this node to the next; it is solid once the stage is done. */
+.pipeStage:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: calc(50% + 14px);
+  right: calc(-50% + 14px);
+  height: 2px;
+  background: #d6dedb;
+}
+
+.pipe_done:not(:last-child)::after {
+  background: #00a35c;
+}
+
+.pipeNode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #c9d1cf;
+  background: #ffffff;
+  color: #5c6c75;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pipeLabel {
+  font-size: 11px;
+  line-height: 14px;
+  color: #5c6c75;
+}
+
+.pipe_done .pipeNode {
+  border-color: #00a35c;
+  background: #00a35c;
+  color: #ffffff;
+}
+
+.pipe_now .pipeNode {
+  border-color: #016bf8;
+  background: #e1f0ff;
+  color: #016bf8;
+  box-shadow: 0 0 0 4px rgba(1, 107, 248, 0.15);
+}
+
+.pipe_held .pipeNode {
+  border-color: #ffc010;
+  background: #fffbea;
+  color: #944f01;
+  box-shadow: 0 0 0 4px rgba(255, 192, 16, 0.3);
+}
+
+.pipe_failed .pipeNode {
+  border-color: #db3030;
+  background: #fef2f2;
+  color: #db3030;
+}
+
+.pipe_now .pipeLabel,
+.pipe_held .pipeLabel,
+.pipe_failed .pipeLabel {
+  color: #001e2b;
+  font-weight: 600;
+}
+
+.pipeAgent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f1ecff;
+  color: #5e0c9e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pipelineNote {
+  margin: 0;
+}
+
+.pipelineNoteHeld {
+  padding: 8px 12px;
+  border-left: 3px solid #ffc010;
+  background: #fffbea;
+}
+
+/* Stage 8 is a hand-off, not a step the scenario waits on. */
+.pipe_next .pipeNode {
+  border-style: dashed;
+  border-color: #016bf8;
+  background: #ffffff;
+  color: #016bf8;
+}
+
+.pipe_next .pipeLabel {
+  color: #016bf8;
+  font-weight: 600;
+}
+
+.pipelineHandoff {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid #c3e7ca;
+  border-radius: 8px;
+  background: #f0faf3;
+  color: #00684a;
+}
+
+.pipelineHandoffText {
+  flex: 1 1 240px;
+  color: #001e2b;
+}
+
+.pipelineHandoffLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 6px;
+  background: #016bf8;
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.pipelineHandoffLink:hover {
+  background: #0059d6;
+}
+
+/* AI panel */
+.aiPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.aiHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aiTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #7c3aed;
+}
+
+.aiState {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #f1f4f3;
+  color: #5c6c75;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.aiThinking { background: #f3ecfe; color: #7c3aed; }
+.aiWaiting { background: #fff3cd; color: #8a5a00; }
+.aiFailed { background: #fde8e8; color: #b42318; }
+
+.aiBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 160px;
+  overflow-y: auto;
+  /* Card borders were touching the scrollbar and looked clipped. */
+  overflow-x: hidden;
+  padding-right: 6px;
+  scrollbar-gutter: stable;
+}
+
+.aiSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aiSectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.aiTouched {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f6f8f7;
+  color: #5c6c75;
+}
+
+.aiTouched svg { flex: none; margin-top: 3px; }
+
+/* Timeline: a rail down the left, one node per thought or tool call. */
+.aiTimeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aiItem {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.aiItem::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 24px;
+  bottom: 0;
+  width: 2px;
+  background: #e3e9e7;
+}
+
+.aiItem:last-child { padding-bottom: 0; }
+.aiItem:last-child::before { display: none; }
+
+.aiNode {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px currentColor;
+  background: #fff;
+}
+
+.aiNode_think { color: #7c3aed; background: #f3ecfe; }
+.aiNode_ok { color: #00684a; background: #e3fcf7; }
+.aiNode_bad { color: #b42318; background: #fde8e8; }
+.aiNode_run { color: #7c3aed; background: #fff; }
+
+.aiSpinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #d6c4f7;
+  border-top-color: #7c3aed;
+  border-radius: 50%;
+  animation: aiSpin 0.8s linear infinite;
+}
+
+@keyframes aiSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .aiSpinner { animation: none; } }
+
+.aiKicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #7c3aed;
+}
+
+.aiThoughtCard {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 0;
+}
+
+.aiThoughtText {
+  color: #3d4f58;
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.aiClamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.aiMore {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #5c6c75;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.aiCall {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid #e8edeb;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.aiCallBad { border-color: #f3c6c2; background: #fff8f7; }
+
+.aiCallHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.aiCallTitle { font-weight: 600; color: #1c2d38; }
+
+.aiStatus {
+  flex: none;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: #f1f4f3;
+  color: #5c6c75;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.aiToolName {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: monospace;
+  font-size: 12px;
+  color: #5c6c75;
+}
+
+.aiArgs { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.aiArg {
+  display: inline-flex;
+  gap: 6px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #f6f8f7;
+  font-family: monospace;
+  font-size: 11px;
+  color: #1c2d38;
+}
+
+.aiArgKey { color: #7c3aed; }
+
+.aiAccess {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.aiAccessLabel {
+  flex: none;
+  width: 40px;
+  padding-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #5c6c75;
+}
+
+.aiDetails summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #5c6c75;
+  list-style: none;
+}
+
+.aiDetails summary::-webkit-details-marker { display: none; }
+.aiDetails[open] .aiCaret { transform: rotate(90deg); }
+
+.aiPre {
+  margin: 6px 0 0;
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: #f6f8f7;
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.aiConclusion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #cfe9dd;
+  border-radius: 10px;
+  background: #f4fbf7;
+}
+
+.aiConclusionHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: #00684a;
+}
+
+.aiFacts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.aiFact { display: flex; flex-direction: column; }
+.aiFact dt { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #5c6c75; }
+.aiFact dd { margin: 0; color: #1c2d38; }
+.aiActions { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.aiActions li { display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 18px; }
+
+.mongoChips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.mongoChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: monospace;
+}
+
+.mongoRead { background: #e3f1fb; color: #0b61a4; }
+.mongoWrite { background: #e3fcf7; color: #00684a; }
+
+/* Compact typography for the run header: the scenario card, the payment card and the step card
+   used the full 16px/28px body, which made each of them tall. The extra class in the selector
+   outranks LeafyGreen's own single-class Body styles. */
+.runTop > .briefStrip > p,
+.stepCol > p,
+.pipeline .pipelineNote,
+.closeOut p,
+.closeOut .checkRow span {
+  font-size: 13px;
+  line-height: 19px;
+  margin: 0;
+}
+
+.payCard .payFact > span {
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.payCard .paneTitle {
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.runTop .briefHead + .chipRow,
+.payCard .chipRow {
+  gap: 4px;
+}
+
+/* Breadcrumb above a running scenario: navigation, kept apart from the step controls. */
+/* Start over sits at the far end of the breadcrumb, away from the step controls. */
+.crumbAction {
+  margin-left: auto;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -12px;
+  font-size: 14px;
+  color: #5c6c75;
+}
+
+.crumbBack {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: #016bf8;
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumbBack:hover {
+  background: #e1f0ff;
+}
+
+.crumbHere {
+  color: #1c2d38;
+  font-weight: 600;
+}
+
+/* Agent panel: where the agent is, the pinned finding, and one-line tool-call rows. */
+.aiActivation {
+  font-size: 12px;
+  line-height: 16px;
+  color: #5c6c75;
+}
+
+.aiFlow {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.aiFlowStep {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.aiFlowStep:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: calc(50% + 10px);
+  right: calc(-50% + 10px);
+  height: 2px;
+  background: #d6dedb;
+}
+
+.aiFlow_done:not(:last-child)::after { background: #00a35c; }
+
+.aiFlowDot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #c9d1cf;
+  background: #fff;
+  color: #5c6c75;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.aiFlowLabel {
+  font-size: 11px;
+  line-height: 14px;
+  color: #5c6c75;
+}
+
+.aiFlow_done .aiFlowDot { border-color: #00a35c; background: #00a35c; color: #fff; }
+.aiFlow_now .aiFlowDot { border-color: #7c3aed; background: #f3ecfe; box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15); }
+.aiFlow_wait .aiFlowDot { border-color: #ffc010; background: #fffbea; box-shadow: 0 0 0 3px rgba(255, 192, 16, 0.3); }
+.aiFlow_skip .aiFlowDot { border-style: dashed; }
+.aiFlow_now .aiFlowLabel,
+.aiFlow_wait .aiFlowLabel { color: #001e2b; font-weight: 600; }
+.aiFlow_skip .aiFlowLabel { color: #a3afb5; }
+
+.aiSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+  padding: 10px 12px;
+  border: 1px solid #cfe9dd;
+  border-radius: 10px;
+  background: #f4fbf7;
+}
+
+.aiChips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.aiChip {
+  display: inline-flex;
+  gap: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #cfe9dd;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1c2d38;
+}
+
+.aiChipKey { font-weight: 400; color: #5c6c75; }
+
+.aiSummary .aiSummaryText {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: #1c2d38;
+}
+
+.aiProposes { font-size: 13px; color: #1c2d38; }
+
+.aiSummaryMore summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #5c6c75;
+}
+
+.aiSummary .featureList { margin: 6px 0 0; font-size: 12px; line-height: 17px; }
+
+.aiSectionTools { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; }
+
+.aiToggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #016bf8;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* A tool call is one row; the detail opens under it. */
+.aiRow {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid #e8edeb;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.aiRowSummary {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.aiRowSummary::-webkit-details-marker { display: none; }
+
+.aiRowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.aiRow .aiCallTitle { font-size: 13px; line-height: 18px; }
+
+.aiFinding {
+  font-size: 12px;
+  line-height: 17px;
+  color: #1c2d38;
+  overflow-wrap: anywhere;
+}
+
+.aiFindingBad { color: #b42318; }
+
+.aiMeta {
+  font-size: 11px;
+  line-height: 15px;
+  color: #7a8a92;
+}
+
+.aiRow[open] .aiCaret { transform: rotate(90deg); }
+.aiRow .aiCaret { flex: none; margin-top: 5px; color: #5c6c75; }
+
+.aiRowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #eef2f0;
+}
+
+/* End-of-run summary, sitting under the lifecycle strip. */
+.resultBar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 14px;
+  border: 1px solid #b7e1c8;
+  border-radius: 10px;
+  background: #f0faf4;
+}
+
+.resultBarWarn {
+  border-color: #f3b4b4;
+  background: #fef2f2;
+}
+
+.resultHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+.resultGap {
+  font-size: 13px;
+  color: #3d4f58;
+}
+
+.resultLink {
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.resultText {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+/* W1 concurrency showcase */
+.lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) 150px;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.laneLabel {
+  font-family: "Source Code Pro", Menlo, monospace;
+}
+
+.laneTrack {
+  position: relative;
+  height: 12px;
+  background: #f0f4f4;
+  border-radius: 6px;
+}
+
+.laneBar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 6px;
+}
+
+.laneWon { background: #00a35c; }
+.laneRefused { background: #889397; }
+.laneError { background: #db3030; }
+
+.laneOutcome {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.laneHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* MongoDB setup panel: sits in the console's right column where the agent panel would. */
+.setupPanel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setupHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setupSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setupStep {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #e8edeb;
+  border-left: 3px solid #00a35c;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.setupStepIdle {
+  border-left-color: #c9d1cf;
+  background: #f9fbfa;
+}
+
+.setupStepHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setupNum {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #d8f7e9;
+  color: #00684a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  text-align: center;
+}
+
+.setupStepIdle .setupNum {
+  background: #e8edeb;
+  color: #5c6c75;
+}
+
+.setupStepTitle {
+  font-weight: 600;
+  color: #1c2d38;
+}
+
+.setupChip {
+  margin-left: auto;
+  flex: none;
+}
+
+.setupStepBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: #3d4f58;
+}
+
+.setupStepBody > p,
+.setupStepBody > span {
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.setupChecks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.setupChecks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.setupChecks svg {
+  flex: none;
+  color: #00a35c;
+}
+
+/* Per-payment MongoDB steps: one card per concurrent payment, steps revealed in lockstep. */
+.opsGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .opsGrid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.opsCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #e8edeb;
+  border-radius: 16px;
+  background: #fff;
+}
+
+.opsHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.opsTitle {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+.opsList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.opsStep {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 3px solid var(--tone);
+}
+
+.opsWhere {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5c6c75;
+}
+
+.opsRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.opsDot {
+  display: inline-flex;
+  flex: none;
+  color: var(--tone);
+}
+
+.opsStepTitle {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.opsResult {
+  margin-left: auto;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone) 14%, #fff);
+  color: var(--tone);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.opsNote {
+  font-size: 12px;
+  line-height: 17px;
+  color: #3d4f58;
+}
+
+.opsCode summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: #5c6c75;
+}
+
+.opsPre {
+  margin: 4px 0 0;
+  padding: 8px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: #f6f8f7;
+  font-family: "Source Code Pro", Menlo, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.opsGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* W1 write skew: built on the shared card, tone and typography styles. */
+.w1CardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.w1Code {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.w1Code .opsPre {
+  margin: 0;
+}
+
+.w1Compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 20px;
+}
+
+.w1Half {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 12px;
+  border-left: 3px solid var(--tone);
+}
+
+.w1Detail > summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #5c6c75;
+}
+
+
+
+.w1Row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-left: 3px solid var(--tone);
+  border-radius: 8px;
+  background: var(--tone-bg);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.w1RowIcon {
+  flex: none;
+  color: var(--tone);
+}
+
+/* The outcome comes first in each contrast card, big enough to read from across the room. */
+.w1Half .w1Headline {
+  margin: 0;
+  color: var(--tone);
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.railCard .w1Why,
+.railCard .w1Question {
+  margin: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: #5c6c75;
+}
+
+.railCard .w1Question {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  color: #001e2b;
+}
+
+/* Balance bar: segments sized by amount on a total-demand scale; positions come in as --at / --size. */
+.w1Legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #5c6c75;
+}
+
+.w1Legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 6px;
+  border-radius: 3px;
+}
+
+.w1Bar {
+  position: relative;
+  height: 44px;
+  border-radius: 8px;
+  background: #f6f8f7;
+  overflow: hidden;
+}
+
+.w1Overdraft {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--at);
+  right: 0;
+  z-index: 1;
+  border-left: 2px solid #db3030;
+  background: repeating-linear-gradient(135deg, rgba(219, 48, 48, 0.12) 0 6px, rgba(219, 48, 48, 0.24) 6px 12px);
+  pointer-events: none;
+}
+
+.w1Seg {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: var(--at);
+  width: var(--size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 220ms cubic-bezier(0.33, 1, 0.68, 1), color 220ms;
+}
+
+.segPending {
+  background: #fff;
+  color: #5c6c75;
+  border: 1px solid #c1c7c6;
+}
+
+.segOk {
+  background: #00a35c;
+  color: #fff;
+}
+
+.segRefused {
+  background: #fff;
+  color: #db3030;
+  border: 1px dashed #db3030;
+}
+
+.w1Scale {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  font-family: "Source Code Pro", Menlo, monospace;
+  font-size: 11px;
+  color: #5c6c75;
+}
+
+.w1ScaleOver {
+  color: #db3030;
+}
+
+.w1ScaleZero {
+  position: absolute;
+  left: var(--at);
+  transform: translateX(-50%);
+  color: #db3030;
+  font-weight: 600;
+}
+
+/* Design panel: the AI panel's frame, with MongoDB green in place of the agent's purple. */
+.w1PanelTitle {
+  color: #00684a;
+}
+
+.w1Steps {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* The rail the dots sit on. */
+.w1Steps::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: #e8edeb;
+}
+
+.w1Step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: opacity 220ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+.w1StepDot {
+  position: absolute;
+  left: -22px;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 2px solid #00a35c;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.w1StepActive .w1StepDot {
+  background: #00a35c;
+  box-shadow: 0 0 0 4px #e3fcf7;
+}
+
+.w1StepIdle {
+  opacity: 0.45;
+}
+
+.w1StepIdle .w1StepDot {
+  border-color: #c1c7c6;
+}
+
+.w1StepIdle:hover {
+  opacity: 1;
+}
+
+.w1StepHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.w1StepTitle {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: #001e2b;
+}
+
+/* The extra class outranks LeafyGreen's own Body and InlineCode sizes in this compact panel. */
+.w1Step .w1StepBody {
+  font-size: 12px;
+  line-height: 18px;
+  color: #5c6c75;
+}
+
+.w1Step .w1StepBody code {
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.w1CodeLabel {
+  font-family: "Source Code Pro", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: #5c6c75;
+}
+
+.w1StepActive .w1StepBody {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #e3fcf7;
+  color: #1c2d38;
+}
