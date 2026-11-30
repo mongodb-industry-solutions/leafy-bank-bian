@@ -41,10 +41,12 @@ const BENEFICIARY_CURRENCIES = ["CAD", "USD", "EUR", "GBP"];
 
 const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
-const SCENARIOS = [
-  { value: "HAPPY", label: "Accept normally" },
-  { value: "SANCTIONS", label: "Sanctions hit" },
-];
+// Scenario picker hidden for now: every generated wire is "Accept normally" (HAPPY, set in
+// INITIAL). Restore this list and the Select below to bring back the sanctions-hit path.
+// const SCENARIOS = [
+//   { value: "HAPPY", label: "Accept normally" },
+//   { value: "SANCTIONS", label: "Sanctions hit" },
+// ];
 
 const INITIAL = {
   wireType: "INTERNATIONAL",
@@ -202,6 +204,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
           ))}
         </datalist>
 
+        {/* Scenario picker hidden for now; see SCENARIOS above.
         <Select
           label="Scenario"
           value={form.scenario}
@@ -212,6 +215,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
             <Option key={s.value} value={s.value}>{s.label}</Option>
           ))}
         </Select>
+        */}
 
         {error && <Banner variant="danger">{error}</Banner>}
       </div>
