@@ -230,6 +230,29 @@ steps:
           - "Dockerfile.ledger"
           - "environment/staging.yaml"
 
+  - name: publish-payment-agent
+    image: plugins/kaniko-ecr
+    settings:
+      create_repository: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-payment-agent
+      tags:
+        - git-${DRONE_COMMIT_SHA:0:7}
+        - latest
+      dockerfile: Dockerfile.payment_agent
+      access_key:
+        from_secret: ecr_access_key
+      secret_key:
+        from_secret: ecr_secret_key
+    when:
+      event:
+        - push
+      paths:
+        include:
+          - "backend/payment_agent/**"
+          - "Dockerfile.payment_agent"
+          - "environment/staging.yaml"
+
   # ---------- deploy ----------
   - name: deploy-frontend-staging
     image: public.ecr.aws/kanopy/drone-helm:v3
@@ -353,6 +376,37 @@ steps:
         include:
           - "backend/ledger/**"
           - "Dockerfile.ledger"
+          - "environment/staging.yaml"
+
+  # Bedrock access via the IRSA service account in staging.yaml. No ingress: only the
+  # frontend proxy (AGENTS_BACKEND_URL) calls it, in-cluster.
+  - name: deploy-payment-agent-staging
+    image: public.ecr.aws/kanopy/drone-helm:v3
+    settings:
+      chart: mongodb/web-app
+      chart_version: 4.30.0
+      add_repos: [mongodb=https://10gen.github.io/helm-charts]
+      namespace: industrysolutions
+      release: leafy-bank-bian-payment-agent
+      values:
+        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}"
+        - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-payment-agent"
+        - "mesh.enabled=true"
+        - "resources.limits.cpu=1000m"
+        - "resources.limits.memory=1024Mi"
+        - "resources.requests.cpu=250m"
+        - "resources.requests.memory=256Mi"
+      api_server: https://api.staging.corp.mongodb.com
+      kubernetes_token:
+        from_secret: staging_kubernetes_token
+      values_files: ["environment/staging.yaml"]
+    when:
+      event:
+        - push
+      paths:
+        include:
+          - "backend/payment_agent/**"
+          - "Dockerfile.payment_agent"
           - "environment/staging.yaml"
 
 ---

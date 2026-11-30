@@ -22,10 +22,8 @@ env:
   # the transactions service verifies it, and the payment's caller identity comes from the
   # token rather than from the request body.
   #
-  # ⚠️ `PARTY_AUTH_SECRET` is NOT set here on purpose — HS256 is a shared secret, so
-  # anyone holding it can mint a token for any customer. Add it as an `envSecrets:` entry
-  # (same value for BOTH services) before this is worth anything. Until then both services
-  # fall back to a built-in demo secret and log a warning at first use.
+  # `PARTY_AUTH_SECRET` comes from `envSecrets` below, never plain `env` — HS256 is a
+  # shared secret, so anyone holding it can mint a token for any customer.
   PARTY_AUTH_TOKEN_TTL_SECONDS: "3600"
   # false = a request with no token still works, using the body's `customerId` (stage 2
   # records the authentication check as SKIP). Flip to "true" once every caller sends a
@@ -36,12 +34,25 @@ env:
   ACCOUNTS_BACKEND_URL: http://leafy-bank-bian-accounts-web-app:80
   TRANSACTIONS_BACKEND_URL: http://leafy-bank-bian-transactions-web-app:80
   LEDGER_BACKEND_URL: http://leafy-bank-bian-ledger-web-app:80
+  AGENTS_BACKEND_URL: http://leafy-bank-bian-payment-agent-web-app:80
+  # payment_agent → ledger (TRANSACTIONS_BASE_URL above serves it too).
+  LEDGER_BASE_URL: http://leafy-bank-bian-ledger-web-app:80
+  AWS_REGION: us-east-1
+  # Singleton DB workers: exactly ONE deployment per database may run each of these.
+  # Staging owns the `leafy-bank-bian` DB (staging-dev uses `leafy-bank-bian-dev`), so
+  # they are on here; any local .env pointed at this DB must keep them false.
+  ENABLE_RECONCILIATION_AGENT: "true"   # payment_agent
+  ENABLE_CUTOFF_AGENT: "true"           # payment_agent
+  ENABLE_CUTOFF_RELEASE_JANITOR: "true" # transactions
+  CUTOFF_RELEASE_AFTER_SECONDS: "1200"  # transactions
   CHATBOT_BACKEND_URL: http://cross-be-pdf-rag-web-app:80
   OPENFINANCE_CHATBOT_BACKEND_URL: http://openfinance-chatbot-web-app:80
 
 envSecrets:
   MONGODB_URI: leafy-bank-bian
   LEAFYBANK_DB_NAME: leafy-bank-bian
+  # HS256 key: accounts signs, transactions verifies — same value for both.
+  PARTY_AUTH_SECRET: leafy-bank-bian
 
 serviceAccount:
   enabled: true
