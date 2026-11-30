@@ -86,6 +86,28 @@ PAYMENTS_INDEXES = [
     # The gpi tracker's fallback for an untracked payment (`get_tracking`): resolves a UETR
     # with no GPI events yet. Non-unique — an inbound and its return can share one.
     {"name": "idx_payments_uetr", "keys": [("uetr", ASCENDING)]},
+    # `payments` is shared with ~145k smart-routing docs that carry no `lifecycle`, so these
+    # are PARTIAL on the lifecycle field existing: the index holds only this demo's payments.
+    # Serves `settle.complete_due` (5-15s poll; ESR: two equalities, then the submittedAt
+    # range) and the statement worker's SETTLED-wires read. The `$ne null` / `$in [null,..]`
+    # predicates stay out of the key: they cannot bound a scan and run on the few fetched docs.
+    # Before: COLLSCAN of ~145k docs every poll, the IST-Shared CPU alert of 2026-11-30.
+    {"name": "idx_payments_settlement_lifecycle",
+     "keys": [("lifecycle.settlementStatus", ASCENDING), ("lifecycle.currentState", ASCENDING),
+              ("clearing.submittedAt", ASCENDING)],
+     "partialFilterExpression": {"lifecycle.settlementStatus": {"$exists": True}}},
+    # The ledger reconciliation sweep (`currentState $in [SETTLED, POSTED]`,
+    # `reconciliationStatus $ne RECONCILED`). Same partial reasoning as above.
+    {"name": "idx_payments_recon_lifecycle",
+     "keys": [("lifecycle.currentState", ASCENDING), ("lifecycle.reconciliationStatus", ASCENDING)],
+     "partialFilterExpression": {"lifecycle.currentState": {"$exists": True}}},
+    # Activity list + its total (`workflow_read_service.list_payments`, newest first) and the
+    # dashboard's windowed reads, all filtered by `OWN_PAYMENTS` (`sourceSystem $in`). The
+    # `$in` bounds the seek to our two tags, so the ~145k smart-routing docs are never read;
+    # `createdAt` second serves the sort per tag. Leading on sourceSystem matters: an index
+    # is only eligible when the query constrains its keys, and the count has no createdAt.
+    {"name": "idx_payments_source_createdAt",
+     "keys": [("sourceSystem", ASCENDING), ("createdAt", DESCENDING)]},
 ]
 
 # `transactions` is shared with the ThreatSight 360 demo, which adds ~21k docs stamped

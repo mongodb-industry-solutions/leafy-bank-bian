@@ -34,7 +34,9 @@ from database.connection import MongoDBConnection
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_POLL_INTERVAL = 5
+# 15s, not 5s: each poll is a query on the shared IST-Shared cluster. Against the 30s
+# settlement delay a wire still flips within ~45s.
+DEFAULT_POLL_INTERVAL = 15
 DEFAULT_DELAY = 30
 
 
