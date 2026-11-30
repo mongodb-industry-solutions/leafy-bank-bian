@@ -20,8 +20,8 @@ const FEATURES = [
     badge: { variant: "blue", text: "Agents + MongoDB" },
   },
   {
-    icon: "Charts", title: "GL Pipeline Monitor", href: "/gl-pipeline-monitor",
-    body: "See change streams turn ledger events into sub-ledger postings and balanced journals in real time.",
+    icon: "Charts", title: "Live Core Banking", href: "/gl-pipeline-monitor",
+    body: "Watch a payment live: core banking updates instantly.",
     badge: { variant: "lightgray", text: "Change streams" },
   },
 ];
