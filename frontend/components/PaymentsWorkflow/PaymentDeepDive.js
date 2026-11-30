@@ -1392,6 +1392,15 @@ function summaryRows(stage, payment) {
       if (clr?.returnCode) rows.push(["Return code", clr.returnCode]);
       return rows;
     }
+    case "bookSettlement": {
+      const clr = d?.clearing;
+      return [
+        ["Settlement method", "Book transfer on Leafy Bank's own ledger"],
+        ["Network ref", clr?.networkRef],
+        ["Settled at", fmtWhen(clr?.settledAt)],
+        ["Value date", clr?.settlementDate],
+      ];
+    }
     default:
       return [["Current state", payment?.lifecycle?.currentState]];
   }
@@ -1661,6 +1670,12 @@ function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onL
 
         {!dedicated && (
           <SummaryCard label="Summary" rows={summaryRows(stage, payment)} />
+        )}
+
+        {kind === "bookSettlement" && (
+          <div className={styles.muted} aria-disabled="true">
+            Clearing is not required. No external network or correspondent is involved in an on-us transfer.
+          </div>
         )}
 
         {(stage.exceptions || []).length > 0 && (

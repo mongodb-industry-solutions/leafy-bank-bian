@@ -160,6 +160,8 @@ export function buildLifecycleStages(payment, trace) {
   const clearing = payment?.clearing ?? {};
 
   const reached = (...states) => events.some((e) => states.includes(e.state));
+  const bookTransfer = payment?.rail === "INTERNAL";
+  const bookSettled = bookTransfer && (!!clearing.settledAt || reached("SETTLED"));
   const eventsFor = (...states) => events.filter((e) => states.includes(e.state));
 
   // An inbound payment refused at stage 4 (P6): stage 5 prepared a pacs.002 RJCT and closed the
@@ -630,7 +632,33 @@ export function buildLifecycleStages(payment, trace) {
     // The split makes the "external settlement has gone green, and only after the GL batch
     // runs does the posting finally go green" story visible — instead of one pill that can't
     // distinguish "confirmed" from "posted".
-    {
+    //
+    // An internal (on-us) transfer has no external clearing and no separate settlement event:
+    // the debit and credit move in the stage-5 money-move transaction, so settlement IS that
+    // book entry. It gets one panel showing the book settlement instead of two that would
+    // never fill (no settlementPositions, no settlementStatus, no {paymentId}-SETTLEMENT event).
+    ...(bookTransfer ? [{
+      key: "bookSettlement",
+      label: "Clearing & Settlement",
+      icon: "ArrowLeftRight",
+      stage: 7,
+      reached: bookSettled,
+      status: bookSettled ? "SETTLED" : undefined,
+      meta: bookSettled ? "book transfer" : null,
+      intro:
+        "Records settlement for an internal transfer. Both accounts are held at Leafy Bank, " +
+        "so there is no external clearing. Settlement is the book entry itself, with the " +
+        "debit and credit applied together in the stage 5 money-move transaction.",
+      kind: "bookSettlement",
+      data: { clearing },
+      legs: le
+        ? {
+            currency: le.debitLeg?.currency || le.creditLeg?.currency || "USD",
+            debits: le.debitLeg ? [eventLeg(le.debitLeg, names)] : [],
+            credits: le.creditLeg ? [eventLeg(le.creditLeg, names)] : [],
+          }
+        : null,
+    }] : [{
       // Sub-step 7a: external settlement confirmation. settlementStatus PENDING -> SETTLED at
       // the deferred window (~30s), independent of the GL batch. The position records the
       // four-way outcome (FR-7.3) for stage-8 reconciliation.
@@ -681,7 +709,7 @@ export function buildLifecycleStages(payment, trace) {
             credits: [leg(se.creditLeg?.glAccountCode, names[se.creditLeg?.glAccountCode] || "Settlement account", se.creditLeg?.amount)],
           }
         : null,
-    },
+    }]),
     {
       // Stage 8 — three-way reconciliation (doc 22). The five-row tie-out reads
       // `trace.reconciliation` (the ledger's three-leg result) plus the settlementPosition the

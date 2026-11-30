@@ -88,6 +88,13 @@ const COPY = {
       why: "The expected and actual amounts live on one document, so a shortfall is visible without a join.",
     },
   },
+  bookSettlement: {
+    both: {
+      business: "Both accounts are at this bank, so no money leaves it: settlement is the book entry that moved the funds.",
+      technical: "No clearing network and no settlementPositions document. The debit and credit were applied in the stage 5 money-move transaction, which also stamped clearing.settledAt.",
+      why: "One multi-document ACID transaction moves both balances, so the transfer is settled the moment it commits; there is no window to track.",
+    },
+  },
   reconciliation: {
     both: {
       business: "The bank proves the payment, its ledger entries and the correspondent's statement all agree.",
@@ -576,6 +583,12 @@ function factsFor(stage, payment) {
         ["Settled", conf?.clearing?.settledAt ? fmtWhen(conf.clearing.settledAt) : null],
       ];
     }
+    case "bookSettlement":
+      return [
+        ["Settlement method", "Book transfer (on-us)"],
+        ["Settled", d?.clearing?.settledAt ? fmtWhen(d.clearing.settledAt) : null],
+        ["Value date", d?.clearing?.settlementDate],
+      ];
     case "reconciliation": {
       const check = d?.check;
       const delta = settlementDelta(d?.position);
