@@ -12,7 +12,6 @@
 // refreshing it under a cursor is hostile. The only thing that changes while you watch it is
 // the selected payment's ledger trace, and PaymentDeepDive already owns that poll.
 import { useCallback, useEffect, useState } from "react";
-import Button from "@leafygreen-ui/button";
 import Icon from "@leafygreen-ui/icon";
 
 import styles from "./PaymentsWorkflow.module.css";

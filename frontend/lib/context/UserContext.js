@@ -57,6 +57,24 @@ async function authenticateParty(user) {
 // setSessionToken takes (token, ref); authenticateParty resolves to that pair.
 const applySession = ([token, ref]) => setSessionToken(token, ref);
 
+// Bumped on every persona change (and logout). Evaluate calls race: switching A → B while
+// A's request is slower would otherwise let A's token land last and authenticate B's next
+// payment as A. Only the response for the latest generation is applied.
+let authGeneration = 0;
+
+function startPartySession(user) {
+  const generation = ++authGeneration;
+  setSessionToken(null);
+  authenticateParty(user).then((session) => {
+    if (generation === authGeneration) applySession(session);
+  });
+}
+
+function endPartySession() {
+  authGeneration++;
+  setSessionToken(null);
+}
+
 export function UserProvider({ children }) {
   const [selectedUser, setSelectedUser] = useState(null);
   // True from the moment a login flow calls selectUser() to start prefetching data
@@ -92,7 +110,7 @@ export function UserProvider({ children }) {
         // The token lives in module scope, so a full page load loses it while the persona
         // survives in localStorage. Re-issue rather than persist it: a stored token would
         // outlive its own `exp` and be indistinguishable from a live one.
-        authenticateParty(parsed).then(applySession);
+        startPartySession(parsed);
       } catch {
         localStorage.removeItem("selectedUser");
       }
@@ -113,12 +131,11 @@ export function UserProvider({ children }) {
     // between selecting a persona and the token arriving is a few hundred ms; a payment
     // initiated inside it records the authentication check as SKIP rather than failing,
     // because the token is optional during the rollout.
-    setSessionToken(null);
-    authenticateParty(user).then(applySession);
+    startPartySession(user);
   }, []);
 
   const clearUser = useCallback(() => {
-    setSessionToken(null);
+    endPartySession();
     localStorage.removeItem("selectedUser");
     setSelectedUser(null);
     setConsents(new Map());

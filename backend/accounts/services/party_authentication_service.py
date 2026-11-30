@@ -56,6 +56,15 @@ _STEP_UP_FACTOR_COUNT = 2
 # assessment (`Question/{questionid}/Retrieve`); there is exactly one kind here.
 STEP_UP_QUESTION_ID = "otp"
 
+# Staff identities allowed to hold an OPERATOR / API token. An operator token may initiate a
+# payment for ANY customer, so it must be at least as gated as a customer token (which needs
+# an ACTIVE `customers` document): a closed set, not any string a caller sends. Mirrors the
+# back-office personas in `frontend/lib/constants.js` (`OPS-<BankUserName ?? UserName>`).
+# Like the customer path this checks identity, not a secret — still a simulated login.
+_KNOWN_STAFF = frozenset({
+    "OPS-Harry", "OPS-Marc", "OPS-Ana", "OPS-Sophia", "OPS-Luke", "OPS-Maria", "OPS-Curtis",
+})
+
 
 class PartyAuthenticationService:
     def __init__(self, connection: MongoDBConnection, db_name: str):
@@ -77,6 +86,9 @@ class PartyAuthenticationService:
             if not customer or customer.get("status") != "ACTIVE":
                 logger.info("PartyAuthentication/Evaluate refused for %s", party_reference)
                 raise ValueError("Party could not be authenticated.")
+        elif party_reference not in _KNOWN_STAFF:
+            logger.info("PartyAuthentication/Evaluate refused %s for %s", caller_type, party_reference)
+            raise ValueError("Party could not be authenticated.")
         # An OPERATOR or API caller is not a bank customer and has no `customers` document
         # — the back-office personas are staff. There is nothing to look up, and that is
         # exactly why their token must NOT be read as a customer's: the transactions

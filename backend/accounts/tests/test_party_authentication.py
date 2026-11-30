@@ -67,6 +67,14 @@ def test_an_operator_needs_no_customer_record(service):
     assert _claims(issued["token"])["callerType"] == "OPERATOR"
 
 
+@pytest.mark.parametrize("caller_type", ["OPERATOR", "API"])
+def test_an_unknown_staff_identity_is_refused(service, caller_type):
+    """An operator token may initiate for any customer, so its issuance must not accept
+    any string the caller invents — same refusal as an unknown customer."""
+    with pytest.raises(ValueError, match="could not be authenticated"):
+        service.evaluate(party_reference="OPS-Mallory", caller_type=caller_type)
+
+
 # --- what the assessment says about itself -----------------------------------
 
 def test_the_assessment_admits_no_credential_was_verified(service):
