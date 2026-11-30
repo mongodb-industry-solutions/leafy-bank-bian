@@ -26,7 +26,8 @@ const AUTO_DELAY_MS = 2000;
 // What the database must show before an auto step may start. The log's pace is not enough:
 // settlement and posting land asynchronously, and booking a statement before any wire is
 // SETTLED fails with "No statement generated".
-const isSettled = (p) => ["SETTLED", "COMPLETED"].includes(p?.status);
+// `status` moves on to RECONCILED once the background jobs catch up; settlementStatus stays put.
+const isSettled = (p) => p?.lifecycle?.settlementStatus === "SETTLED";
 const isPosted = (p) => p?.lifecycle?.postingStatus === "POSTED";
 const READY = {
   glpost: (wins) => wins.every(isSettled),
@@ -123,9 +124,11 @@ function ConcurrencyRun({ scenarioKey, onRestart }) {
       else if (step.key === "settle") await call(settleDue);
       else if (step.key === "glpost" || step.key === "match") await call(runLedgerBatch);
       else if (step.key === "statement") {
+        // The background statement simulator books every settled INV- wire on its own timer, so
+        // it often gets there first. The READY gate guarantees both winners are settled and
+        // posted, so "nothing to book" here means they are already on a statement.
         const data = await call(bookStatement);
-        if (!data?.generated) throw new Error("No statement generated: no settled wire is waiting to be booked.");
-        setStatement({ id: data.paymentMessageId, lines: data.entryCount });
+        setStatement(data?.generated ? { id: data.paymentMessageId, lines: data.entryCount } : { id: null, lines: 0 });
       }
       setIndex((i) => Math.min(i + 1, CONCURRENCY_STEPS.length - 1));
     } catch (e) {
@@ -141,7 +144,9 @@ function ConcurrencyRun({ scenarioKey, onRestart }) {
   const tone = reconciled ? "resolved" : live && !live.summary.invariantHeld ? "alert" : live ? "waiting" : "neutral";
   const activity = deriveActivity({
     running: running ? RUNNING_TEXT[step.key] : null,
-    systemWait: !running && step.auto && !ready ? WAITING_TEXT[step.key] : null,
+    systemWait: !running && step.auto && !error
+      ? (ready ? `Starting automatically · ${step.button}` : WAITING_TEXT[step.key])
+      : null,
   });
   const lead = winners[0] ? payments[winners[0].paymentId] : null;
   const status = lead?.lifecycle?.currentState || (queued ? "VALIDATED" : null);
@@ -149,7 +154,9 @@ function ConcurrencyRun({ scenarioKey, onRestart }) {
   const controller = {
     label: step.button,
     final: !!step.final,
-    showButton: !step.final,
+    // An automatic step shows its button only after it failed, so it can be retried. A visible
+    // button on an auto step invites a click that races the timer and runs the step twice.
+    showButton: !step.final && !(step.auto && !error),
     running,
     waiting: null,
     error,
