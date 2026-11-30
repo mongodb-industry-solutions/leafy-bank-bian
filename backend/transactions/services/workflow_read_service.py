@@ -84,12 +84,19 @@ _LIST_PROJECTION = {
 }
 
 
-# `payments` is shared with the agentic smart-routing demo, whose wire payments are
+# `payments` is shared with the agentic smart-routing demo, whose ~145k wire payments are
 # migrated into this database tagged with their own `sourceSystem`. They have none of this
-# demo's lifecycle (no stages, events or exceptions), so every UI read excludes them. `$ne`
-# also matches a missing `sourceSystem`, so no payment of ours is ever dropped by it.
+# demo's lifecycle (no stages, events or exceptions), so every UI read excludes them.
+# Stated positively, as accounts/ledger `LEAFY_BANK_SOURCE_SYSTEMS` do: `$in` seeks
+# `idx_payments_source_createdAt`, while the old `sourceSystem $ne` could not bound a scan and
+# the Activity list's count read the whole collection per page load (2026-11-30). Not
+# `lifecycle $exists`: ~350 legacy/older payments per DB have no `lifecycle`. Every payment
+# writer stamps "leafy-bank-payments-service" (`payment_document.py`, inbound `apply.py`).
 FOREIGN_SOURCE_SYSTEM = "fsi-agentic-smart-routing"
-OWN_PAYMENTS = {"sourceSystem": {"$ne": FOREIGN_SOURCE_SYSTEM}}
+LEAFY_BANK_SOURCE_SYSTEMS = ["leafy-bank-legacy-migration", "leafy-bank-payments-service"]
+# `None` keeps an untagged payment ours, as the old `$ne` did (`$in: [null]` also matches a
+# missing field, and is still an index seek).
+OWN_PAYMENTS = {"sourceSystem": {"$in": [None, *LEAFY_BANK_SOURCE_SYSTEMS]}}
 
 
 def _payments(connection: MongoDBConnection, db_name: str):

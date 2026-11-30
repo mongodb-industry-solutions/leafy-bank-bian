@@ -30,6 +30,8 @@ def _matches(doc, flt):
         for part in k.split("."):
             val = (val or {}).get(part) if isinstance(val, dict) else None
         if isinstance(cond, dict):
+            if "$exists" in cond and (val is not None) != cond["$exists"]:
+                return False
             if "$in" in cond and val not in cond["$in"]:
                 return False
             if "$ne" in cond and val == cond["$ne"]:
@@ -176,7 +178,9 @@ def _split_history(coll):
     fixtures describe a payment as the API shows it; this turns that into the stored shape."""
     history = []
     for doc in coll.docs:
-        lc = doc.setdefault("lifecycle", {})
+        if "lifecycle" not in doc:  # a foreign (smart-routing) doc: stored without one
+            continue
+        lc = doc["lifecycle"]
         for kind, entries in ((lifecycle_history.EVENT, lc.pop("events", [])),
                               (lifecycle_history.CHECK, doc.pop("checks", []))):
             for seq, entry in enumerate(entries, start=1):
@@ -777,11 +781,13 @@ def test_tracking_with_a_shared_uetr_returns_the_earliest_created_payment():
 #
 # The agentic smart-routing demo's wire payments live in the same collection, tagged with
 # their own `sourceSystem`. They have none of this demo's lifecycle, so no UI read may show
-# them. The fixture gives the foreign wire a BSON-date `createdAt` (the real ones store a
-# string) so the date range cannot be what excludes it — only the `sourceSystem` filter.
+# them. The fixture mirrors the real docs: tagged, and no `lifecycle`. It gives the foreign
+# wire a BSON-date `createdAt` (the real ones store a string) so the date range cannot be
+# what excludes it — only the `OWN_PAYMENTS` filter.
 
 def _foreign(pid="PAY-SR-1", **kw):
     doc = _payment(pid, **kw)
+    doc.pop("lifecycle")
     doc.update({"sourceSystem": svc.FOREIGN_SOURCE_SYSTEM, "txnId": f"TXN-{pid}",
                 "debtor": {"accountId": "ACC-DEMO-01"}})
     return doc
