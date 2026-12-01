@@ -49,7 +49,8 @@ const NavBarContent = ({ bianModelUrl }) => {
     const isDashboard = pathname?.startsWith("/payments-dashboard");
     // Exact match: "/payments-workflow" also starts with "/payments".
     const isPaymentsHome = pathname === "/payments";
-    const isWorkflowSurface = isPaymentsHome || isPaymentsWorkflow || isShowcase || isDashboard;
+    const isGuide = pathname === "/payments-guide";
+    const isWorkflowSurface = isPaymentsHome || isPaymentsWorkflow || isShowcase || isDashboard || isGuide;
     // Before a user is chosen (welcome modal), show only the logo — no nav links or user controls.
     // The GL monitor runs as an implicit ops user, so it's always treated as signed in.
     // selectedUser is set as soon as the login flow starts (to prefetch data in the
@@ -106,6 +107,17 @@ const NavBarContent = ({ bianModelUrl }) => {
                                 Connected to {institution}
                             </span>
                         ))}
+
+                        {isWorkflowSurface && (
+                            <Link
+                                href="/payments-guide"
+                                className={`${styles.bianModelLink} ${isGuide ? styles.bianModelLinkActive : ""}`}
+                                title="Read the short demo guide"
+                            >
+                                <Icon glyph="Bulb" size="small" />
+                                <Body weight="medium">Documentation</Body>
+                            </Link>
+                        )}
 
                         {bianModelUrl && (
                             <a
