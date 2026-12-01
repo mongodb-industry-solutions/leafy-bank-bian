@@ -7,6 +7,7 @@ import Badge from "@leafygreen-ui/badge";
 import { Tabs, Tab } from "@leafygreen-ui/tabs";
 import { SegmentedControl, SegmentedControlOption } from "@leafygreen-ui/segmented-control";
 import { H1, H2, Subtitle, Body, Overline } from "@leafygreen-ui/typography";
+import BehindTheScenesTab from "./BehindTheScenesTab";
 import styles from "./PaymentsGuide.module.css";
 
 const PILLARS = [
@@ -131,10 +132,10 @@ const WALKTHROUGH = [
 ];
 
 const SCENARIOS = [
-  { key: "R1", pick: true, title: "Charge claimed, sender pays", agent: "Reconciliation", outcome: "Adjustment booked after approval", point: "Policy allows one action for a fee under DEBT" },
+  { key: "R1", title: "Charge claimed, sender pays", agent: "Reconciliation", outcome: "Adjustment booked after approval", point: "Policy allows one action for a fee under DEBT" },
   { key: "R4", title: "Amount discrepancy", agent: "Reconciliation", outcome: "Escalated to Chase, then reconciled", point: "The agent refuses to guess at an unexplained gap" },
   { key: "TL", title: "Delayed statement", agent: "Reconciliation", outcome: "Reconciled when the statement arrives", point: "RECHECK runs without approval because no money moves" },
-  { key: "C1", pick: true, title: "Approver out of office", agent: "Cut-off", outcome: "Submitted to Fedwire before cut-off", point: "Clock-aware escalation and separation of duties" },
+  { key: "C1", title: "Approver out of office", agent: "Cut-off", outcome: "Submitted to Fedwire before cut-off", point: "Clock-aware escalation and separation of duties" },
   { key: "C3", title: "Short of funds", agent: "Cut-off", outcome: "Held for the next value date", point: "The customer hears early and an operator approves the hold" },
   { key: "W1", title: "Balance never goes negative", agent: "None", outcome: "Two of three wires succeed", point: "A guarded update stops the race with no lock" },
 ];
@@ -171,7 +172,6 @@ export default function PaymentsGuide() {
         <Tab name="How it works">
           <section className={styles.section}>
             <div className={styles.sectionHead}>
-              <H2>The demo in brief</H2>
               <Body className={`${styles.muted} ${styles.desc}`}>
                 Leafy Bank extends a single payment-to-ledger walkthrough into the full payments
                 lifecycle: how a payment is initiated, validated, routed, accounted for, settled and
@@ -266,9 +266,6 @@ export default function PaymentsGuide() {
 
       <section className={styles.section}>
         <H2>Agent and integrity scenarios</H2>
-        <Body className={`${styles.muted} ${styles.desc}`}>
-          Short on time? Run the two marked Start here.
-        </Body>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
             <caption className={styles.srOnly}>Agent and integrity scenarios</caption>
@@ -278,10 +275,7 @@ export default function PaymentsGuide() {
             <tbody>
               {SCENARIOS.map((s) => (
                 <tr key={s.key}>
-                  <td>
-                    <Link href={`/showcase?scenario=${s.key}`} className={styles.link}>{s.title}</Link>
-                    {s.pick && <Badge variant="green" className={styles.pick}>Start here</Badge>}
-                  </td>
+                  <td><Link href={`/showcase?scenario=${s.key}`} className={styles.link}>{s.title}</Link></td>
                   <td>{s.agent}</td>
                   <td>{s.outcome}</td>
                   <td>{s.point}</td>
@@ -303,6 +297,9 @@ export default function PaymentsGuide() {
           ))}
         </div>
       </section>
+        </Tab>
+        <Tab name="Behind the scenes">
+          <BehindTheScenesTab />
         </Tab>
       </Tabs>
     </div>

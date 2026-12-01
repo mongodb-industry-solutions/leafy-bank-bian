@@ -135,8 +135,6 @@
 .link:hover { text-decoration: underline; }
 .link:focus-visible { outline: 2px solid #016bf8; outline-offset: 2px; border-radius: 2px; }
 
-.pick { margin-left: 8px; vertical-align: middle; }
-
 .tableWrap {
   overflow-x: auto;
   background: #ffffff;
@@ -181,4 +179,45 @@
 @media (max-width: 767px) {
   .page { padding: 24px 16px 48px; }
   .hero { padding: 24px 16px; }
+  .title { font-size: 32px; line-height: 40px; }
+}
+
+.toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pill {
+  padding: 4px 12px;
+  border: 1px solid #c1e7d0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #00684a;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.pill:hover { background: #e3fcf7; border-color: #00684a; }
+.pill:focus-visible { outline: 2px solid #016bf8; outline-offset: 2px; }
+
+.feature { display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 80px; }
+
+.source { color: #3d4f58; font-size: 13px; overflow-wrap: anywhere; }
+
+.tryIt.tryIt {
+  background: #e3fcf7;
+  border-left: 4px solid #00ed64;
+  padding: 8px 12px;
+  color: #023430;
+}
+
+.section h2 {
+  font-family: inherit;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: #023430;
+  margin: 0;
 }
