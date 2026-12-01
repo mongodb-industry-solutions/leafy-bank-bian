@@ -100,41 +100,39 @@ const NavBarContent = ({ bianModelUrl }) => {
             </nav>
 
             <div className={styles.right}>
-                {hasUser && (
-                    <>
-                        {authorizedConsents.map(({ consentId, institution }) => (
-                            <span key={consentId} className={styles.consentBadge}>
-                                Connected to {institution}
-                            </span>
-                        ))}
+                {hasUser && authorizedConsents.map(({ consentId, institution }) => (
+                    <span key={consentId} className={styles.consentBadge}>
+                        Connected to {institution}
+                    </span>
+                ))}
 
-                        {isWorkflowSurface && (
-                            <Link
-                                href="/payments-guide"
-                                className={`${styles.bianModelLink} ${isGuide ? styles.bianModelLinkActive : ""}`}
-                                title="Read the short demo guide"
-                            >
-                                <Icon glyph="Bulb" size="small" />
-                                <Body weight="medium">Documentation</Body>
-                            </Link>
-                        )}
-
-                        {bianModelUrl && (
-                            <a
-                                href={`${bianModelUrl}/bian-data-model?demo=leafy-bank`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={styles.bianModelLink}
-                                title="Explore the BIAN-aligned data model"
-                            >
-                                <Icon glyph="Visibility" size="small" />
-                                <Body weight="medium">View Data Model</Body>
-                            </a>
-                        )}
-
-                        <UserInfo />
-                    </>
+                {/* Shown on the workflow surface even without a user (fresh/incognito
+                    session has no stored user, which previously hid these links). */}
+                {(hasUser || isWorkflowSurface) && (
+                    <Link
+                        href="/payments-guide"
+                        className={`${styles.bianModelLink} ${isGuide ? styles.bianModelLinkActive : ""}`}
+                        title="Read the short demo guide"
+                    >
+                        <Icon glyph="Bulb" size="small" />
+                        <Body weight="medium">Documentation</Body>
+                    </Link>
                 )}
+
+                {(hasUser || isWorkflowSurface) && bianModelUrl && (
+                    <a
+                        href={`${bianModelUrl}/bian-data-model?demo=leafy-bank`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={styles.bianModelLink}
+                        title="Explore the BIAN-aligned data model"
+                    >
+                        <Icon glyph="Visibility" size="small" />
+                        <Body weight="medium">View Data Model</Body>
+                    </a>
+                )}
+
+                {hasUser && <UserInfo />}
             </div>
         </header>
     );
