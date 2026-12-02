@@ -1,20 +1,16 @@
 ####################################################################
 # Leafy Bank Core Banking — consolidated monorepo pipeline
 #
-# staging / staging-dev: ONE multicontainer pod per environment (frontend +
-# backend sidecars); every push publishes all images and redeploys the pod.
+# staging / staging-dev / production: ONE multicontainer pod per environment
+# (frontend + backend sidecars); every push publishes all images and redeploys
+# the pod. No path filtering — the pod references all five images by commit tag.
 #
-# production: one pod per service. Each push to `main` builds and deploys
-# only the services whose source files changed.
-#
-# Path filtering rules (per service):
+# The PR validation pipeline still path-filters its build checks so a PR only
+# builds the images it touches:
 #   frontend     → frontend/**  Dockerfile.frontend
 #   accounts     → backend/accounts/**  Dockerfile.accounts
 #   transactions → backend/transactions/**  Dockerfile.transactions
 #   ledger       → backend/ledger/**  Dockerfile.ledger
-#
-# environment/staging.yaml or environment/production.yaml changes
-# trigger ALL services (shared Helm values — any change affects all).
 ####################################################################
 
 ---
@@ -396,10 +392,19 @@ steps:
 
 ---
 ########################
-# PRODUCTION (branch: main)
+# PRODUCTION (branch: main) — MULTICONTAINER single pod
 #
-# All four backend services + frontend deploy to prod. Each step fires
-# only when its own source files (or environment/production.yaml) change.
+# Same shape as staging: one pod, frontend (main, port 8080) + accounts /
+# transactions / ledger / payment_agent sidecars on localhost 8001-8004. Single Helm
+# release `leafy-bank-bian-ui` (kept so the public prod URL is unchanged); sidecar
+# name/port/env/resources come from environment/production.yaml.
+#
+# No path filtering: the pod references all five images by commit tag, so every
+# push publishes all five and redeploys the one pod.
+#
+# Cutover: the old per-service releases (leafy-bank-bian-accounts, -transactions,
+# -ledger) are NOT removed by this pipeline. Uninstall them after the first
+# successful deploy, otherwise change streams / GL batch / EOD top-up run twice.
 ########################
 kind: pipeline
 type: kubernetes
@@ -412,7 +417,7 @@ trigger:
     - push
 
 steps:
-  # ---------- publish ----------
+  # ---------- publish (one image per container) ----------
   - name: publish-frontend-prod
     image: plugins/kaniko-ecr
     settings:
@@ -430,14 +435,6 @@ steps:
         from_secret: ecr_access_key
       secret_key:
         from_secret: ecr_secret_key
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "frontend/**"
-          - "Dockerfile.frontend"
-          - "environment/production.yaml"
 
   - name: publish-accounts-prod
     image: plugins/kaniko-ecr
@@ -453,14 +450,6 @@ steps:
         from_secret: ecr_access_key
       secret_key:
         from_secret: ecr_secret_key
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/accounts/**"
-          - "Dockerfile.accounts"
-          - "environment/production.yaml"
 
   - name: publish-transactions-prod
     image: plugins/kaniko-ecr
@@ -476,14 +465,6 @@ steps:
         from_secret: ecr_access_key
       secret_key:
         from_secret: ecr_secret_key
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/transactions/**"
-          - "Dockerfile.transactions"
-          - "environment/production.yaml"
 
   - name: publish-ledger-prod
     image: plugins/kaniko-ecr
@@ -499,17 +480,24 @@ steps:
         from_secret: ecr_access_key
       secret_key:
         from_secret: ecr_secret_key
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/ledger/**"
-          - "Dockerfile.ledger"
-          - "environment/production.yaml"
 
-  # ---------- deploy ----------
-  - name: deploy-frontend-production
+  - name: publish-payment-agent-prod
+    image: plugins/kaniko-ecr
+    settings:
+      create_repository: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-payment-agent
+      tags:
+        - git-${DRONE_COMMIT_SHA:0:7}-prod
+        - prod-latest
+      dockerfile: Dockerfile.payment_agent
+      access_key:
+        from_secret: ecr_access_key
+      secret_key:
+        from_secret: ecr_secret_key
+
+  # ---------- deploy (one combined pod) ----------
+  - name: deploy-production-combined
     image: public.ecr.aws/kanopy/drone-helm:v3
     settings:
       chart: mongodb/web-app
@@ -517,7 +505,9 @@ steps:
       add_repos: [mongodb=https://10gen.github.io/helm-charts]
       namespace: industrysolutions
       release: leafy-bank-bian-ui
+      values_files: ["environment/production.yaml"]
       values:
+        # Main container = frontend (port 8080, the ingress target)
         - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-prod"
         - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ui"
         - "ingress.enabled=true"
@@ -527,108 +517,11 @@ steps:
         - "resources.limits.memory=512Mi"
         - "resources.requests.cpu=150m"
         - "resources.requests.memory=256Mi"
+        # Sidecar images, by index into production.yaml sidecarContainers[].
+        - "sidecarContainers[0].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-accounts:git-${DRONE_COMMIT_SHA:0:7}-prod"
+        - "sidecarContainers[1].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-transactions:git-${DRONE_COMMIT_SHA:0:7}-prod"
+        - "sidecarContainers[2].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ledger:git-${DRONE_COMMIT_SHA:0:7}-prod"
+        - "sidecarContainers[3].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-payment-agent:git-${DRONE_COMMIT_SHA:0:7}-prod"
       api_server: https://api.prod.corp.mongodb.com
       kubernetes_token:
         from_secret: prod_kubernetes_token
-      values_files: ["environment/production.yaml"]
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "frontend/**"
-          - "Dockerfile.frontend"
-          - "environment/production.yaml"
-
-  - name: deploy-accounts-prod
-    image: public.ecr.aws/kanopy/drone-helm:v3
-    settings:
-      chart: mongodb/web-app
-      chart_version: 4.30.0
-      add_repos: [mongodb=https://10gen.github.io/helm-charts]
-      namespace: industrysolutions
-      release: leafy-bank-bian-accounts
-      values:
-        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-accounts"
-        - "ingress.enabled=true"
-        - "ingress.hosts[0]=leafy-bank-bian-accounts.industrysolutions.prod.corp.mongodb.com"
-        - "mesh.enabled=true"
-        - "resources.limits.cpu=1000m"
-        - "resources.limits.memory=1024Mi"
-        - "resources.requests.cpu=250m"
-        - "resources.requests.memory=256Mi"
-      api_server: https://api.prod.corp.mongodb.com
-      kubernetes_token:
-        from_secret: prod_kubernetes_token
-      values_files: ["environment/production.yaml"]
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/accounts/**"
-          - "Dockerfile.accounts"
-          - "environment/production.yaml"
-
-  - name: deploy-transactions-prod
-    image: public.ecr.aws/kanopy/drone-helm:v3
-    settings:
-      chart: mongodb/web-app
-      chart_version: 4.30.0
-      add_repos: [mongodb=https://10gen.github.io/helm-charts]
-      namespace: industrysolutions
-      release: leafy-bank-bian-transactions
-      values:
-        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-transactions"
-        - "ingress.enabled=true"
-        - "ingress.hosts[0]=leafy-bank-bian-transactions.industrysolutions.prod.corp.mongodb.com"
-        - "mesh.enabled=true"
-        - "resources.limits.cpu=1000m"
-        - "resources.limits.memory=1024Mi"
-        - "resources.requests.cpu=250m"
-        - "resources.requests.memory=256Mi"
-      api_server: https://api.prod.corp.mongodb.com
-      kubernetes_token:
-        from_secret: prod_kubernetes_token
-      values_files: ["environment/production.yaml"]
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/transactions/**"
-          - "Dockerfile.transactions"
-          - "environment/production.yaml"
-
-  - name: deploy-ledger-production
-    image: public.ecr.aws/kanopy/drone-helm:v3
-    settings:
-      chart: mongodb/web-app
-      chart_version: 4.30.0
-      add_repos: [mongodb=https://10gen.github.io/helm-charts]
-      namespace: industrysolutions
-      release: leafy-bank-bian-ledger
-      values:
-        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ledger"
-        - "ingress.enabled=true"
-        - "ingress.hosts[0]=leafy-bank-bian-ledger.industrysolutions.prod.corp.mongodb.com"
-        - "mesh.enabled=true"
-        - "resources.limits.cpu=1000m"
-        - "resources.limits.memory=1024Mi"
-        - "resources.requests.cpu=250m"
-        - "resources.requests.memory=256Mi"
-      api_server: https://api.prod.corp.mongodb.com
-      kubernetes_token:
-        from_secret: prod_kubernetes_token
-      values_files: ["environment/production.yaml"]
-    when:
-      event:
-        - push
-      paths:
-        include:
-          - "backend/ledger/**"
-          - "Dockerfile.ledger"
-          - "environment/production.yaml"
