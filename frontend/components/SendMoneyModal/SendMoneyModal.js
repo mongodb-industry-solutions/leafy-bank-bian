@@ -15,17 +15,17 @@ import { coreApi } from "@/lib/api/client";
 // Venmo and PayPal are UI labels only: in this demo they settle on Leafy Bank's own
 // ledger, which is exactly what rail INTERNAL means, and neither is in the spec's rail
 // enum. The label stays, the wire value changes (doc 13 §2 B3).
+// This modal's beneficiary picker lists only accounts held at this bank, and the backend
+// rejects WIRE/ACH to a held creditor (api_models.py, on-us rule). So only methods that
+// map to INTERNAL are offered here. Re-add ACH/WIRE once external beneficiaries exist
+// (creditor with accountNo/name/bic instead of accountId).
 const PAYMENT_METHODS = [
   { id: "debit", label: "Debit Card" },
-  { id: "bank_transfer", label: "Bank Transfer" },
-  { id: "wire", label: "Wire Transfer" },
   { id: "venmo", label: "Venmo" },
   { id: "paypal", label: "PayPal" },
 ];
 const RAIL_BY_PAYMENT_METHOD = {
   debit: "INTERNAL",
-  bank_transfer: "ACH",
-  wire: "WIRE",
   venmo: "INTERNAL",
   paypal: "INTERNAL",
 };
@@ -39,13 +39,9 @@ const TRANSACTION_LIMIT_LABEL = "Subject to your account's payment entitlement";
 
 const TRANSFER_METHODS = [
   { id: "internal", label: "Internal Transfer" },
-  { id: "ach", label: "ACH Transfer" },
-  { id: "wire", label: "Wire Transfer" },
 ];
 const RAIL_BY_TRANSFER_METHOD = {
   internal: "INTERNAL",
-  ach: "ACH",
-  wire: "WIRE",
 };
 
 // view: null = picker, "digital-payment" = digital payment form, "transfer" = transfer form
@@ -110,11 +106,7 @@ export default function SendMoneyModal({
     const amount = Number(isTransfer ? transferAmount : paymentAmount);
     const originator = isTransfer ? transferOriginator : paymentOriginator;
     const beneficiary = isTransfer ? transferBeneficiary : paymentBeneficiary;
-    const selectedRail = (isTransfer ? RAIL_BY_TRANSFER_METHOD[transferMethod] : RAIL_BY_PAYMENT_METHOD[paymentMethod]) || "INTERNAL";
-    // Every beneficiary in this picker is held at this bank, and the backend rejects
-    // WIRE/ACH to a held creditor (api_models.py, on-us rule). A move to a held account
-    // is a book transfer, so it must go as INTERNAL whatever method label was chosen.
-    const rail = beneficiary ? "INTERNAL" : selectedRail;
+    const rail = (isTransfer ? RAIL_BY_TRANSFER_METHOD[transferMethod] : RAIL_BY_PAYMENT_METHOD[paymentMethod]) || "INTERNAL";
 
     if (!customerId) { setError("No customer selected."); return; }
     if (!amount || amount <= 0) { setError("Enter a valid amount."); return; }

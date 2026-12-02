@@ -70,7 +70,7 @@ def transaction_doc(
         "baseAmount": amount,
         "valueDate": now.date().isoformat(),
         "bookingDate": now.date().isoformat(),
-        "description": f"Transfer to {creditor_account.get('accountNumber')}",
+        "description": f"Transfer to {creditor_name or creditor_account.get('accountNumber')}",
         "balanceAfter": (debtor_after.get("balance", {}) or {}).get("current"),
         "channel": "API",
         "payer": {

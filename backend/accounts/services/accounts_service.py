@@ -68,6 +68,7 @@ class AccountsService:
         self.accounts = db["accounts"]
         self.customers = db["customers"]
         self.transactions = db["transactions"]
+        self.payments = db["payments"]
         # customerId -> (expires_at_monotonic, [accountId]). See
         # OWNED_ACCOUNTS_CACHE_TTL_SECONDS for why only ownership is cacheable.
         self._owned_accounts_cache: dict[str, tuple[float, list[str]]] = {}
@@ -201,7 +202,32 @@ class AccountsService:
             txn["viewerDirection"] = "INCOMING" if is_incoming else "OUTGOING"
             txn["counterparty"] = txn.get("payer") if is_incoming else txn.get("payee")
             results.append(txn)
+        self._fill_missing_counterparty_names(results)
         return results
+
+    def _fill_missing_counterparty_names(self, txns: list[dict]) -> None:
+        """An external wire's stored payee is the bank's clearing account, which has no
+        customer and so no name. The real beneficiary name lives on the payment's creditor
+        snapshot; resolve it at read time so old and new rows both show who was paid."""
+        nameless = {
+            t["paymentId"]: t
+            for t in txns
+            if t.get("paymentId") and not (t.get("counterparty") or {}).get("name")
+        }
+        if not nameless:
+            return
+        for pay in self.payments.find(
+            {"paymentId": {"$in": list(nameless)}},
+            {"paymentId": 1, "creditor.name": 1, "creditor.bankName": 1},
+        ):
+            creditor = pay.get("creditor") or {}
+            if creditor.get("name"):
+                txn = nameless[pay["paymentId"]]
+                txn["counterparty"] = {
+                    **(txn.get("counterparty") or {}),
+                    "name": creditor["name"],
+                    "bankName": creditor.get("bankName"),
+                }
 
     def create_account(
         self,
