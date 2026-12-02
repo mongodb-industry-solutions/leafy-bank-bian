@@ -21,7 +21,7 @@ const bankFor = (t) => {
   if (t.bank) return t.bank;
   if (t._isExternal) return t._sourceInstitution || "External";
   const cp = t._rawDocument?.counterparty;
-  if (t.type === "Debit" && cp?.isInternal === false && cp.bankName) return cp.bankName;
+  if (t.type === "Debit" && cp?.isInternal === false) return cp.bankName || "External";
   return "Leafy Bank";
 };
 

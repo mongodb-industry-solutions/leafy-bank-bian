@@ -209,11 +209,16 @@ class AccountsService:
         """An external wire's stored payee is the bank's clearing account, which has no
         customer and so no name. The real beneficiary name lives on the payment's creditor
         snapshot; resolve it at read time so old and new rows both show who was paid."""
-        nameless = {
-            t["paymentId"]: t
-            for t in txns
-            if t.get("paymentId") and not (t.get("counterparty") or {}).get("name")
-        }
+        nameless: dict[str, list[dict]] = {}
+        for t in txns:
+            # Outgoing only: for an incoming row the counterparty is the payer, and the
+            # payment's creditor would be our own customer.
+            if (
+                t.get("paymentId")
+                and t.get("viewerDirection") == "OUTGOING"
+                and not (t.get("counterparty") or {}).get("name")
+            ):
+                nameless.setdefault(t["paymentId"], []).append(t)
         if not nameless:
             return
         for pay in self.payments.find(
@@ -221,8 +226,10 @@ class AccountsService:
             {"paymentId": 1, "creditor.name": 1, "creditor.bankName": 1},
         ):
             creditor = pay.get("creditor") or {}
-            if creditor.get("name"):
-                txn = nameless[pay["paymentId"]]
+            if not creditor.get("name"):
+                continue
+            # A reversal reuses the original paymentId, so one payment can match several rows.
+            for txn in nameless[pay["paymentId"]]:
                 txn["counterparty"] = {
                     **(txn.get("counterparty") or {}),
                     "name": creditor["name"],
