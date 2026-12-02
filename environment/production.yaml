@@ -48,16 +48,14 @@ sidecarContainers:
             name: leafy-bank-bian
             key: LEAFYBANK_DB_NAME
       # HS256 signing key — accounts signs the assessment token that transactions
-      # verifies. Holding it lets you mint any token, so it is secret-only. `optional`
-      # because the prod secret group may not carry it yet: without it both services fall
-      # back to a built-in demo secret and log a warning at first use. Add the key to the
-      # `leafy-bank-bian` ksec group (same value for accounts + transactions) to harden.
+      # verifies. Holding it lets you mint any token, so it is secret-only and REQUIRED:
+      # if the key is missing the pod fails to start instead of falling back to the
+      # public demo secret. The `leafy-bank-bian` ksec group must carry it before deploy.
       - name: PARTY_AUTH_SECRET
         valueFrom:
           secretKeyRef:
             name: leafy-bank-bian
             key: PARTY_AUTH_SECRET
-            optional: true
       - name: PARTY_AUTH_TOKEN_TTL_SECONDS
         value: "3600"
       # EOD top-up worker lives in accounts. 0 = run nightly at midnight UTC.
@@ -99,7 +97,6 @@ sidecarContainers:
           secretKeyRef:
             name: leafy-bank-bian
             key: PARTY_AUTH_SECRET
-            optional: true
       # false = a request with no token still works, using the body's `customerId`
       # (stage 2 records the check as SKIP). Flip once every caller sends a token.
       - name: REQUIRE_AUTHENTICATION
@@ -108,11 +105,6 @@ sidecarContainers:
       # segment limit so stage 2's entitlement policy is what actually decides.
       - name: PAYMENT_LIMIT_USD
         value: "1000000"
-      # Releases abandoned CUTOFF-DEMO- runs (plan-cutoff-release).
-      - name: ENABLE_CUTOFF_RELEASE_JANITOR
-        value: "true"
-      - name: CUTOFF_RELEASE_AFTER_SECONDS
-        value: "1200"
     resources:
       limits:
         cpu: 1000m
