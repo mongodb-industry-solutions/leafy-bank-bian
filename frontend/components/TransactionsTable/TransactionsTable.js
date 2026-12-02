@@ -15,9 +15,18 @@ const bankBadgeVariant = (bank) =>
 
 
 
-// Internal transactions belong to Leafy Bank; external ones carry their source.
-const bankFor = (t) =>
-  t.bank || (t._isExternal ? t._sourceInstitution || "External" : "Leafy Bank");
+// Internal transactions belong to Leafy Bank; external ones carry their source. An outgoing
+// payment to an external payee (wire) shows the payee's bank, not ours.
+const bankFor = (t) => {
+  if (t.bank) return t.bank;
+  if (t._isExternal) return t._sourceInstitution || "External";
+  const cp = t._rawDocument?.counterparty;
+  if (t.type === "Debit" && cp?.isInternal === false) return cp.bankName || "External";
+  return "Leafy Bank";
+};
+
+const RAIL_LABELS = { WIRE: "Wire transfer", INTERNAL: "Internal transfer", ACH: "ACH transfer", RTP: "Real-time payment", CARD: "Card" };
+const subtitleFor = (t) => RAIL_LABELS[t._rawDocument?.rail] || t.category;
 
 const categoryColors = {
   Groceries: "#10B981",
@@ -268,13 +277,20 @@ export default function TransactionsTable({
                           <td className={styles.categoryCircleCell}>
                             <div
                               className={styles.categoryCircle}
-                              style={{ backgroundColor: colorFor(t.category) }}
-                            />
+                              style={{
+                                backgroundColor: t.type === "Debit" ? "#F6E3DF" : t.type === "Credit" ? "#DDF1E6" : colorFor(t.category),
+                                color: t.type === "Debit" ? "#B4503F" : "#1E7A4C",
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                fontSize: 12, fontWeight: 600,
+                              }}
+                            >
+                              {t.type === "Debit" ? "\u2197" : t.type === "Credit" ? "\u2199" : ""}
+                            </div>
                           </td>
                           <td>
                             <div className={styles.transactionDetails}>
                               <div className={styles.establishment}>{t.establishment}</div>
-                              <div className={styles.category}>{t.category}</div>
+                              <div className={styles.category}>{subtitleFor(t)}</div>
                             </div>
                           </td>
                           <td>
@@ -292,12 +308,13 @@ export default function TransactionsTable({
                             )}
                           </td>
                           <td style={{ textAlign: "right" }}>
-                            <strong>
+                            <span style={t.type === "Debit" ? { color: "#B4503F", fontWeight: 500 } : { fontWeight: 500 }}>
+                              {t.type === "Debit" ? "-" : ""}
                               {t.amount.toLocaleString(undefined, {
                                 style: "currency",
                                 currency: "USD",
                               })}
-                            </strong>
+                            </span>
                           </td>
                           {includeExpand && (
                             <td>
