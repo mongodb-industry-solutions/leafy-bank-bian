@@ -110,7 +110,11 @@ export default function SendMoneyModal({
     const amount = Number(isTransfer ? transferAmount : paymentAmount);
     const originator = isTransfer ? transferOriginator : paymentOriginator;
     const beneficiary = isTransfer ? transferBeneficiary : paymentBeneficiary;
-    const rail = (isTransfer ? RAIL_BY_TRANSFER_METHOD[transferMethod] : RAIL_BY_PAYMENT_METHOD[paymentMethod]) || "INTERNAL";
+    const selectedRail = (isTransfer ? RAIL_BY_TRANSFER_METHOD[transferMethod] : RAIL_BY_PAYMENT_METHOD[paymentMethod]) || "INTERNAL";
+    // Every beneficiary in this picker is held at this bank, and the backend rejects
+    // WIRE/ACH to a held creditor (api_models.py, on-us rule). A move to a held account
+    // is a book transfer, so it must go as INTERNAL whatever method label was chosen.
+    const rail = beneficiary ? "INTERNAL" : selectedRail;
 
     if (!customerId) { setError("No customer selected."); return; }
     if (!amount || amount <= 0) { setError("Enter a valid amount."); return; }
