@@ -2,7 +2,9 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from "react";
 import { coreApi, setSessionToken } from "@/lib/api/client";
-import { USER_MAP } from "@/lib/constants";
+import { USER_MAP, USER_LIST } from "@/lib/constants";
+
+const PAYMENTS_ANALYST_ROLE = "Payments Analyst";
 
 const UserContext = createContext(null);
 
@@ -75,7 +77,14 @@ function endPartySession() {
   setSessionToken(null);
 }
 
-export function UserProvider({ children }) {
+export function UserProvider({ children, showPaymentsAnalyst = true }) {
+  const users = useMemo(
+    () =>
+      showPaymentsAnalyst
+        ? USER_LIST
+        : USER_LIST.filter((u) => u.role !== PAYMENTS_ANALYST_ROLE),
+    [showPaymentsAnalyst],
+  );
   const [selectedUser, setSelectedUser] = useState(null);
   // True from the moment a login flow calls selectUser() to start prefetching data
   // until it visually finishes (modal closed / overlay dismissed). selectedUser is
@@ -100,6 +109,11 @@ export function UserProvider({ children }) {
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
+        // A persisted session for a persona that is now hidden must not resume.
+        if (!showPaymentsAnalyst && parsed?.role === PAYMENTS_ANALYST_ROLE) {
+          localStorage.removeItem("selectedUser");
+          return;
+        }
         // Backfill bankUsername for sessions persisted before this field existed,
         // so openfinance calls send the DB username, not the display name.
         if (parsed && !parsed.bankUsername) {
@@ -115,7 +129,7 @@ export function UserProvider({ children }) {
         localStorage.removeItem("selectedUser");
       }
     }
-  }, []);
+  }, [showPaymentsAnalyst]);
 
   const selectUser = useCallback((user) => {
     // Clear previous session
@@ -301,6 +315,7 @@ export function UserProvider({ children }) {
   const setConsent = addConsent;
 
   const value = {
+    users,
     selectedUser,
     selectUser,
     clearUser,
