@@ -19,7 +19,6 @@ import SendMoneyModal from "@/components/SendMoneyModal/SendMoneyModal";
 import TransactionsTable from "@/components/TransactionsTable/TransactionsTable";
 import BottomNav from "@/components/BottomNav/BottomNav";
 import { useUser } from "@/lib/context/UserContext";
-import { USER_LIST } from "@/lib/constants";
 import { useHomeData, useAccountsPageData } from "@/lib/api/hooks";
 import { formatCurrency } from "@/lib/api/format";
 import MobileActions from "@/components/MobileActions/MobileActions";
@@ -345,7 +344,7 @@ const HomeContent = ({ hidden = false, onReady = null }) => {
 };
 
 export default function Home() {
-  const { selectedUser, clearUser, selectUser, isFreshBrowserLoad, loginInProgress } = useUser();
+  const { users, selectedUser, clearUser, selectUser, isFreshBrowserLoad, loginInProgress } = useUser();
   const [loginDone, setLoginDone] = useState(false);
   const [mounted, setMounted] = useState(false);
   // Flips once HomeContent's initial fetches (accounts/transactions) resolve. Login's
@@ -368,7 +367,7 @@ export default function Home() {
   useEffect(() => {
     const requested = new URLSearchParams(window.location.search).get("user");
     if (requested) {
-      const match = USER_LIST.find(
+      const match = users.find(
         (u) =>
           u.bankUsername?.toLowerCase() === requested.toLowerCase() ||
           u.name.toLowerCase() === requested.toLowerCase()
@@ -382,7 +381,7 @@ export default function Home() {
     if (isFreshBrowserLoad()) {
       clearUser();
     }
-  }, [isFreshBrowserLoad, clearUser, selectUser]);
+  }, [users, isFreshBrowserLoad, clearUser, selectUser]);
 
   // Sync loginDone with user selection state in both directions — except while the
   // retail data-synced login is in flight (loginInProgress, set by Login itself),

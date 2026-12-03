@@ -24,6 +24,12 @@ env:
   CHATBOT_BACKEND_URL: http://cross-be-pdf-rag-web-app:80
   OPENFINANCE_CHATBOT_BACKEND_URL: http://openfinance-chatbot-web-app:80
 
+# Frontend (main container) reads this from the `leafy-bank-bian` ksec group.
+# Set SHOW_PAYMENTS_ANALYST=false there and restart the pod to hide the persona;
+# any other value shows it. The key must exist in the group before deploy.
+envSecrets:
+  SHOW_PAYMENTS_ANALYST: leafy-bank-bian
+
 # Singleton DB workers (change streams, GL batch, cutoff janitor, agents): exactly ONE
 # deployment per database may run each. Prod owns the `leafy-bank-bian` prod DB; the old
 # per-service releases (leafy-bank-bian-accounts/-transactions/-ledger) must be

@@ -1,25 +1,17 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { Body } from "@leafygreen-ui/typography";
 import Modal from "@leafygreen-ui/modal";
 import Icon from "@leafygreen-ui/icon";
 import { useUser } from "@/lib/context/UserContext";
-import { USER_LIST } from "@/lib/constants";
 import styles from "./NavBar.module.css";
 
 // Users grouped by section for the switch-user dropdown, in display order.
 const SECTION_ORDER = ["retail", "backoffice"];
 const SECTION_LABELS = { retail: "Bank Customers", backoffice: "Backoffice" };
-const USERS_BY_SECTION = SECTION_ORDER
-    .map((section) => ({
-        section,
-        label: SECTION_LABELS[section] || section,
-        users: USER_LIST.filter((u) => u.section === section),
-    }))
-    .filter((group) => group.users.length > 0);
 
 /**
  * User section of the NavBar: the avatar/details container, the mobile menu
@@ -32,7 +24,18 @@ const USERS_BY_SECTION = SECTION_ORDER
  * the session so the Login screen reappears.
  */
 const UserInfo = () => {
-    const { selectedUser, selectUser, clearUser, markIntentionalNavigation } = useUser();
+    const { users, selectedUser, selectUser, clearUser, markIntentionalNavigation } = useUser();
+    const usersBySection = useMemo(
+        () =>
+            SECTION_ORDER
+                .map((section) => ({
+                    section,
+                    label: SECTION_LABELS[section] || section,
+                    users: users.filter((u) => u.section === section),
+                }))
+                .filter((group) => group.users.length > 0),
+        [users],
+    );
     const pathname = usePathname();
     const router = useRouter();
     const [showUserModal, setShowUserModal] = useState(false);
@@ -151,7 +154,7 @@ const UserInfo = () => {
 
                 {showUserDropdown && (
                     <div className={styles.userDropdown} role="menu">
-                        {USERS_BY_SECTION.map(({ section, label, users }) => (
+                        {usersBySection.map(({ section, label, users }) => (
                             <div key={section} className={styles.userDropdownSection}>
                                 <div className={styles.userDropdownSectionLabel}>{label}</div>
                                 {users.map((user) => (
