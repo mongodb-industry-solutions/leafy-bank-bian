@@ -111,7 +111,7 @@ def _today_et():
 
 def _domestic(svc, run_id=None, **over):
     kwargs = dict(creditor_account_ref=None, creditor_party=EXTERNAL_CREDITOR,
-                  payment_rail="WIRE", clock_run_id=run_id)
+                  payment_rail="WIRE", clock_run_id=run_id, simulate_dual_approval=False)
     kwargs.update(over)
     return _initiate(svc, **kwargs)
 
@@ -233,13 +233,28 @@ def test_approve_rejected_terminates(service, db):
     assert db["transactions"].inserted == []
 
 
-def test_untagged_dual_approval_still_simulated(service, db):
+def test_untagged_dual_approval_holds_for_a_real_second_signatory(service, db):
     payment = _domestic(service, instructed_amount=25_000.0)
+
+    assert payment["status"] == "PENDING_APPROVAL"
+    assert payment["entitlement"]["dualApprovalSimulated"] is False
+    assert payment["entitlement"]["dualApproval"]["status"] == "PENDING"
+    assert "demo" not in payment and "cutoff" not in payment
+
+
+def test_a_scenario_can_opt_into_the_simulated_approver(service, db):
+    payment = _domestic(service, instructed_amount=25_000.0, simulate_dual_approval=True)
 
     assert payment["status"] == "IN_PROGRESS"
     assert payment["entitlement"]["dualApprovalSimulated"] is True
     assert payment["entitlement"]["dualApprovalBy"] == "SIMULATED-APPROVER-OPS"
-    assert "demo" not in payment and "cutoff" not in payment
+
+
+def test_an_amount_below_the_threshold_needs_no_approval(service, db):
+    payment = _domestic(service, instructed_amount=5_000.0)
+
+    assert payment["entitlement"]["dualApprovalRequired"] is False
+    assert payment["status"] != "PENDING_APPROVAL"
 
 
 # --- D2 funds -----------------------------------------------------------------

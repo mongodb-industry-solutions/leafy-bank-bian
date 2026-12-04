@@ -201,6 +201,7 @@ class PaymentsService:
         settlement_outcome: Optional[str] = None,
         statement_outcome: Optional[str] = None,
         clock_run_id: Optional[str] = None,
+        simulate_dual_approval: bool = False,
         before_reserve: Optional[Callable] = None,
     ) -> dict:
         """Initiate a payment order. Returns the persisted payment document.
@@ -211,6 +212,8 @@ class PaymentsService:
 
         `clock_run_id` tags the payment to a demo clock run (`shared.business_clock`). It is
         deliberately NOT on the API request model: only in-process scenario code may tag.
+        `simulate_dual_approval` is likewise in-process only: a payment above the segment's
+        dual-approval threshold otherwise holds at PENDING_APPROVAL for a real second signatory.
 
         Raises ValueError on validation failures; caller maps to HTTP 400.
         """
@@ -247,6 +250,7 @@ class PaymentsService:
             statement_outcome=("FEE_DEDUCTED" if settlement_outcome == "UNMATCHED"
                                else statement_outcome),
             clock_run_id=clock_run_id,
+            simulate_dual_approval=simulate_dual_approval,
             before_reserve=before_reserve,
         )
         return payment_lifecycle.run(ctx)

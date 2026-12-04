@@ -192,8 +192,8 @@ def run(ctx: PaymentContext) -> None:
     # Stage 2 DECIDES the requirement; stage 4b keeps the APPROVED transition it already
     # owns and now reads this decision instead of asserting one (doc 15 B4).
     approval_required = policy.approval_required(amount, segment)
-    # D1: a tagged payment waits for a real second signatory instead of a simulated one.
-    held_for_approval = approval_required and bool(ctx.clock_run_id)
+    # D1: a payment waits for a real second signatory unless a scenario opted into simulation.
+    held_for_approval = approval_required and not ctx.simulate_dual_approval
     if held_for_approval:
         record(
             "dual_approval", checks.WARN,
