@@ -17,10 +17,12 @@ from api_models import (
     CutoffDecisionRequest,
     FraudEvaluationRequest,
     HoldNextValueDateRequest,
+    InboundInitiateRequest,
     PaymentOrderApproveRequest,
     PaymentOrderFundsRecheckRequest,
+    PaymentOrderInitiateBody,
+    PaymentRailControlRequest,
     ScreeningResolveRequest,
-    InboundMessageRequest,
     InboundSimulateRequest,
     StatementCorrectionRequest,
     StatementGenerateRequest,
@@ -29,10 +31,13 @@ from api_models import (
     PaymentOrderInitiateRequest,
     PaymentOrderResumeRequest,
     PaymentSettlementInitiateRequest,
+    TransactionAuthorizationExchangeRequest,
+    TransactionAuthorizationGrantRequest,
     TransactionAuthorizationResolveRequest,
 )
 from shared import party_authentication_token as party_auth
 from database.connection import MongoDBConnection
+from contexts.payment_order_initiation.domain import lifecycle
 from contexts.payment_rail.domain import pacs008
 from encoder.json_encoder import MyJSONEncoder
 from routers.workflow import router as workflow_router
@@ -269,10 +274,14 @@ def _initiate_kwargs(body) -> dict:
 
 @app.post("/PaymentOrderInitiation/Initiate")
 def payment_order_procedure_initiate(
-    body: PaymentOrderInitiateRequest,
+    payload: PaymentOrderInitiateBody,
     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
 ):
+    body = payload.root
+    if isinstance(body, PaymentOrderBulkInitiateRequest):
+        # `{items: [...]}` — the batch shape. Same behaviour as the BulkInitiate route.
+        return payment_order_procedure_bulk_initiate(body, authorization)
     identity = _resolve_identity(body, authorization)
     try:
         payment_doc = payments_service.initiate_payment(
@@ -298,7 +307,7 @@ def payment_order_procedure_initiate(
 @app.post("/FinancialGateway/{financialgatewayid}/Inbound/Initiate")
 def financial_gateway_inbound_initiate(
     financialgatewayid: str,
-    body: InboundMessageRequest,
+    body: InboundInitiateRequest,
 ):
     """BIAN FinancialGateway (SD 30542) — an external pacs.008 arrives (FR-1.IN1..3).
 
@@ -311,7 +320,27 @@ def financial_gateway_inbound_initiate(
     held as Unable to Apply returns 200 with its UTA status: the message WAS received and
     processed correctly, and the hold is a business outcome for an operator, not an error
     for the sending gateway to retry.
+
+    `simulation` instead of `message` is the demo control: it runs the same code as the
+    `/Inbound/Simulate`, `/Statement/Generate` and `/Statement/Correction` routes, which
+    stay in place.
     """
+    sim = body.simulation
+    if sim is not None:
+        payload = sim.model_dump(exclude={"kind"})
+        if sim.kind == "INBOUND_WIRE":
+            return financial_gateway_inbound_simulate(
+                financialgatewayid, InboundSimulateRequest(**payload))
+        if sim.kind == "STATEMENT":
+            return financial_gateway_statement_generate(
+                financialgatewayid, StatementGenerateRequest(**payload))
+        return financial_gateway_statement_correction(
+            financialgatewayid, StatementCorrectionRequest(**payload))
+    if body.messageType == "camt.053":
+        raise HTTPException(
+            status_code=400,
+            detail="Receiving a camt.053 message is not supported; use simulation.",
+        )
     try:
         payment_doc = payments_service.receive_inbound(body.message)
         return _bian_response({
@@ -876,3 +905,96 @@ def payment_settlement_initiate(body: PaymentSettlementInitiateRequest):
     except Exception as e:
         logging.error("PaymentSettlement/Initiate failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal settlement error.")
+
+
+# --- v14 entry points for the operations above ---------------------------------------
+#
+# `PaymentOrderProcedure` is not a BIAN service domain, and `Resolve` / `Screening/Resolve` /
+# `Simulate` / `Statement/*` are not v14 actions. Each route below is the v14 address for one
+# of them and delegates to the original handler, so behaviour, validation and error codes are
+# identical. The original routes stay registered: callers move over at their own pace.
+#
+#   POST /PaymentOrderProcedure/Resume          -> /PaymentOrderInitiation/{id}/Update
+#   POST /PaymentOrderProcedure/FundsRecheck    -> /PaymentOrderInitiation/{id}/OrderInitiation/{oid}/Exchange
+#   POST /TransactionAuthorization/Resolve      -> /TransactionAuthorization/{id}/Grant
+#   POST /PaymentOrderProcedure/Approve         -> /TransactionAuthorization/{id}/Grant
+#   POST /TransactionAuthorization/Screening/Resolve -> /TransactionAuthorization/{id}/Exchange
+#   POST /PaymentOrderProcedure/CutoffDecision  -> /PaymentRail/{id}/Control (CutoffDecision)
+#   POST /PaymentOrderProcedure/HoldNextValueDate -> /PaymentRail/{id}/Control (HoldNextValueDate)
+#   POST /PaymentConfirmation/Execute           -> /PaymentConfirmation/{id}/Execute
+#   FinancialGateway Inbound/Simulate, Statement/Generate, Statement/Correction
+#                                               -> /FinancialGateway/{id}/Inbound/Initiate (simulation)
+#   POST /PaymentOrderInitiation/BulkInitiate   -> /PaymentOrderInitiation/Initiate ({items})
+#
+# The id in each path is the `paymentId`, as on the Retrieve routes above.
+
+@app.post("/PaymentOrderInitiation/{paymentorderinitiationid}/Update")
+def payment_order_initiation_update(
+    paymentorderinitiationid: str,
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+):
+    """Re-enter a payment held at the step-up gate (the original `Resume`)."""
+    return payment_order_procedure_resume(
+        PaymentOrderResumeRequest(paymentId=paymentorderinitiationid), authorization)
+
+
+@app.post("/PaymentOrderInitiation/{paymentorderinitiationid}/OrderInitiation/{orderinitiationid}/Exchange")
+def payment_order_initiation_order_exchange(
+    paymentorderinitiationid: str, orderinitiationid: str,
+):
+    """Re-test a PENDING_FUNDS hold (the original `FundsRecheck`). The payment has one order,
+    so `orderinitiationid` is accepted for URL shape and not looked up."""
+    return payment_order_procedure_funds_recheck(
+        PaymentOrderFundsRecheckRequest(paymentId=paymentorderinitiationid))
+
+
+@app.post("/TransactionAuthorization/{transactionauthorizationid}/Grant")
+def transaction_authorization_grant(
+    transactionauthorizationid: str, body: TransactionAuthorizationGrantRequest,
+):
+    """A decision on a held payment: manual fraud review (the original `Resolve`) or a second
+    signatory's approval (the original `Approve`), chosen by the payment's state."""
+    payment = payments_service.payments.find_one(
+        {"paymentId": transactionauthorizationid}, {"status": 1})
+    if payment is None:
+        raise HTTPException(
+            status_code=404, detail=f"Payment {transactionauthorizationid} not found.")
+    if payment.get("status") == lifecycle.PENDING_APPROVAL:
+        if body.approverId is None:
+            raise HTTPException(
+                status_code=400, detail="approverId is required for a PENDING_APPROVAL payment.")
+        return payment_order_procedure_approve(PaymentOrderApproveRequest(
+            paymentId=transactionauthorizationid,
+            approverId=body.approverId, decision=body.decision))
+    if body.approverId is not None:
+        raise HTTPException(
+            status_code=400, detail="approverId applies to a PENDING_APPROVAL payment only.")
+    return transaction_authorization_resolve(TransactionAuthorizationResolveRequest(
+        paymentId=transactionauthorizationid, decision=body.decision))
+
+
+@app.post("/TransactionAuthorization/{transactionauthorizationid}/Exchange")
+def transaction_authorization_exchange(
+    transactionauthorizationid: str, body: TransactionAuthorizationExchangeRequest,
+):
+    """An analyst's decision on a PENDING_SCREENING payment (the original `Screening/Resolve`)."""
+    return transaction_authorization_screening_resolve(ScreeningResolveRequest(
+        paymentId=transactionauthorizationid,
+        analystId=body.analystId, outcome=body.outcome))
+
+
+@app.post("/PaymentRail/{paymentrailid}/Control")
+def payment_rail_control(paymentrailid: str, body: PaymentRailControlRequest):
+    """A cutoff-window decision (the original `CutoffDecision` / `HoldNextValueDate`)."""
+    if body.controlAction == "CutoffDecision":
+        return payment_order_procedure_cutoff_decision(CutoffDecisionRequest(
+            paymentId=paymentrailid, decision=body.decision, decidedBy=body.decidedBy))
+    return payment_order_procedure_hold_next_value_date(HoldNextValueDateRequest(
+        paymentId=paymentrailid, decidedBy=body.decidedBy, reason=body.reason))
+
+
+@app.post("/PaymentConfirmation/{paymentconfirmationid}/Execute")
+def payment_confirmation_execute_by_id(paymentconfirmationid: str):
+    """Re-send the originator confirmation (the original `PaymentConfirmation/Execute`)."""
+    return payment_confirmation_execute(
+        PaymentConfirmationRequest(paymentId=paymentconfirmationid))
