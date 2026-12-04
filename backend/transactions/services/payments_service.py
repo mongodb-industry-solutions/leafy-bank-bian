@@ -800,16 +800,18 @@ class PaymentsService:
 
     # --- cutoff plan A2: the four holds' decisions ----------------------------
     #
-    # Every method here refuses an untagged payment (ValueError → 400) and raises
-    # PaymentNotFound (→ 404) for a missing one. The holds are reachable only by a tagged
-    # payment, so an untagged one is never in a held state; the explicit refusal keeps these
-    # routes from ever acting on real traffic.
+    # Every method here raises PaymentNotFound (→ 404) for a missing payment and ValueError
+    # (→ 400) for one not at the expected state. The cutoff holds are reachable only by a
+    # tagged payment, so an untagged one is refused. The exception is `PENDING_APPROVAL`:
+    # dual approval is a real control, so an untagged payment holds there too and its second
+    # signatory must be able to release it (`untagged_ok`).
 
-    def _held_payment(self, payment_id: str, allowed: tuple) -> dict:
+    def _held_payment(self, payment_id: str, allowed: tuple, *, untagged_ok: tuple = ()) -> dict:
         payment = self.payments.find_one({"paymentId": payment_id})
         if payment is None:
             raise PaymentNotFound(f"Payment {payment_id} not found.")
-        if not (payment.get("demo") or {}).get("clockRunId"):
+        tagged = bool((payment.get("demo") or {}).get("clockRunId"))
+        if not tagged and payment.get("status") not in untagged_ok:
             raise ValueError(
                 f"Payment {payment_id} is not a demo-clock payment; holds apply only to "
                 "tagged payments."
@@ -832,7 +834,8 @@ class PaymentsService:
         APPROVED records the approver and re-enters the saga at stage 3 (validate), so funds
         and the cut-off are checked at release time, not at initiation. REJECTED terminates.
         """
-        payment = self._held_payment(payment_id, (lifecycle.PENDING_APPROVAL,))
+        payment = self._held_payment(payment_id, (lifecycle.PENDING_APPROVAL,),
+                                     untagged_ok=(lifecycle.PENDING_APPROVAL,))
         if approver_id == payment.get("customerId"):
             raise ValueError("The initiator cannot approve their own payment.")
         account = self.accounts.find_one({"accountId": payment["debtor"]["accountId"]}) or {}

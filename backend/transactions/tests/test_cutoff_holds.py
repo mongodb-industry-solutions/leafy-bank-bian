@@ -242,6 +242,46 @@ def test_untagged_dual_approval_holds_for_a_real_second_signatory(service, db):
     assert "demo" not in payment and "cutoff" not in payment
 
 
+def test_a_real_untagged_hold_can_be_approved_by_a_second_signatory(service, db):
+    held = _domestic(service, instructed_amount=25_000.0)
+    assert held["status"] == "PENDING_APPROVAL" and "demo" not in held
+
+    resumed = service.approve_payment(held["paymentId"], approver_id=APPROVER,
+                                      decision="APPROVED")
+
+    assert resumed["status"] == "IN_PROGRESS"
+    assert len(db["transactions"].inserted) == 1
+    assert resumed["entitlement"]["dualApproval"]["approvedBy"] == APPROVER
+    assert resumed["entitlement"]["dualApprovalSimulated"] is False
+
+
+def test_a_real_untagged_hold_can_be_rejected_by_a_second_signatory(service, db):
+    held = _domestic(service, instructed_amount=25_000.0)
+
+    rejected = service.approve_payment(held["paymentId"], approver_id=APPROVER,
+                                       decision="REJECTED")
+
+    assert rejected["status"] == "REJECTED"
+    assert db["transactions"].inserted == []
+
+
+def test_a_real_untagged_hold_still_refuses_the_initiator_and_non_signatories(service, db):
+    held = _domestic(service, instructed_amount=25_000.0)
+
+    with pytest.raises(ValueError, match="initiator"):
+        service.approve_payment(held["paymentId"], approver_id=CUST_D, decision="APPROVED")
+    with pytest.raises(ValueError, match="not a signatory"):
+        service.approve_payment(held["paymentId"], approver_id=CUST_C, decision="APPROVED")
+    assert _stored(db, held)["status"] == "PENDING_APPROVAL"
+
+
+def test_a_real_untagged_hold_refuses_the_cutoff_only_decision(service, db):
+    held = _domestic(service, instructed_amount=25_000.0)
+
+    with pytest.raises(ValueError, match="not a demo-clock payment"):
+        service.hold_next_value_date(held["paymentId"], decided_by="OPS-1", reason="r")
+
+
 def test_a_scenario_can_opt_into_the_simulated_approver(service, db):
     payment = _domestic(service, instructed_amount=25_000.0, simulate_dual_approval=True)
 

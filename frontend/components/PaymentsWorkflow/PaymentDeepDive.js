@@ -22,7 +22,6 @@ import { Body } from "@leafygreen-ui/typography";
 import styles from "./PaymentsWorkflow.module.css";
 import StatusPill from "./StatusPill";
 import GpiTracker, { TrackingPill } from "./GpiTracker";
-import { STAFF } from "../Showcase/cutoffScenarios";
 import LensToggle, { useLens } from "./LensToggle";
 import MongoRail from "./MongoRail";
 import KeyFacts from "./KeyFacts";
@@ -199,8 +198,13 @@ function MiniStepper({ stages, states, selectedKey, onSelect }) {
  * Open exceptions keep their resolve buttons in the exceptions block, so they get a pointer,
  * not a second set of buttons.
  */
-function NextAction({ attention, onApprove, onResolve, onDecideApproval }) {
+function NextAction({ attention, onApprove, onResolve, onDecideApproval, approvers }) {
   const { openExceptions, stepUp, review, approval } = attention;
+  const [approverId, setApproverId] = useState("");
+  const options = approvers?.options ?? [];
+  const selected = options.some((o) => o.customerId === approverId)
+    ? approverId
+    : options[0]?.customerId ?? "";
   return (
     <>
       {approval && onDecideApproval && (
@@ -210,15 +214,53 @@ function NextAction({ attention, onApprove, onResolve, onDecideApproval }) {
             <span>Second signature required here</span>
           </div>
           <Body>
-            This wire needs a second signatory before it can continue. Approve it and the wire
-            re-enters validation, with the funds and the cut-off checked again. Reject to
-            stop it. No money has moved yet.
+            This payment is above the dual-approval threshold and needs a second signatory before
+            it can continue. Approve it and it re-enters validation, with the funds and the
+            cut-off checked again. Reject to stop it. No money has moved yet.
           </Body>
+          {approvers?.loading ? (
+            <Body>Loading signatories…</Body>
+          ) : options.length === 0 ? (
+            <Banner variant="warning">
+              {approvers?.error
+                ? `Could not load the account's signatories — ${approvers.error}`
+                : "This account has no signatory other than the initiator, so nobody can give " +
+                  "the second signature. Add a second signatory to the account."}
+            </Banner>
+          ) : (
+            <div className={styles.resolveField}>
+              <label className={styles.resolveFieldLabel} htmlFor="approval-approver">
+                Approve as
+              </label>
+              <Select
+                id="approval-approver"
+                size="small"
+                value={selected}
+                onChange={setApproverId}
+                allowDeselect={false}
+              >
+                {options.map((o) => (
+                  <Option key={o.customerId} value={o.customerId}>
+                    {o.customerId} · {o.type || "SIGNATORY"}
+                    {o.signingRule ? ` · ${o.signingRule}` : ""}
+                  </Option>
+                ))}
+              </Select>
+            </div>
+          )}
           <div className={styles.resolveActions}>
-            <Button variant="primary" onClick={() => onDecideApproval("APPROVED")}>
+            <Button
+              variant="primary"
+              disabled={!selected}
+              onClick={() => onDecideApproval("APPROVED", selected)}
+            >
               Approve
             </Button>
-            <Button variant="danger" onClick={() => onDecideApproval("REJECTED")}>
+            <Button
+              variant="danger"
+              disabled={!selected}
+              onClick={() => onDecideApproval("REJECTED", selected)}
+            >
               Reject
             </Button>
           </div>
@@ -280,7 +322,7 @@ function NextAction({ attention, onApprove, onResolve, onDecideApproval }) {
  * group's exceptions render ONCE above the tabs, because the lifecycle model attaches them to
  * the first panel and a per-tab copy would put two live resolve buttons on one exception.
  */
-function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, onDecideApproval, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
+function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, onDecideApproval, approvers, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
   const [panelIdx, setPanelIdx] = useState(0);
   // A different stage (or a payment with fewer panels) must not keep a stale tab index.
   useEffect(() => setPanelIdx(0), [stage?.key]);
@@ -355,7 +397,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
         )}
         <div className={`${styles.paneLayout} ${styles[`lens_${lens}`]}`}>
           <div className={styles.paneMain}>
-          <NextAction attention={attention} onApprove={onApprove} onResolve={onResolve} onDecideApproval={onDecideApproval} />
+          <NextAction attention={attention} onApprove={onApprove} onResolve={onResolve} onDecideApproval={onDecideApproval} approvers={approvers} />
           <KeyFacts facts={facts} />
           {stage.key === "validation" && (
             <>
@@ -2256,6 +2298,33 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
     paymentId,
     (refreshKey || 0) + nudge
   );
+  // Who can give the second signature: the debtor account's signatories, minus the initiator
+  // (the backend refuses both a self-approval and a non-signatory). Loaded only while the
+  // payment is held at PENDING_APPROVAL.
+  const heldAccountId =
+    payment?.lifecycle?.currentState === "PENDING_APPROVAL" ? payment?.debtor?.accountId : null;
+  const initiatorId = payment?.customerId;
+  const [approvers, setApprovers] = useState({ loading: false, options: [], error: null });
+  useEffect(() => {
+    if (!heldAccountId) {
+      setApprovers({ loading: false, options: [], error: null });
+      return undefined;
+    }
+    let cancelled = false;
+    setApprovers({ loading: true, options: [], error: null });
+    coreApi(`CurrentAccount/${heldAccountId}/Retrieve`).then(({ data, error: err }) => {
+      if (cancelled) return;
+      const signatories = data?.account?.signatories ?? [];
+      setApprovers({
+        loading: false,
+        options: signatories.filter((s) => s?.customerId && s.customerId !== initiatorId),
+        error: err || null,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [heldAccountId, initiatorId]);
   // Batch tick — re-fetch the payment + re-arm the trace when the GL batch actually posts,
   // so a RETURN_FUNDS reversal (async via CDC + batch) surfaces in the accounting panels
   // without a manual refresh. `lastBatchAt` only changes when a batch runs, so this is not
@@ -2313,15 +2382,15 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
     if (onDataChanged) onDataChanged();
   }
 
-  // A cut-off demo wire held for a second signature. The page has no signed-in user, so the
-  // approval is recorded as the backup signatory the Showcase uses (the backend refuses anyone
-  // who is not a signatory on the account).
-  async function decideApproval(decision) {
-    if (!paymentId) return;
+  // A payment held for a second signature (every payment above its segment's dual-approval
+  // threshold). The decision is recorded as the signatory chosen in the approve panel; the
+  // backend refuses the initiator and anyone who is not a signatory on the account.
+  async function decideApproval(decision, approverId) {
+    if (!paymentId || !approverId) return;
     setResolveError(null);
     const { error: err } = await coreApi("PaymentOrderProcedure/Approve", {
       method: "POST",
-      body: { paymentId, approverId: STAFF.RAJ, decision },
+      body: { paymentId, approverId, decision },
     });
     if (err) {
       setResolveError(err);
@@ -2530,6 +2599,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               onApprove={() => setStepUpOpen(true)}
               onResolve={resolveReview}
               onDecideApproval={decideApproval}
+              approvers={approvers}
               onResolveException={resolveException}
               onResolveUta={resolveUta}
               onLedgerAction={ledgerAction}
