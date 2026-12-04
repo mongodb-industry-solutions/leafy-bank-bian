@@ -5,7 +5,7 @@ description = "Phase-1 Reconciliation Agent for the Leafy Bank payment workflow 
 authors = ["Leafy Bank"]
 
 [tool.poetry.dependencies]
-python = ">=3.10,<3.11"
+python = ">=3.11,<3.13"
 pymongo = "^4.10.1"
 python-dotenv = "^1.0.1"
 fastapi = "^0.115.4"
@@ -17,6 +17,8 @@ langchain-aws = "^1.2.5"
 langgraph-checkpoint-mongodb = "^0.3.1"
 voyageai = "^0.3.7"
 boto3 = "^1.42.66"
+# Transitive via voyageai; floor pinned for the Oct 2026 critical CVEs fixed in 13.0.0 (needs Python >=3.11).
+pillow = ">=13.0.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.3.3"
