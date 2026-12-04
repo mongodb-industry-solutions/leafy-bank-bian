@@ -53,6 +53,7 @@ _STARTUP_ERROR: Optional[str] = None
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global RECON_AGENT, CUTOFF_AGENT, _DB, _STARTUP_ERROR
+    _STARTUP_ERROR = None
     uri = os.getenv("MONGODB_URI")
     if not uri:
         raise RuntimeError("MONGODB_URI is not set (see backend/payment_agent/.env).")
@@ -82,7 +83,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Agents could not be built at startup — endpoints will 503/degrade: %s",
                        _STARTUP_ERROR, exc_info=True)
     yield
-    RECON_AGENT = CUTOFF_AGENT = _DB = None
+    RECON_AGENT = CUTOFF_AGENT = _DB = _STARTUP_ERROR = None
 
 
 app = FastAPI(title="Leafy Bank Payment Agent", lifespan=lifespan)
