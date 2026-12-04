@@ -328,13 +328,16 @@ def test_next_business_day_jumps_to_the_next_open_and_moves_the_business_date(se
 
 def test_next_business_day_from_a_friday_lands_on_monday(service, db):
     run_id = cutoff_scenarios.run_one(service, "C1")["runId"]
-    friday = datetime(2026, 10, 9).date()
+    # A Friday in the future: the clock only moves forward, so a fixed past date is a no-op.
+    today = datetime.now(timezone.utc).date()
+    friday = today + timedelta(days=(4 - today.weekday()) % 7 + 7)
+    monday = friday + timedelta(days=3)
     db["cutoffWorkflow"].update_one({"_id": run_id}, {"$set": {"businessDate": friday.isoformat()}})
 
     clock = cutoff_scenarios.move_clock(db, run_id, next_business_day="09:00")
 
-    assert business_clock.to_et(clock["businessNow"]).date().isoformat() == "2026-10-12"
-    assert db["cutoffWorkflow"].find_one({"_id": run_id})["businessDate"] == "2026-10-12"
+    assert business_clock.to_et(clock["businessNow"]).date() == monday
+    assert db["cutoffWorkflow"].find_one({"_id": run_id})["businessDate"] == monday.isoformat()
 
 
 def test_next_business_day_is_forward_only_and_repeatable(service, db):

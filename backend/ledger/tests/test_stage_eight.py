@@ -622,18 +622,23 @@ def test_the_reconciled_event_matches_the_state_machines_own_shape():
     """The ledger writes RECONCILED without importing the transactions lifecycle module
     (mirror-drift, defects.md 2026-06-18). Assert the event shape agrees with
     `lifecycle._event` so a convention change there fails loudly here, not silently."""
-    import pathlib, importlib.util
+    import json, pathlib, subprocess, sys
 
-    # Load the transactions service's lifecycle module by path (it is not on the ledger's
-    # sys.path) — purely to read its _event shape, not to call it.
-    lc_path = (
-        pathlib.Path(__file__).resolve().parents[2]
-        / "transactions" / "contexts" / "payment_order_initiation"
-        / "domain" / "lifecycle.py"
+    # The lifecycle module imports `contexts.*` and `shared.*`, and the ledger has its own
+    # `shared` package. Read its _event shape in a subprocess rooted at the transactions
+    # service so the two never share a module namespace.
+    tx_root = pathlib.Path(__file__).resolve().parents[2] / "transactions"
+    probe = (
+        "import json\n"
+        "from datetime import datetime, timezone\n"
+        "from contexts.payment_order_initiation.domain import lifecycle\n"
+        "event = lifecycle._event('RECONCILED', 'x', 'SERVICE', 'r', "
+        "datetime(2026, 9, 3, tzinfo=timezone.utc))\n"
+        "print(json.dumps(sorted(event.keys())))\n"
     )
-    spec = importlib.util.spec_from_file_location("tx_lifecycle", lc_path)
-    tx_lifecycle = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(tx_lifecycle)
+    out = subprocess.run([sys.executable, "-c", probe], cwd=tx_root,
+                         capture_output=True, text=True, check=True)
+    expected_keys = set(json.loads(out.stdout.strip().splitlines()[-1]))
 
     c = FakeConnection()
     c.seed("payments", [_payment_with_recon(rail="INTERNAL", state="POSTED")])
@@ -642,9 +647,6 @@ def test_the_reconciled_event_matches_the_state_machines_own_shape():
 
     event = max((d for d in c.get_collection("db", "paymentEvents").docs if d["kind"] == "EVENT"),
                 key=lambda d: d["seq"])
-    expected_keys = set(tx_lifecycle._event(
-        "RECONCILED", "x", "SERVICE", "r", datetime(2026, 9, 3, tzinfo=timezone.utc),
-    ).keys())
     envelope = {"_id", "paymentId", "rail", "kind", "seq"}
     assert set(event.keys()) - envelope == expected_keys
     assert event["state"] == "RECONCILED"
