@@ -6,7 +6,6 @@ import { Modal, Container } from 'react-bootstrap';
 import { H2, Description } from '@leafygreen-ui/typography';
 import styles from './Login.module.css';
 import User from '@/components/User/User';
-import { USER_LIST } from "@/lib/constants";
 import { useUser } from "@/lib/context/UserContext";
 
 // Deliberately fixed rather than tied to any real request — this is a UX beat, not a
@@ -20,7 +19,7 @@ const LOGIN_TRANSITION_MS = 250;
 const DATA_SYNC_SAFETY_TIMEOUT_MS = 6000;
 
 const Login = ({ onDone, dataReady = false }) => {
-    const { selectUser, setLoginInProgress } = useUser();
+    const { users, selectUser, setLoginInProgress } = useUser();
     const [open, setOpen] = useState(true);
     const [selectedLocal, setSelectedLocal] = useState(null);
     const [step, setStep] = useState('choose'); // 'choose' | 'retail' | 'backoffice'
@@ -48,13 +47,13 @@ const Login = ({ onDone, dataReady = false }) => {
         return Promise.resolve();
     };
 
-    const backofficeUsers = USER_LIST.filter(u => u.section === 'backoffice');
+    const backofficeUsers = users.filter(u => u.section === 'backoffice');
     // Bank Customer shows a small picker (Frida + Loan Borrower); switching to
     // any other retail user is done from the NavBar dropdown afterwards.
     const defaultRetailUser =
-        USER_LIST.find(u => u.section === 'retail' && u.name === 'Frida') ||
-        USER_LIST.find(u => u.section === 'retail');
-    const loanBorrowerUser = USER_LIST.find(u => u.section === 'retail' && u.role === 'Loan Borrower');
+        users.find(u => u.section === 'retail' && u.name === 'Frida') ||
+        users.find(u => u.section === 'retail');
+    const loanBorrowerUser = users.find(u => u.section === 'retail' && u.role === 'Loan Borrower');
     const retailPickerUsers = [defaultRetailUser, loanBorrowerUser].filter(Boolean);
 
     const handleUserSelect = (user) => {

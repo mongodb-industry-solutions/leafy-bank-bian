@@ -1,3 +1,5 @@
+import os
+
 from pymongo import MongoClient
 from typing import Dict, List
 
@@ -20,7 +22,9 @@ class MongoDBConnection:
         self.uri = uri
 
         try:
-            self.client = MongoClient(self.uri)
+            # appname labels this service in Atlas slow logs / currentOp on the shared cluster.
+            self.client = MongoClient(
+                self.uri, appname=os.getenv("MONGO_APP_NAME", "leafy-bank-bian-accounts"))
         except Exception as e:
             raise Exception(
                 "The following error occurred: ", e)

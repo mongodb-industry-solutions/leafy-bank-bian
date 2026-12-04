@@ -6,28 +6,27 @@ import Badge from "@leafygreen-ui/badge";
 import Tooltip from "@leafygreen-ui/tooltip";
 import styles from "./TransactionsTable.module.css";
 import { parseCalendarDate } from "@/lib/api/format";
+// One status→variant mapping for the whole app; see lib/paymentsWorkflow/status.js.
+import { statusBadgeVariant } from "@/lib/paymentsWorkflow/status";
 
 // Leafy Bank transactions get a green badge; any other (external) bank gets blue.
 const bankBadgeVariant = (bank) =>
   (bank || "").toLowerCase().replace(/\s/g, "") === "leafybank" ? "green" : "blue";
 
-const statusBadgeVariant = (status) => {
-  switch ((status || "").toUpperCase()) {
-    case "SETTLED":
-    case "POSTED":
-    case "COMPLETED": return "green";
-    case "PENDING":
-    case "PROCESSING": return "yellow";
-    case "FAILED":
-    case "REJECTED":
-    case "CANCELLED": return "red";
-    default: return "darkgray";
-  }
+
+
+// Internal transactions belong to Leafy Bank; external ones carry their source. An outgoing
+// payment to an external payee (wire) shows the payee's bank, not ours.
+const bankFor = (t) => {
+  if (t.bank) return t.bank;
+  if (t._isExternal) return t._sourceInstitution || "External";
+  const cp = t._rawDocument?.counterparty;
+  if (t.type === "Debit" && cp?.isInternal === false) return cp.bankName || "External";
+  return "Leafy Bank";
 };
 
-// Internal transactions belong to Leafy Bank; external ones carry their source.
-const bankFor = (t) =>
-  t.bank || (t._isExternal ? t._sourceInstitution || "External" : "Leafy Bank");
+const RAIL_LABELS = { WIRE: "Wire transfer", INTERNAL: "Internal transfer", ACH: "ACH transfer", RTP: "Real-time payment", CARD: "Card" };
+const subtitleFor = (t) => RAIL_LABELS[t._rawDocument?.rail] || t.category;
 
 const categoryColors = {
   Groceries: "#10B981",
@@ -278,13 +277,20 @@ export default function TransactionsTable({
                           <td className={styles.categoryCircleCell}>
                             <div
                               className={styles.categoryCircle}
-                              style={{ backgroundColor: colorFor(t.category) }}
-                            />
+                              style={{
+                                backgroundColor: t.type === "Debit" ? "#F6E3DF" : t.type === "Credit" ? "#DDF1E6" : colorFor(t.category),
+                                color: t.type === "Debit" ? "#B4503F" : "#1E7A4C",
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                fontSize: 12, fontWeight: 600,
+                              }}
+                            >
+                              {t.type === "Debit" ? "\u2197" : t.type === "Credit" ? "\u2199" : ""}
+                            </div>
                           </td>
                           <td>
                             <div className={styles.transactionDetails}>
                               <div className={styles.establishment}>{t.establishment}</div>
-                              <div className={styles.category}>{t.category}</div>
+                              <div className={styles.category}>{subtitleFor(t)}</div>
                             </div>
                           </td>
                           <td>
@@ -302,12 +308,13 @@ export default function TransactionsTable({
                             )}
                           </td>
                           <td style={{ textAlign: "right" }}>
-                            <strong>
+                            <span style={t.type === "Debit" ? { color: "#B4503F", fontWeight: 500 } : { fontWeight: 500 }}>
+                              {t.type === "Debit" ? "-" : ""}
                               {t.amount.toLocaleString(undefined, {
                                 style: "currency",
                                 currency: "USD",
                               })}
-                            </strong>
+                            </span>
                           </td>
                           {includeExpand && (
                             <td>
