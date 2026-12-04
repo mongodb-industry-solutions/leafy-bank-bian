@@ -17,11 +17,15 @@ const bankBadgeVariant = (bank) =>
 
 // Internal transactions belong to Leafy Bank; external ones carry their source. An outgoing
 // payment to an external payee (wire) shows the payee's bank, not ours.
+// `counterparty.isInternal` means "same customer" (own-account transfer), so it is false for
+// a payment to another Leafy customer too and cannot mark "another bank". The accounts
+// service sets `counterparty.isExternal` for external-wire payees (their stored payee is a
+// nameless clearing account); `bankName` can still be null when the bank didn't resolve.
 const bankFor = (t) => {
   if (t.bank) return t.bank;
   if (t._isExternal) return t._sourceInstitution || "External";
   const cp = t._rawDocument?.counterparty;
-  if (t.type === "Debit" && cp?.isInternal === false) return cp.bankName || "External";
+  if (t.type === "Debit" && (cp?.bankName || cp?.isExternal)) return cp.bankName || "External";
   return "Leafy Bank";
 };
 

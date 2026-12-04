@@ -47,11 +47,13 @@ logger = logging.getLogger(__name__)
 RECON_AGENT: Optional[Any] = None
 CUTOFF_AGENT: Optional[Any] = None
 _DB: Optional[Any] = None
+_STARTUP_ERROR: Optional[str] = None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global RECON_AGENT, CUTOFF_AGENT, _DB
+    global RECON_AGENT, CUTOFF_AGENT, _DB, _STARTUP_ERROR
+    _STARTUP_ERROR = None
     uri = os.getenv("MONGODB_URI")
     if not uri:
         raise RuntimeError("MONGODB_URI is not set (see backend/payment_agent/.env).")
@@ -61,7 +63,14 @@ async def lifespan(app: FastAPI):
         connection = MongoDBConnection(uri)
         db = connection.get_database(db_name)
         from langgraph.checkpoint.mongodb import MongoDBSaver
-        checkpointer = MongoDBSaver(connection.client)
+        # Checkpoints live in the app DB: langgraph's default `checkpointing_db` is not
+        # authorized for prod's DB user (OperationFailure 13 at startup).
+        checkpointer = MongoDBSaver(
+            connection.client,
+            db_name=db_name,
+            checkpoint_collection_name="paymentsCheckpoints",
+            writes_collection_name="paymentsCheckpointWrites",
+        )
         RECON_AGENT = build_reconciliation_agent(bedrock_model(), db, checkpointer)
         _DB = db
         logger.info("Reconciliation agent built.")
@@ -69,11 +78,12 @@ async def lifespan(app: FastAPI):
         CUTOFF_AGENT = cutoff_agent.build_cutoff_agent(bedrock_model(), db, checkpointer)
         logger.info("Cutoff agent built.")
         cutoff_worker.start_cutoff_worker(CUTOFF_AGENT, db)
-    except Exception:  # noqa: BLE001
-        logger.warning("Agents could not be built at startup — endpoints will 503/degrade.",
-                       exc_info=True)
+    except Exception as exc:  # noqa: BLE001
+        _STARTUP_ERROR = f"{type(exc).__name__}: {exc}"
+        logger.warning("Agents could not be built at startup — endpoints will 503/degrade: %s",
+                       _STARTUP_ERROR, exc_info=True)
     yield
-    RECON_AGENT = CUTOFF_AGENT = _DB = None
+    RECON_AGENT = CUTOFF_AGENT = _DB = _STARTUP_ERROR = None
 
 
 app = FastAPI(title="Leafy Bank Payment Agent", lifespan=lifespan)
@@ -87,10 +97,12 @@ class InvestigateRequest(BaseModel):
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok",
+        "status": "degraded" if _STARTUP_ERROR else "ok",
         "reconciliationAgentReady": RECON_AGENT is not None,
         "cutoffAgentReady": CUTOFF_AGENT is not None,
         "cutoffAgentEnabled": cutoff_worker.enabled(),
+        # Full exception stays in the server log; /health is unauthenticated.
+        "startupError": "startup_failed" if _STARTUP_ERROR else None,
     }
 
 

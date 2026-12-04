@@ -219,6 +219,9 @@ class AccountsService:
                 and not (t.get("counterparty") or {}).get("name")
             ):
                 nameless.setdefault(t["paymentId"], []).append(t)
+                # A customer payee always has a name, so a nameless outgoing payee is the
+                # clearing account of an external wire, whether or not its bank resolves.
+                t["counterparty"] = {**(t.get("counterparty") or {}), "isExternal": True}
         if not nameless:
             return
         for pay in self.payments.find(
