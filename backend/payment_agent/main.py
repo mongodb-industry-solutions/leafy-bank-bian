@@ -79,8 +79,8 @@ async def lifespan(app: FastAPI):
         cutoff_worker.start_cutoff_worker(CUTOFF_AGENT, db)
     except Exception as exc:  # noqa: BLE001
         _STARTUP_ERROR = f"{type(exc).__name__}: {exc}"
-        logger.warning("Agents could not be built at startup — endpoints will 503/degrade.",
-                       exc_info=True)
+        logger.warning("Agents could not be built at startup — endpoints will 503/degrade: %s",
+                       _STARTUP_ERROR, exc_info=True)
     yield
     RECON_AGENT = CUTOFF_AGENT = _DB = None
 
@@ -96,11 +96,12 @@ class InvestigateRequest(BaseModel):
 @app.get("/health")
 def health() -> dict:
     return {
-        "status": "ok",
+        "status": "degraded" if _STARTUP_ERROR else "ok",
         "reconciliationAgentReady": RECON_AGENT is not None,
         "cutoffAgentReady": CUTOFF_AGENT is not None,
         "cutoffAgentEnabled": cutoff_worker.enabled(),
-        "startupError": _STARTUP_ERROR,
+        # Full exception stays in the server log; /health is unauthenticated.
+        "startupError": "startup_failed" if _STARTUP_ERROR else None,
     }
 
 

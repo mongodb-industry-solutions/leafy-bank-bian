@@ -14,7 +14,9 @@ const SERVICES = [
 async function probe([name, base]) {
   try {
     const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2000), cache: "no-store" });
-    return { name, ok: res.ok };
+    // A service can answer 200 yet report status "degraded" (payment_agent: agents failed to build).
+    const body = await res.json().catch(() => null);
+    return { name, ok: res.ok && body?.status !== "degraded" };
   } catch {
     return { name, ok: false };
   }
