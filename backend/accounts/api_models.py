@@ -103,3 +103,11 @@ class AccountActivityRequestRequest(BaseModel):
         if bool(self.accountId) == bool(self.customerId):
             raise ValueError("Exactly one of accountId or customerId is required.")
         return self
+
+
+class AccountControlByIdRequest(BaseModel):
+    """`POST /CurrentAccount/{currentaccountid}/Control` — `AccountControlRequest` with the
+    account id moved into the URL."""
+    controlAction: Literal["Close"]
+    controlReason: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")

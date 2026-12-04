@@ -89,3 +89,36 @@ def test_retrieve_ledger_posting_returns_event_doc():
         response = retrieve_ledger_posting("2100", "LE-abcd1234", _request())
     body = json.loads(response.body)
     assert body["eventId"] == "LE-abcd1234"
+
+
+# --- AccountReconciliation: v14 GET address and the original POST ------------
+
+def test_account_reconciliation_get_by_id_matches_the_original_post():
+    from routers.financial_accounting import (
+        AccountReconciliationRetrieveRequest,
+        retrieve_account_reconciliation,
+        retrieve_account_reconciliation_by_id,
+    )
+
+    check = MagicMock()
+    check.as_dict.return_value = {"paymentId": "PAY-1", "status": "MATCHED"}
+    with patch(
+        "routers.financial_accounting._recon_service.compute_reconciliation", return_value=check,
+    ) as compute:
+        via_get = retrieve_account_reconciliation_by_id("PAY-1", _request())
+        via_post = retrieve_account_reconciliation(
+            AccountReconciliationRetrieveRequest(paymentId="PAY-1"), _request())
+
+    assert json.loads(via_get.body) == json.loads(via_post.body)
+    assert [c.args[0] for c in compute.call_args_list] == ["PAY-1", "PAY-1"]
+
+
+def test_account_reconciliation_get_by_id_404s_for_an_unknown_payment():
+    from routers.financial_accounting import retrieve_account_reconciliation_by_id
+
+    with patch(
+        "routers.financial_accounting._recon_service.compute_reconciliation", return_value=None,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            retrieve_account_reconciliation_by_id("PAY-MISSING", _request())
+    assert exc.value.status_code == 404

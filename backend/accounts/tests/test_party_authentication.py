@@ -32,6 +32,12 @@ ACTIVE = {"customerId": "CUST-1", "status": "ACTIVE", "type": "INDIVIDUAL", "seg
 SUSPENDED = {"customerId": "CUST-2", "status": "SUSPENDED"}
 
 
+@pytest.fixture(autouse=True)
+def _dev_secret(monkeypatch):
+    # `_claims` decodes with the built-in secret; a PARTY_AUTH_SECRET from .env would sign with another.
+    monkeypatch.delenv(party_auth.SECRET_ENV, raising=False)
+
+
 @pytest.fixture
 def service():
     return PartyAuthenticationService(FakeConnection([ACTIVE, SUSPENDED]), "leafy_bank_bian")

@@ -104,6 +104,7 @@ def _initiate(service, debtor: dict, scenario: tuple) -> dict:
         channel="BRANCH",
         client_reference=f"{PRESENTER_DRIVEN_REF_PREFIX}{key}",
         statement_outcome=lever,
+        simulate_dual_approval=True,
     )
     return {"paymentId": doc["paymentId"], "status": doc["status"],
             "chargeBearer": bearer, "statementOutcome": lever, "amount": amount}

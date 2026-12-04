@@ -403,6 +403,9 @@ def _initiate(svc, **over):
         remittance_unstructured="INV-48392",
     )
     kwargs.update(over)
+    # These tests exercise the stages after stage 2, so a payment above the dual-approval
+    # threshold must run through rather than hold. Tests of the hold itself pass False.
+    kwargs.setdefault("simulate_dual_approval", True)
     return svc.initiate_payment(**kwargs)
 
 

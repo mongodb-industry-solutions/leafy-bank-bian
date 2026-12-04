@@ -174,7 +174,7 @@ def test_record_write_failure_never_breaks_the_hold(service, db):
 
 
 def test_untagged_writes_no_records(service, db):
-    _domestic(service, instructed_amount=25_000.0)
+    _domestic(service, instructed_amount=25_000.0, simulate_dual_approval=True)
     _domestic(service, creditor_party=POTENTIAL)
 
     assert [d for d in db["cutoffWorkflow"].docs if d.get("kind") != cutoff_workflow.CLOCK] == []
