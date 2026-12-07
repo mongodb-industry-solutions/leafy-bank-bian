@@ -356,11 +356,6 @@ const AUTOFILL_SCENARIOS = [
     path: "Sent over SWIFT via JPMorgan Chase to Royal Bank of Canada. Tracked hop by hop with SWIFT gpi.",
     rail: "WIRE", bic: "ROYCCAT2", payee: "Adventure Works Supply Co", address: "77 Harbour Street, Toronto",
     amount: "2378.40", priority: "URGENT", purpose: "Invoice settlement" },
-  { group: "International", label: "GB · rejected by Barclays", title: "International wire rejected by the beneficiary bank",
-    story: "A supplier payment to Northwind Traders in London. Barclays refuses it: the account number is invalid (AC03).",
-    path: "Sent over SWIFT via JPMorgan Chase. After posting, Barclays rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
-    rail: "WIRE", bic: "BARCGB22", payee: "Northwind Traders Ltd", address: "12 Cheapside, London",
-    amount: "6400.00", priority: "NORMAL", purpose: "Supplier payment", rejection: "SETTLEMENT:AC03" },
 
   { group: "Domestic", label: "Citibank · urgent", title: "Urgent US wire",
     story: "An urgent supplier payment to Contoso Manufacturing in Detroit, banking with Citibank.",
@@ -382,11 +377,6 @@ const AUTOFILL_SCENARIOS = [
     path: "Stays in the US. Not urgent, so it goes over CHIPS, which nets payments and costs less than Fedwire.",
     rail: "WIRE", bic: "CHASUS33", payee: "Proseware Ltd", address: "200 Park Avenue, Chicago",
     amount: "1240.00", priority: "NORMAL", purpose: "Invoice settlement" },
-  { group: "Domestic", label: "Citibank · compliance hold", title: "US wire stopped by our compliance",
-    story: "An invoice paid to Contoso Manufacturing in Detroit. Leafy Bank compliance places a hold (RR04) before settlement.",
-    path: "Stays in the US. After posting, compliance rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
-    rail: "WIRE", bic: "CITIUS33", payee: "Contoso Manufacturing Inc", address: "440 Industrial Way, Detroit",
-    amount: "7300.00", priority: "NORMAL", purpose: "Invoice settlement", rejection: "SETTLEMENT:RR04" },
 
   { group: "Internal", label: "Third party · small", title: "Transfer to another Leafy Bank customer",
     story: "A small invoice payment to a different customer who also banks with Leafy Bank.",
@@ -404,16 +394,53 @@ const AUTOFILL_SCENARIOS = [
     story: "A treasury sweep: a customer moves a large balance between two of their own accounts.",
     path: "Never leaves the bank: same customer, same ledger, settles at once.",
     rail: "INTERNAL", transferType: "OWN_ACCOUNT", amount: "9800.00", priority: "NORMAL", purpose: "Treasury sweep" },
+
+  // Rejected wires. Their own menu group: "Any" skips them, so a clean run never lands on one.
+  // Each sets its lever (`rejection` = point:code). RAIL refusals happen at stage 5 before any
+  // money moves; SETTLEMENT rejections happen after posting and reverse the principal. AC03 and
+  // RR03 are the receiving bank's, so they need a foreign beneficiary bank. Amounts stay under
+  // 10,000 so no fraud-review hold intervenes.
+  { group: "Rejected", label: "Rail refuses · FF01", title: "Wire refused by the rail",
+    story: "A freight bill to Fabrikam Logistics in Hamburg. The rail refuses the message because the format is invalid (FF01).",
+    path: "The rail rejects the SWIFT message before any money moves; the payment ends REJECTED and the customer is never debited.",
+    rail: "WIRE", bic: "DEUTDEFF", payee: "Fabrikam Logistics GmbH", address: "Hafenstrasse 8, Hamburg",
+    amount: "4200.00", priority: "NORMAL", purpose: "Freight and handling", rejection: "RAIL:FF01" },
+  { group: "Rejected", label: "Rail refuses · RC01", title: "US wire refused for a bad bank identifier",
+    story: "An invoice paid to Proseware in Chicago. The rail refuses it because the bank identifier is incorrect (RC01).",
+    path: "Stays in the US. The rail rejects the message before any money moves; the payment ends REJECTED and the customer is never debited.",
+    rail: "WIRE", bic: "CHASUS33", payee: "Proseware Ltd", address: "200 Park Avenue, Chicago",
+    amount: "1850.00", priority: "NORMAL", purpose: "Invoice settlement", rejection: "RAIL:RC01" },
+  { group: "Rejected", label: "Beneficiary bank · AC03", title: "International wire rejected: invalid account",
+    story: "A supplier payment to Northwind Traders in London. Barclays refuses it: the account number is invalid (AC03).",
+    path: "Sent over SWIFT via JPMorgan Chase. After posting, Barclays rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "BARCGB22", payee: "Northwind Traders Ltd", address: "12 Cheapside, London",
+    amount: "6400.00", priority: "NORMAL", purpose: "Supplier payment", rejection: "SETTLEMENT:AC03" },
+  { group: "Rejected", label: "Beneficiary bank · RR03", title: "International wire rejected: missing creditor details",
+    story: "A consulting fee paid to Tailspin Aviation in Geneva. UBS refuses it: the creditor name or address is missing (RR03).",
+    path: "Sent over SWIFT via JPMorgan Chase. After posting, UBS rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "UBSWCHZH", payee: "Tailspin Aviation SA", address: "Route de Meyrin 21, Geneva",
+    amount: "5100.00", priority: "NORMAL", purpose: "Consulting services", rejection: "SETTLEMENT:RR03" },
+  { group: "Rejected", label: "Intermediary · RC01", title: "International wire rejected by an intermediary",
+    story: "An urgent invoice to Adventure Works in Toronto. An intermediary bank refuses it: the bank identifier is incorrect (RC01).",
+    path: "Sent over SWIFT via JPMorgan Chase. After posting, an intermediary rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "ROYCCAT2", payee: "Adventure Works Supply Co", address: "77 Harbour Street, Toronto",
+    amount: "2900.00", priority: "URGENT", purpose: "Invoice settlement", rejection: "SETTLEMENT:RC01" },
+  { group: "Rejected", label: "Our compliance · RR04", title: "US wire stopped by our compliance",
+    story: "An invoice paid to Contoso Manufacturing in Detroit. Leafy Bank compliance places a hold (RR04) before settlement.",
+    path: "Stays in the US. After posting, compliance rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "CITIUS33", payee: "Contoso Manufacturing Inc", address: "440 Industrial Way, Detroit",
+    amount: "7300.00", priority: "NORMAL", purpose: "Invoice settlement", rejection: "SETTLEMENT:RR04" },
 ];
 
 
 // Autopopulate's type picker. Values match the `group` field on AUTOFILL_SCENARIOS.
 // [value, menu label, menu description, short label shown on the button]
 const AUTOFILL_GROUPS = [
-  ["ALL", "Any payment type", "Cycle through every scenario", "Any"],
+  ["ALL", "Any payment type", "Cycle through every scenario except rejected wires", "Any"],
   ["International", "International wire", "SWIFT via our USD correspondent", "International"],
   ["Domestic", "US wire", "Fedwire or CHIPS", "US wire"],
   ["Internal", "Internal transfer", "Book transfer on our own ledger", "Internal"],
+  ["Rejected", "Rejected wire", "Refused by the rail, a bank or our compliance", "Rejected"],
 ];
 
 const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
@@ -499,8 +526,13 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
 
   if (scenario.rail === "WIRE") {
     const bank = EXTERNAL_BANKS.find((b) => b.bic === scenario.bic);
+    // A carried-over lever must still make sense for this preset: AC03/RR03 need a foreign
+    // beneficiary bank, or the review step refuses the form.
+    const carried = REJECTION_LEVERS.find((o) => o.value === next.simulatedRejection);
+    const leverFits = !carried?.crossBorderOnly || bank.country.toUpperCase() !== OUR_COUNTRY;
     return {
       ...next,
+      simulatedRejection: leverFits ? next.simulatedRejection : NO_REJECTION,
       beneficiaryName: scenario.payee,
       beneficiaryAddress: scenario.address,
       beneficiaryAccountNo: digits(10),
@@ -519,6 +551,7 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
   const candidates = isOwn ? ownSiblings(debtor) : otherCustomers(debtor);
   return {
     ...next,
+    simulatedRejection: NO_REJECTION,
     creditorAccountId: candidates.length ? pick(candidates).accountId : "",
     transferType: scenario.transferType,
   };
@@ -571,6 +604,8 @@ export default function InitiateWizard({ onInitiated }) {
   // when Initiate returns the payment HELD for a second factor, so the confirmation routes the
   // user to the lifecycle to complete it rather than popping the OTP dialog over this form.
   const [awaitingStepUp, setAwaitingStepUp] = useState(false);
+  // Set when the payment was stored REJECTED (e.g. a rail refusal): the confirmation says so.
+  const [rejection, setRejection] = useState(null);
   // Autopopulate walks AUTOFILL_SCENARIOS in order; the index survives "Clear form" so the
   // presenter keeps their place in the cycle.
   const [scenarioIdx, setScenarioIdx] = useState(0);
@@ -621,7 +656,7 @@ export default function InitiateWizard({ onInitiated }) {
     let idx = scenarioIdx;
     for (let i = 0; i < n; i++) {
       const candidate = (scenarioIdx + i) % n;
-      if (group === "ALL" || AUTOFILL_SCENARIOS[candidate].group === group) {
+      if (group === "ALL" ? AUTOFILL_SCENARIOS[candidate].group !== "Rejected" : AUTOFILL_SCENARIOS[candidate].group === group) {
         idx = candidate;
         break;
       }
@@ -644,6 +679,7 @@ export default function InitiateWizard({ onInitiated }) {
     setSubmitError(null);
     setCreatedId(null);
     setAwaitingStepUp(false);
+    setRejection(null);
   }
 
   async function submit() {
@@ -669,6 +705,7 @@ export default function InitiateWizard({ onInitiated }) {
       setStep(2);
       return;
     }
+    setRejection(data?.status === "REJECTED" ? (data?.payment?.rejection ?? {}) : null);
     setCreatedId(data?.paymentId || data?.payment_id || data?.id || null);
     setStep(2);
   }
@@ -684,13 +721,17 @@ export default function InitiateWizard({ onInitiated }) {
           </div>
           <div className={styles.confirmBox}>
             <Icon
-              glyph={awaitingStepUp ? "Lock" : "CheckmarkWithCircle"}
+              glyph={rejection ? "XWithCircle" : awaitingStepUp ? "Lock" : "CheckmarkWithCircle"}
               size={48}
-              fill={awaitingStepUp ? "#00684a" : "#00684a"}
+              fill={rejection ? "#970606" : "#00684a"}
             />
-            <H2>{awaitingStepUp ? "Payment created" : "Payment submitted"}</H2>
+            <H2>{rejection ? "Payment rejected" : awaitingStepUp ? "Payment created" : "Payment submitted"}</H2>
             <Body className={styles.muted}>
-              {awaitingStepUp
+              {rejection
+                ? `The payment was refused${
+                    rejection.reasonCode ? ` (${[rejection.reasonCode, rejection.reasonText].filter(Boolean).join(": ")})` : ""
+                  }. Open the lifecycle to see where and why.`
+                : awaitingStepUp
                 ? "This payment is awaiting an additional authentication step (a second factor) at stage 2. Open the lifecycle to approve it and continue."
                 : "The payment order was accepted and is moving through the lifecycle."}
             </Body>
@@ -963,26 +1004,60 @@ export default function InitiateWizard({ onInitiated }) {
             */}
 
             <SectionCard n={1} title="Select Payment Type" className={styles.fullSpan}>
-              <div style={{ maxWidth: 420 }}>
-                <Select
-                  label="Payment Type"
-                  value={form.rail}
-                  onChange={(v) => set("rail", v)}
-                  allowDeselect={false}
-                >
-                  {PAYMENT_TYPES.map((t) => (
-                    <Option
-                      key={t.rail}
-                      value={t.rail}
-                      disabled={!t.available}
-                      glyph={<Icon glyph={t.glyph} />}
-                      description={t.available ? "Available" : "Coming soon"}
+              <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+                <div style={{ width: 420, maxWidth: "100%" }}>
+                  <Select
+                    label="Payment Type"
+                    description="The rail this payment is sent over."
+                    value={form.rail}
+                    onChange={(v) => set("rail", v)}
+                    allowDeselect={false}
+                  >
+                    {PAYMENT_TYPES.map((t) => (
+                      <Option
+                        key={t.rail}
+                        value={t.rail}
+                        disabled={!t.available}
+                        glyph={<Icon glyph={t.glyph} />}
+                        description={t.available ? "Available" : "Coming soon"}
+                      >
+                        {t.label}
+                      </Option>
+                    ))}
+                  </Select>
+                </div>
+                {isWire(form) && (
+                  <div style={{ width: 420, maxWidth: "100%" }}>
+                    <Select
+                      label="Simulated rejection"
+                      description="Presenter lever. Not part of the payment instruction."
+                      value={form.simulatedRejection}
+                      onChange={(v) => set("simulatedRejection", v)}
+                      allowDeselect={false}
+                      errorMessage={err("simulatedRejection")}
+                      state={state("simulatedRejection")}
                     >
-                      {t.label}
-                    </Option>
-                  ))}
-                </Select>
+                      {REJECTION_LEVERS.map((o) => (
+                        <Option
+                          key={o.value}
+                          value={o.value}
+                          description={o.description}
+                          disabled={o.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)}
+                        >
+                          {o.label}
+                        </Option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
               </div>
+              {isWire(form) && form.simulatedRejection !== NO_REJECTION && !errors.simulatedRejection && (
+                <div className={styles.infoBox} style={{ marginTop: 16 }}>
+                  {form.simulatedRejection.startsWith("RAIL")
+                    ? "The rail refuses the message before any money moves: the payment ends REJECTED and the customer is never debited."
+                    : "The wire is posted, then refused before settlement: the payment ends REJECTED and the principal is reversed automatically."}
+                </div>
+              )}
             </SectionCard>
 
             <SectionCard
@@ -1271,45 +1346,6 @@ export default function InitiateWizard({ onInitiated }) {
                 </div>
               </div>
             </SectionCard>
-
-            {isWire(form) && (
-              <SectionCard
-                n={4}
-                title="Simulated Rejection"
-                subtitle="Presenter lever — make this wire be refused. Not part of the payment instruction."
-                className={styles.fullSpan}
-              >
-                <div style={{ maxWidth: 420 }}>
-                  <Select
-                    label="Reject this wire"
-                    description="Where the wire is refused, and the ISO 20022 reason code."
-                    value={form.simulatedRejection}
-                    onChange={(v) => set("simulatedRejection", v)}
-                    allowDeselect={false}
-                    errorMessage={err("simulatedRejection")}
-                    state={state("simulatedRejection")}
-                  >
-                    {REJECTION_LEVERS.map((o) => (
-                      <Option
-                        key={o.value}
-                        value={o.value}
-                        description={o.description}
-                        disabled={o.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)}
-                      >
-                        {o.label}
-                      </Option>
-                    ))}
-                  </Select>
-                </div>
-                {form.simulatedRejection !== NO_REJECTION && !errors.simulatedRejection && (
-                  <div className={styles.infoBox}>
-                    {form.simulatedRejection.startsWith("RAIL")
-                      ? "The rail refuses the message before any money moves: the payment ends REJECTED and the customer is never debited."
-                      : "The wire is posted, then refused before settlement: the payment ends REJECTED and the principal is reversed automatically."}
-                  </div>
-                )}
-              </SectionCard>
-            )}
           </div>
         )}
 

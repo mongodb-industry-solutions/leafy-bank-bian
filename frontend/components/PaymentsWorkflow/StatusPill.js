@@ -14,6 +14,7 @@ const FAMILY_CLASS = {
   red: styles.pillRed,
   gray: styles.pillGray,
   purple: styles.pillPurple,
+  orange: styles.pillOrange,
 };
 
 /**

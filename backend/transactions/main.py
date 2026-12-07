@@ -37,7 +37,7 @@ from api_models import (
 )
 from shared import party_authentication_token as party_auth
 from database.connection import MongoDBConnection
-from contexts.payment_order_initiation.domain import lifecycle
+from contexts.payment_order_initiation.domain import lifecycle, reject_reasons
 from contexts.payment_rail.domain import pacs008
 from encoder.json_encoder import MyJSONEncoder
 from routers.workflow import router as workflow_router
@@ -299,6 +299,19 @@ def payment_order_procedure_initiate(
         })
     except HTTPException:
         raise
+    except reject_reasons.PaymentRejected as e:
+        # A rail refusal ends the payment REJECTED, and that rejected payment is the answer,
+        # not a failed request: return it so the caller can open it and read the reason.
+        stored = payments_service.payments.find_one({"paymentId": e.payment_id}) if e.payment_id else None
+        if stored is None:
+            raise HTTPException(status_code=400, detail=str(e))
+        return _bian_response({
+            "paymentId": stored["paymentId"],
+            "status": stored["status"],
+            "stepUpRequired": False,
+            "stepUpReason": None,
+            "payment": _strip(payments_service.with_history(stored)),
+        })
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

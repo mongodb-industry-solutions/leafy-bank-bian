@@ -98,6 +98,8 @@ def run(ctx: PaymentContext, *, start_index: int = 0) -> dict:
             return ctx.result
         except ValueError as exc:
             _mark_rejected(ctx, label, exc)
+            if isinstance(exc, reject_reasons.PaymentRejected) and ctx.payment_oid is not None:
+                exc.payment_id = ctx.payment_id
             raise
 
         if ctx.halt:

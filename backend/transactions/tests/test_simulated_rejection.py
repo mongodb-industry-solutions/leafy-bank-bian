@@ -80,10 +80,11 @@ def test_the_lever_is_persisted_for_a_resume(service, db):  # noqa: F811
 
 def test_the_rail_refuses_with_the_chosen_code_and_no_money_moves(service, db):  # noqa: F811
     before = _balances(db)
-    with pytest.raises(ValueError, match="Rail rejected"):
+    with pytest.raises(ValueError, match="Rail rejected") as refused:
         _initiate_external(service, simulated_rejection=_lever("RAIL", "RC01"))
 
     payment = _only_payment(db)
+    assert refused.value.payment_id == payment["paymentId"]
     assert payment["status"] == "REJECTED"
     assert payment["rejection"]["reasonCode"] == "RC01"
     assert payment["rejection"]["initiator"] == rr.NETWORK_OR_INTERMEDIARY

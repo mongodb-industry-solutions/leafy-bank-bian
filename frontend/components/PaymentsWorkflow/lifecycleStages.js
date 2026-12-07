@@ -742,7 +742,9 @@ export function buildLifecycleStages(payment, trace) {
         : trace?.reconciliation
           ? (trace.reconciliation.overallResult === "RECONCILED"
               ? "reconciled"
-              : trace.reconciliation.overallResult === "DISCREPANT"
+              : trace.reconciliation.overallResult === "CLOSED_REJECTED"
+                ? "closed as rejected"
+                : trace.reconciliation.overallResult === "DISCREPANT"
                 ? "discrepancy"
                 : (payment?.exceptions || []).some(
                       (e) => e.category === "RECONCILIATION_MISSING" && e.status === "OPEN")

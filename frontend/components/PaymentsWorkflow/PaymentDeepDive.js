@@ -57,7 +57,7 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // settles or reconciles early shows a ✓ while the neighbouring axis is still in flight, which
 // reads as "this axis is done" — not as a sequencing claim about the stage beside it.
 const nodeGlyph = (state) =>
-  state === "failed" ? "×" : state === "completed" ? "✓" : "";
+  state === "failed" ? "×" : state === "completed" ? "✓" : state === "closed" ? "–" : "";
 
 /**
  * Per-stage node state for the stage stepper.
@@ -77,7 +77,7 @@ const nodeGlyph = (state) =>
  * The independent axis stages carry their own `status` (le.postingStatus, jn.status,
  * lifecycle.settlementStatus, reconciliation.overallResult, …). We key off that directly.
  */
-function nodeStates(stages, paymentStatus) {
+function nodeStates(stages, paymentStatus, rejection) {
   if (!stages?.length) return [];
   let lastReached = -1;
   for (let i = stages.length - 1; i >= 0; i--) {
@@ -89,12 +89,18 @@ function nodeStates(stages, paymentStatus) {
   const status = (paymentStatus || "").toUpperCase();
   const failed = FAILED_STATES.has(status);
   const done = SUCCESS_TERMINAL.has(status);
+  // A rejection raised after posting (stage 6+) fails the stage that raised it, which the
+  // linear rule below cannot see: the saga had already moved past stage 5.
+  const rejectedAt = parseInt(rejection?.originatingStage, 10);
   return stages.map((s, i) => {
     // Independent axis (stage ≥ 6): completion is the stage's own terminal fact.
     if (s.stage >= 6) {
       const ownStatus = (s.status || "").toUpperCase();
+      if (failed && rejectedAt >= 6 && s.stage === rejectedAt) return "failed";
       if (FAILED_STATES.has(ownStatus)) return "failed";
       if (SUCCESS_TERMINAL.has(ownStatus)) return "completed";
+      // A rejected payment's reconciliation closes with nothing settled: finished, but not a success.
+      if (ownStatus === "CLOSED_REJECTED") return "closed";
       // Reached but not terminal (PENDING, etc.): in flight. Never reached: not started.
       return s.reached ? "current" : "pending";
     }
@@ -334,7 +340,9 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
   const actions = { onApprove, onResolve, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent };
   const panelSource = grouped ? stage.children.find((c) => (c.exceptions || []).length) : stage;
   const copy = stageCopy(stage, payment?.direction);
-  const outcome = lens === "technical" ? copy?.technical : copy?.business;
+  const outcome = payment?.rejection && stage.key === "reconciliation"
+    ? "The payment was rejected before settlement. The bank checks that it closed with nothing settled and the posting reversed."
+    : lens === "technical" ? copy?.technical : copy?.business;
   const writes = stageWrites(stage, payment?.direction);
   const sources = { payment, trace };
   const bian = stageBian(stage, payment?.direction);
@@ -367,6 +375,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       {state === "failed" && (
         <div className={styles.failedBanner}>
           Payment stopped at {stage.label} — status {payment?.status || "unknown"}.
+          {rejectionSummary(payment) && <> {rejectionSummary(payment)}</>}
         </div>
       )}
 
@@ -377,7 +386,11 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       )}
 
       {!stage.reached ? (
-        <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
+        <Body className={styles.muted}>
+          {state === "failed"
+            ? `${stage.label}: the payment was rejected here, before settlement, so no settlement position was written.`
+            : `${stage.label} — not reached yet.`}
+        </Body>
       ) : (
         <>
         {/* Full width, straight under the stage header: the agent's analysis and the resolve
@@ -718,24 +731,27 @@ function ReconciliationTieOut({ data, payment }) {
 
   // The five rows Doina drew (L648-652). Each carries the amount that row represents and the
   // verdict for the leg that proves it.
+  const na = payment?.rail === "INTERNAL"
+    ? "N/A — book transfer"
+    : check.overallResult === "CLOSED_REJECTED" ? "N/A — rejected, nothing settled" : "N/A";
   const rows = [
     {
       label: "Payment order",
       amount: payment?.amount,
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Rail confirmation",
       amount: payment?.amount, // leg1 compares instruction == execution; the rail amount equals the instruction when MATCH
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Subledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Settlement account",
@@ -745,13 +761,13 @@ function ReconciliationTieOut({ data, payment }) {
       // same figure as the ticked rows.
       amount: position?.actualAmount ?? position?.grossAmount,
       leg: leg2,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "General ledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
   ];
 
@@ -797,7 +813,7 @@ function ReconciliationTieOut({ data, payment }) {
         })}
       </div>
       <div className={styles.reconVerdict}>
-        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" ? "purple" : overall === "DISCREPANT" ? "red" : "blue"}>
+        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" ? "purple" : overall === "DISCREPANT" ? "orange" : "blue"}>
           {overall === "RECONCILED"
             ? "=> RECONCILED"
             : overall === "CLOSED_REJECTED"
@@ -838,26 +854,19 @@ const INITIATOR_LABEL = {
   BANK_VALIDATION: "Leafy Bank validation",
 };
 
-/** The structured reject record (`payments.rejection`, wire rejects plan R2): who refused the
- *  payment, why, and where it stopped. Nothing when the payment was not rejected. */
-function RejectionCard({ payment }) {
+/** One line of the structured reject record (`payments.rejection`) for the failed-stage banner:
+ *  the reason code and text, who refused it, and what happened to the money. */
+function rejectionSummary(payment) {
   const r = payment?.rejection;
   if (!r) return null;
-  return (
-    <Card label="Rejection" tag="REJECTED">
-      <KeyValues
-        rows={filled([
-          ["Reason code", r.reasonCode],
-          ["Reason", r.reasonText],
-          ["Raised by", INITIATOR_LABEL[r.initiator] ?? r.initiator],
-          ["Stopped at stage", r.originatingStage],
-          ["Rejected at", r.rejectedAt ? fmtWhen(r.rejectedAt) : null],
-          ["Status report", r.messageId],
-          ["Event", r.eventId],
-        ])}
-      />
-    </Card>
-  );
+  const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
+  const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
+  const stage = parseInt(r.originatingStage, 10);
+  const money =
+    stage === 5 ? "Nothing was debited."
+    : stage === 7 ? "The posted debit was reversed."
+    : null;
+  return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
 }
 
 /** The pacs.002 status reports on a payment (`statusReports[]`): received from the rail about
@@ -2557,8 +2566,8 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
     [payment, trace]
   );
   const states = useMemo(
-    () => nodeStates(stages, payment?.status),
-    [stages, payment?.status]
+    () => nodeStates(stages, payment?.status, payment?.rejection),
+    [stages, payment?.status, payment?.rejection]
   );
 
   // Research §3.4: a terminal failure auto-expands the failing stage so the red banner and
@@ -2665,7 +2674,6 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
             {GPI_STAGES.has((stages.find((s) => s.key === selectedKey) ?? stages[0])?.stage) && (
               <GpiTracker payment={payment} lens={lens} />
             )}
-            <RejectionCard payment={payment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

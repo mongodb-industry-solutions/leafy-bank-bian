@@ -95,6 +95,9 @@ class PaymentRejected(ValueError):
         super().__init__(message)
         self.reason_code = reason_code
         self.initiator = initiator
+        # Set by the lifecycle runner once the REJECTED payment is stored, so a caller that
+        # wants to show the rejected payment (the HTTP route) can fetch it.
+        self.payment_id: Optional[str] = None
 
 
 def text_for(code: Optional[str]) -> Optional[str]:
