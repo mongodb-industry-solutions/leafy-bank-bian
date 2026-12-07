@@ -458,7 +458,8 @@ def test_reconciliation_items_shape_is_loadable_and_requires_the_core_fields():
     assert required == {"reconciliationItemId", "paymentId", "legs", "overallResult", "checkedAt"}
     leg_enum = schema["properties"]["legs"]["items"]["properties"]["result"]["enum"]
     assert set(leg_enum) == {"MATCH", "MISMATCH", "NOT_APPLICABLE", "PENDING"}
-    assert set(schema["properties"]["overallResult"]["enum"]) == {"RECONCILED", "DISCREPANT", "PENDING"}
+    assert set(schema["properties"]["overallResult"]["enum"]) == {
+        "RECONCILED", "DISCREPANT", "PENDING", "CLOSED_REJECTED"}
 
 
 def test_a_reconciliation_items_doc_validates_against_the_authored_shape():
@@ -514,7 +515,7 @@ def test_post_batch_reconciles_an_internal_transfer_one_batch_after_posted():
 
     result = reconcile_settled_payments(c, "db")
 
-    assert result == {"reconciled": 1, "discrepant": 0, "pending": 0, "missing": 0, "eligible": 1}
+    assert result == {"reconciled": 1, "discrepant": 0, "pending": 0, "missing": 0, "closedRejected": 0, "eligible": 1}
     p = c.get_collection("db", "payments").docs[0]
     assert p["lifecycle"]["currentState"] == "RECONCILED"
     assert p["status"] == "RECONCILED"
@@ -554,7 +555,7 @@ def test_post_batch_leaves_a_pending_payment_for_next_cycle():
 
     result = reconcile_settled_payments(c, "db")
 
-    assert result == {"reconciled": 0, "discrepant": 0, "pending": 1, "missing": 0, "eligible": 1}
+    assert result == {"reconciled": 0, "discrepant": 0, "pending": 1, "missing": 0, "closedRejected": 0, "eligible": 1}
     p = c.get_collection("db", "payments").docs[0]
     assert p["lifecycle"]["currentState"] == "SETTLED"   # unchanged
     assert c.get_collection("db", "reconciliationItems").docs == []
@@ -570,7 +571,7 @@ def test_post_batch_flags_a_discrepancy_without_advancing_state():
 
     result = reconcile_settled_payments(c, "db")
 
-    assert result == {"reconciled": 0, "discrepant": 1, "pending": 0, "missing": 0, "eligible": 1}
+    assert result == {"reconciled": 0, "discrepant": 1, "pending": 0, "missing": 0, "closedRejected": 0, "eligible": 1}
     p = c.get_collection("db", "payments").docs[0]
     assert p["lifecycle"]["currentState"] == "SETTLED"   # NOT advanced
     assert p["lifecycle"]["reconciliationStatus"] == "DISCREPANT"
@@ -588,20 +589,23 @@ def test_a_failed_payment_is_never_swept():
 
     result = reconcile_settled_payments(c, "db")
 
-    assert result == {"reconciled": 0, "discrepant": 0, "pending": 0, "missing": 0, "eligible": 0}
+    assert result == {"reconciled": 0, "discrepant": 0, "pending": 0, "missing": 0, "closedRejected": 0, "eligible": 0}
 
 
-def test_a_rejected_inbound_payment_is_never_swept():
-    """P6 — a sanctions-rejected inbound wire closes REJECTED with no transaction, ledger
-    event or settlement position. REJECTED is outside {SETTLED, POSTED}, so the sweep
-    never opens a reconciliation item or a MISSING exception for it."""
+def test_a_rejected_inbound_payment_closes_without_being_reconciled():
+    """P6 / wire rejects D4 — a sanctions-rejected inbound wire closes REJECTED with no
+    transaction, ledger event or settlement position. The sweep checks it (nothing settled, so
+    every leg agrees) and closes its item as CLOSED_REJECTED, never RECONCILED, and never opens
+    a MISSING exception for it."""
     c = FakeConnection()
     c.seed("payments", [_payment_with_recon(rail="WIRE", state="REJECTED")])
 
     result = reconcile_settled_payments(c, "db")
 
-    assert result == {"reconciled": 0, "discrepant": 0, "pending": 0, "missing": 0, "eligible": 0}
-    assert c.get_collection("db", "reconciliationItems").docs == []
+    assert result["closedRejected"] == 1 and result["reconciled"] == 0 and result["missing"] == 0
+    [item] = c.get_collection("db", "reconciliationItems").docs
+    assert item["overallResult"] == "CLOSED_REJECTED"
+    assert c.get_collection("db", "payments").docs[0]["status"] == "REJECTED"
 
 
 def test_an_already_reconciled_payment_is_not_re_swept():
@@ -863,3 +867,24 @@ def test_leg2_mismatch_when_the_rail_settled_short_of_the_gl_posting():
     assert leg2.result == LEG_MISMATCH
     assert leg2.left_amount - leg2.right_amount == 2500  # $25 in minor units
     assert check.overall == DISCREPANT
+
+
+# --- a pacs.002 status-report record is not an execution attempt -----------------
+
+def test_a_pacs002_record_is_not_read_as_the_last_execution_attempt():
+    """Wire rejects R3: `paymentExecutions` also holds pacs.002 message records. Leg 1 must
+    compare the last pacs.008 ATTEMPT, so a report sharing its attempt number (and sorting
+    after it) cannot flip a matched leg to a different status."""
+    c = FakeConnection()
+    c.seed("payments", [_payment(rail="WIRE", amount=25000.0, state="SETTLED", journal_ref=_JNL)])
+    report = {**_execution(ack_code="RJCT"), "paymentExecutionId": "PE-0002",
+              "messageType": "pacs.002", "direction": "RECEIVED"}
+    c.seed("paymentExecutions", [{**_execution(), "messageType": "pacs.008"}, report])
+    c.seed("settlementPositions", [_position()])
+    c.seed("ledgerEvents", [_principal_event(credit_code="1131"), _settlement_event()])
+    c.seed("subLedgerEntries", [_subledger(_EVT_SET)])
+
+    check = compute_reconciliation(_PAY, c, "db")
+
+    assert check.legs[0].result == LEG_MATCH
+    assert "ACCC" in check.legs[0].detail

@@ -96,9 +96,14 @@ export const pillFamily = (status) => {
     // Held for manual fraud review (FR-4.13 / DR-4.2) — needs an operator action, not yet authorised
     case "MANUAL_FRAUD_REVIEW":
       return "yellow";
+    // Refused before settlement (wire rejects plan R8). Its own colour: a rejected payment
+    // never settled and never had its money returned by a counterparty, which is what separates
+    // it from RETURNED below. CLOSED_REJECTED is its reconciliation item's closing result.
+    case "REJECTED":
+    case "CLOSED_REJECTED":
+      return "purple";
     // Failed or refused
     case "FAILED":
-    case "REJECTED":
     case "CANCELLED":
     case "RETURNED":
     case "REVERSED":

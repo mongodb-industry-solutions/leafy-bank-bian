@@ -17,8 +17,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from contexts.financial_gateway.domain import pacs002
 from contexts.payment_order_initiation.domain import lifecycle, lifecycle_history
-from contexts.payment_rail.domain import gpi, pacs008
+from contexts.payment_rail.domain import execution_documents, gpi, pacs008
 from database.connection import MongoDBConnection
 from process.exceptions import READ_PROJECTION as _EXCEPTION_PROJECTION
 
@@ -231,11 +232,18 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
     # Empty lists, not absent keys: a payment written before stage 5 existed, or an internal
     # transfer that legitimately has no artifacts (doc 19 B4), must read as "none" rather
     # than making the UI branch on `undefined`.
-    payment["executions"] = [
-        _with_xml(e)
-        for e in connection.get_collection(db_name, "paymentExecutions")
+    # `executions[]` are the pacs.008 attempts only; pacs.002 status-report records
+    # (`messageType`) are a separate list, so the UI's "last attempt" stays an attempt.
+    all_executions = list(
+        connection.get_collection(db_name, "paymentExecutions")
         .find({"paymentId": payment_id}, {"_id": 0})
         .sort("attempt", 1)
+    )
+    payment["executions"] = [
+        _with_xml(e) for e in all_executions if e.get("messageType") != execution_documents.PACS002
+    ]
+    payment["statusReports"] = [
+        _with_xml(e) for e in all_executions if e.get("messageType") == execution_documents.PACS002
     ]
     payment["messages"] = list(
         connection.get_collection(db_name, "canonicalJsonStorage")
@@ -340,7 +348,9 @@ def _with_xml(execution: dict) -> dict:
     """
     message = execution.get("message")
     if message:
-        execution["messageXml"] = pacs008.to_xml(message)
+        render = pacs002.to_xml if execution.get("messageType") == execution_documents.PACS002 \
+            else pacs008.to_xml
+        execution["messageXml"] = render(message)
     return execution
 
 

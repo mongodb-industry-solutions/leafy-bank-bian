@@ -64,11 +64,70 @@ SOURCE_SYSTEM = "leafy-bank-payments-service"
 OUTBOUND = "OUTBOUND"
 INBOUND = "INBOUND"
 
+# `paymentExecutions.messageType` / `direction`. A pacs.008 attempt is SENT by us; a pacs.002
+# status report is RECEIVED (about our pacs.008) or SENT (about an inbound payment we reject).
+# A record without `messageType` is a pre-R3 pacs.008 attempt, so readers that want attempts
+# filter on `{"messageType": {"$ne": PACS002}}`, never on `== PACS008`.
+PACS008 = "pacs.008"
+PACS002 = "pacs.002"
+SENT = "SENT"
+RECEIVED = "RECEIVED"
+
 # `paymentExecutions.status` — the *internal* normalised status. Her L255-258 asks for both
 # this and the rail's own status, which is why `railStatus{}` is a separate block.
 SUBMITTED = "SUBMITTED"
 ACKNOWLEDGED = "ACKNOWLEDGED"
 FAILED = "FAILED"
+REJECTED = "REJECTED"   # a pacs.002 RJCT record: the report itself, not an attempt's outcome
+
+
+def status_report_execution(
+    *,
+    payment: dict,
+    direction: str,
+    message: dict,
+    reason_code: str,
+    reason_text: Optional[str],
+    message_id: Optional[str],
+    attempt: int,
+    original_execution: Optional[dict] = None,
+    original_message_ref: Optional[str] = None,
+    now: datetime,
+    oid: Optional[ObjectId] = None,
+) -> dict:
+    """A pacs.002 RJCT as a `paymentExecutions` record (wire rejects plan R3, decision D2).
+
+    It is a message record, not an attempt: `attempt` is the pacs.008 attempt it answers (0
+    for an inbound payment, which has none), so it never advances the attempt counter. The
+    link back is `originalPaymentExecutionId` (null inbound) and `originalMessageRef`.
+    `direction` is RECEIVED for a report about our own pacs.008 and SENT for the report we
+    send about an inbound payment. Insert-only, like every execution document.
+    """
+    oid = oid or ObjectId()
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "attempt": attempt,
+        "rail": payment.get("rail"),
+        "amount": payment.get("amount"),
+        "currency": payment.get("currency"),
+        "messageType": PACS002,
+        "direction": direction,
+        "messageStandard": STATUS_MESSAGE_STANDARD,
+        "messageFormat": STATUS_MESSAGE_FORMAT,
+        "message": message,
+        "originalPaymentExecutionId": (original_execution or {}).get("paymentExecutionId"),
+        "originalMessageRef": original_message_ref,
+        "status": REJECTED,
+        "railStatus": {"code": "RJCT", "reason": reason_text or reason_code, "messageRef": message_id},
+        "reasonCode": reason_code,
+        "submittedAt": now,
+        "acknowledgedAt": now,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
 
 
 def payment_execution(
@@ -105,6 +164,8 @@ def payment_execution(
         "amount": payment.get("amount"),
         "currency": payment.get("currency"),
         # --- the message, as sent -------------------------------------------
+        "messageType": PACS008,
+        "direction": SENT,
         "messageStandard": pacs008.MESSAGE_STANDARD,
         "messageFormat": pacs008.MESSAGE_FORMAT,
         "message": message,

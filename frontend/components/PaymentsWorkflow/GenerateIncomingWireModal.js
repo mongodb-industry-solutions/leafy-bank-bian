@@ -41,12 +41,15 @@ const BENEFICIARY_CURRENCIES = ["CAD", "USD", "EUR", "GBP"];
 
 const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
-// Scenario picker hidden for now: every generated wire is "Accept normally" (HAPPY, set in
-// INITIAL). Restore this list and the Select below to bring back the sanctions-hit path.
-// const SCENARIOS = [
-//   { value: "HAPPY", label: "Accept normally" },
-//   { value: "SANCTIONS", label: "Sanctions hit" },
-// ];
+// Wire rejects plan R6: the scenario picker is back, limited to the accept path and the three
+// incoming rejects. Each reject answers the sender with a pacs.002 RJCT carrying the ISO code
+// and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth.
+const SCENARIOS = [
+  { value: "HAPPY", label: "Accept normally" },
+  { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)" },
+  { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)" },
+  { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)" },
+];
 
 const INITIAL = {
   wireType: "INTERNATIONAL",
@@ -204,7 +207,6 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
           ))}
         </datalist>
 
-        {/* Scenario picker hidden for now; see SCENARIOS above.
         <Select
           label="Scenario"
           value={form.scenario}
@@ -215,7 +217,6 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
             <Option key={s.value} value={s.value}>{s.label}</Option>
           ))}
         </Select>
-        */}
 
         {error && <Banner variant="danger">{error}</Banner>}
       </div>

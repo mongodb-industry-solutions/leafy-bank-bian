@@ -426,7 +426,9 @@ def test_an_unrelated_name_becomes_an_unable_to_apply(service, db):
 
 
 def test_an_unknown_account_becomes_an_unable_to_apply(service, db):
-    service.receive_inbound(_message(iban="GB00NOSUCH0000000000"))
+    # A well-formed IBAN (valid mod-97) that no account holds. A malformed one is an AC03
+    # bank-validation reject instead (`test_an_invalid_iban_is_rejected_ac03`).
+    service.receive_inbound(_message(iban="GB47NOSU00000000000000"))
 
     payment = _payment_doc(db)
     assert payment["beneficiaryResolution"]["matchOutcome"] == name_match.NO_MATCH

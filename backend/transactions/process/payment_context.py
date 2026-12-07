@@ -162,6 +162,9 @@ class PaymentContext:
     # Reconciliation plan A1: the correspondent-statement lever (`StatementOutcomeLiteral`).
     # Read by `financial_gateway.application.statement` off the persisted payment, not here.
     statement_outcome: Optional[str] = None
+    # Wire rejects D3: `{point: RAIL | SETTLEMENT, reasonCode}` from the request's
+    # `simulatedRejection`, validated at capture, read by stage 5 (RAIL) and stage 7 (SETTLEMENT).
+    simulated_rejection: Optional[dict] = None
     # Stage 4b operator-review override (FR-4.13 resume). Set by `resolve_review` when an
     # operator approves/declines a payment held at MANUAL_FRAUD_REVIEW. "APPROVED" makes
     # `evaluate.run` skip the fraud re-score and commit the authorisation the model withheld;
@@ -190,6 +193,10 @@ class PaymentContext:
     # decision. Rebuilt from `payments.beneficiaryResolution` on a resume, never trusted
     # from memory across a hold.
     beneficiary_match: Optional[str] = None
+    # Wire rejects R6: an ISO reason code (AC03, RR03) set by inbound stage 2 when the message
+    # itself fails bank validation, so there is nothing to resolve. Read by stage 4's decision,
+    # which rejects with it. Never persisted: a rejected payment does not hold and resume.
+    inbound_reject_code: Optional[str] = None
     checkpoints: list = field(default_factory=list)
 
     # --- control -------------------------------------------------------------

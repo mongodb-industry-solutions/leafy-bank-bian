@@ -269,6 +269,8 @@ def _initiate_kwargs(body) -> dict:
         "settlement_outcome": body.simulatedSettlementOutcome,
         # Reconciliation plan A1: how the correspondent's statement books this wire.
         "statement_outcome": body.simulatedStatementOutcome,
+        "simulated_rejection": (
+            body.simulatedRejection.model_dump() if body.simulatedRejection else None),
     }
 
 

@@ -348,7 +348,10 @@ PAYMENT_EVENTS_VALIDATOR = {"$jsonSchema": {
     "required": ["paymentId", "kind", "seq", "at"],
     "properties": _HISTORY_COMMON,
     "oneOf": [
-        {"properties": {"kind": {"enum": ["EVENT"]}},
+        {"properties": {"kind": {"enum": ["EVENT"]},
+                        "rejection": {"bsonType": "object",
+                                      "required": ["type", "reasonText"],
+                                      "properties": {"type": {"enum": ["REJECT"]}}}},
          "required": ["state", "actor", "actorType", "reason"]},
         {"properties": {"kind": {"enum": ["CHECK"]},
                         "result": {"enum": ["PASS", "FAIL", "SKIP", "PENDING", "WARN"]},

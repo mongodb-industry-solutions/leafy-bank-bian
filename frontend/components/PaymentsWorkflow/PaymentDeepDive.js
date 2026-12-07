@@ -797,9 +797,11 @@ function ReconciliationTieOut({ data, payment }) {
         })}
       </div>
       <div className={styles.reconVerdict}>
-        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "DISCREPANT" ? "red" : "blue"}>
+        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" ? "purple" : overall === "DISCREPANT" ? "red" : "blue"}>
           {overall === "RECONCILED"
             ? "=> RECONCILED"
+            : overall === "CLOSED_REJECTED"
+              ? "=> CLOSED — rejected, nothing settled"
             : overall === "DISCREPANT"
               ? "DISCREPANT — discrepancy flagged"
               : (check.legs || []).some((l) => l.reason === "AWAITING_STATEMENT")
@@ -829,6 +831,67 @@ function ReconciliationTieOut({ data, payment }) {
   );
 }
 
+const INITIATOR_LABEL = {
+  RECEIVING_BANK: "Receiving bank",
+  NETWORK_OR_INTERMEDIARY: "Network or intermediary",
+  OWN_COMPLIANCE: "Leafy Bank compliance",
+  BANK_VALIDATION: "Leafy Bank validation",
+};
+
+/** The structured reject record (`payments.rejection`, wire rejects plan R2): who refused the
+ *  payment, why, and where it stopped. Nothing when the payment was not rejected. */
+function RejectionCard({ payment }) {
+  const r = payment?.rejection;
+  if (!r) return null;
+  return (
+    <Card label="Rejection" tag="REJECTED">
+      <KeyValues
+        rows={filled([
+          ["Reason code", r.reasonCode],
+          ["Reason", r.reasonText],
+          ["Raised by", INITIATOR_LABEL[r.initiator] ?? r.initiator],
+          ["Stopped at stage", r.originatingStage],
+          ["Rejected at", r.rejectedAt ? fmtWhen(r.rejectedAt) : null],
+          ["Status report", r.messageId],
+          ["Event", r.eventId],
+        ])}
+      />
+    </Card>
+  );
+}
+
+/** The pacs.002 status reports on a payment (`statusReports[]`): received from the rail about
+ *  our pacs.008, or sent by us about an incoming payment. Not execution attempts. */
+function StatusReports({ reports }) {
+  if (!reports?.length) return null;
+  return (
+    <>
+      {reports.map((r) => (
+        <div key={r.paymentExecutionId}>
+          <div className={styles.detailBlockTitle}>
+            pacs.002 {r.railStatus?.code ?? "status report"} —{" "}
+            {r.direction === "RECEIVED" ? "received from the rail" : "sent to the sending bank"}
+          </div>
+          <KeyValues
+            rows={filled([
+              ["Reason code", r.reasonCode],
+              ["Reason", r.railStatus?.reason],
+              ["Message ID", r.railStatus?.messageRef],
+              ["Answers message", r.originalMessageRef],
+              ["Answers attempt", r.originalPaymentExecutionId],
+            ])}
+          />
+          {r.messageXml && (
+            <div className={styles.codeScroll}>
+              <Code language="xml" copyButtonAppearance="hover">{r.messageXml}</Code>
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function StateEvents({ events }) {
   if (!events?.length) return <Body className={styles.muted}>No transitions recorded.</Body>;
   return (
@@ -842,6 +905,15 @@ function StateEvents({ events }) {
               {e.actor ? ` · ${e.actor}` : ""}
               {e.actorType ? ` (${e.actorType})` : ""}
             </span>
+            {e.rejection && (
+              <span className={styles.eventReason}>
+                {" "}
+                {[e.rejection.reasonCode, e.rejection.reasonText].filter(Boolean).join(" — ")}
+                {e.rejection.initiator
+                  ? ` · ${INITIATOR_LABEL[e.rejection.initiator] ?? e.rejection.initiator}`
+                  : ""}
+              </span>
+            )}
           </div>
           <div className={styles.eventWhen}>{fmtWhen(e.at)}</div>
         </div>
@@ -1115,6 +1187,7 @@ function RailViews({ data, inbound }) {
   });
 
   return (
+    <>
     <Tabs aria-label="Payment views" setSelected={() => {}}>
       <Tab name="BUSINESS VIEW">
         <div className={styles.tabBody}>
@@ -1185,6 +1258,8 @@ function RailViews({ data, inbound }) {
         </Tab>
       )}
     </Tabs>
+    <StatusReports reports={data?.statusReports} />
+    </>
   );
 }
 
@@ -2096,7 +2171,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                 <Option value="UNMATCHED">Unmatched — fail again</Option>
                 {/* DELAYED disabled — no external rail to wait on; re-enable with a re-query hook. */}
                 {/* <Option value="DELAYED">Delayed — hold again</Option> */}
-                <Option value="EXCEPTION">Exception — return</Option>
+                <Option value="EXCEPTION">Exception — return (domestic) or reject (cross-border)</Option>
               </Select>
             </div>
           )}
@@ -2590,6 +2665,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
             {GPI_STAGES.has((stages.find((s) => s.key === selectedKey) ?? stages[0])?.stage) && (
               <GpiTracker payment={payment} lens={lens} />
             )}
+            <RejectionCard payment={payment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

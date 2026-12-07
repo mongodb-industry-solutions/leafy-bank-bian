@@ -311,6 +311,9 @@ def build(ctx, *, debtor: Optional[dict] = None, creditor: Optional[dict] = None
         # Reconciliation plan A1: how the correspondent's camt.053 books this wire. Read by
         # the statement generator. Same persistence rule and `_KNOWN_EXTRAS` entry as above.
         "simulatedStatementOutcome": ctx.statement_outcome,
+        # Wire rejects D3: where and why this wire is to be refused. Persisted like the levers
+        # above so a hold and resume keeps it. None = no simulated rejection.
+        "simulatedRejection": ctx.simulated_rejection,
         # R8 — captured at the entry screen for EVERY rail. Single source of truth: the
         # rail mappers project it outward (pain.001 ReqdExctnDt, NACHA effectiveEntryDate)
         # rather than each envelope holding its own copy.

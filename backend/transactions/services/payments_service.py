@@ -60,7 +60,7 @@ from contexts.payment_order_initiation.adapters.mongo_reference_data import (
 from contexts.fraud_evaluation.domain import fraud_rules, sanctions
 from contexts.payment_rail.adapters.simulated_wire_rail import SimulatedWireRail
 from contexts.payment_order_initiation.application import funds_reservation
-from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycle_history
+from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycle_history, reject_reasons
 from process.payment_context import PaymentCollections, PaymentContext
 from contexts.payment_orchestration.domain import cutoff_policy
 from shared import business_clock, hold_queues
@@ -141,10 +141,11 @@ class PaymentsService:
     # enough to be worth shaping deliberately.
 
     def list_payment_executions(self, payment_id: str) -> list:
-        """Every execution attempt for a payment, oldest first — append-only, so the order
-        is the history."""
+        """Every pacs.008 execution attempt for a payment, oldest first — append-only, so the
+        order is the history. pacs.002 status-report records are not attempts and are left out."""
         return list(
-            self.payment_executions.find({"paymentId": payment_id}, {"_id": 0})
+            self.payment_executions.find(
+                {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"}}, {"_id": 0})
             .sort("attempt", 1)
         )
 
@@ -200,6 +201,7 @@ class PaymentsService:
         internal_details: Optional[dict] = None,
         settlement_outcome: Optional[str] = None,
         statement_outcome: Optional[str] = None,
+        simulated_rejection: Optional[dict] = None,
         clock_run_id: Optional[str] = None,
         simulate_dual_approval: bool = False,
         before_reserve: Optional[Callable] = None,
@@ -249,6 +251,7 @@ class PaymentsService:
             # correspondent statement line — the statement is the only source of the $25.
             statement_outcome=("FEE_DEDUCTED" if settlement_outcome == "UNMATCHED"
                                else statement_outcome),
+            simulated_rejection=simulated_rejection,
             clock_run_id=clock_run_id,
             simulate_dual_approval=simulate_dual_approval,
             before_reserve=before_reserve,
@@ -676,6 +679,8 @@ class PaymentsService:
             settlement_outcome=payment.get("simulatedSettlementOutcome"),
             # Same B4 rule for the statement lever (plan A1).
             statement_outcome=payment.get("simulatedStatementOutcome"),
+            # Wire rejects D3: same hold-and-resume rule for the rejection lever.
+            simulated_rejection=payment.get("simulatedRejection"),
         )
         ctx.payment_oid = payment["_id"]
         ctx.payment_id = payment["paymentId"]
@@ -776,6 +781,8 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason="Declined by operator manual review.", actor=actor,
+                reason_code="RR04", initiator=reject_reasons.OWN_COMPLIANCE,
+                originating_stage="4 authorize",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",
@@ -856,6 +863,7 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason=f"Rejected by second signatory {approver_id}.", actor=approver_id,
+                initiator=reject_reasons.OWN_COMPLIANCE, originating_stage="2 authenticate",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",
@@ -927,6 +935,8 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason=f"Sanctions HIT confirmed by analyst {analyst_id}.", actor=analyst_id,
+                reason_code="RR04", initiator=reject_reasons.OWN_COMPLIANCE,
+                originating_stage="4 authorize",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",

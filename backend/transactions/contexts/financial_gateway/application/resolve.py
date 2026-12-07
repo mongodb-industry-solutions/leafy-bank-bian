@@ -28,7 +28,7 @@ import logging
 from datetime import datetime, timezone
 
 from contexts.financial_gateway.domain import name_match
-from contexts.payment_order_initiation.domain import checks, lifecycle
+from contexts.payment_order_initiation.domain import checks, identifier_format, lifecycle
 from process.payment_context import PaymentContext
 
 logger = logging.getLogger(__name__)
@@ -67,6 +67,27 @@ def run(ctx: PaymentContext) -> None:
             actor="financial-gateway", at=now,
         )
     )
+
+    # --- bank validation: is the claim even well formed? ---------------------
+    # A claim that cannot name an account (malformed IBAN, AC03) or a creditor (no name or
+    # address, RR03) is refused outright with a pacs.002 RJCT, not parked in the UTA queue:
+    # there is no account or holder to repair it towards. Wire rejects plan R6.
+    problem = _format_problem(claimed)
+    if problem is not None:
+        code, detail = problem
+        recorded.append(checks.check(
+            STAGE, "inbound_format_validated", checks.FAIL, mode=checks.SYNC,
+            detail=f"{detail} The payment will be rejected ({code}).",
+            actor="financial-gateway", at=now,
+        ))
+        _record(ctx, recorded)
+        ctx.inbound_reject_code = code
+        lifecycle.advance_ctx(
+            ctx, lifecycle.VALIDATED,
+            actor="financial-gateway",
+            reason=f"Message failed bank validation ({code}); no beneficiary resolved",
+        )
+        return
 
     # --- FR-2.IN2: does the claimed account exist, and is it open? -----------
     account = _find_claimed_account(c, claimed)
@@ -154,6 +175,18 @@ def run(ctx: PaymentContext) -> None:
         reason=f"Beneficiary resolved ({outcome}); message authenticated",
         extra={"customerId": customer_id},
     )
+
+
+def _format_problem(claimed: dict):
+    """`(reason code, detail)` when the claimed beneficiary fails bank validation, else None."""
+    iban_issue = identifier_format.iban_problem(claimed.get("iban"))
+    if iban_issue:
+        return "AC03", f"Invalid beneficiary account number: {iban_issue}"
+    if not (claimed.get("name") or "").strip():
+        return "RR03", "The message carries no creditor name."
+    if not (claimed.get("address") or "").strip():
+        return "RR03", "The message carries no creditor address."
+    return None
 
 
 def _account_open_check(result, now, detail):

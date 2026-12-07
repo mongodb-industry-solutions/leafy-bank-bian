@@ -416,19 +416,21 @@ def test_completion_on_a_clock_behind_the_hops_still_ends_last(service, db):
     assert gaps == {timedelta(seconds=gpi.HOP_SPACING_SECONDS)}, "forwards visibly spaced"
 
 
-def test_a_settlement_exception_is_a_pre_settlement_rejection(service, db):
-    """Nothing was credited, so the tracker reads REJECTED; the lifecycle stays RETURNED."""
+def test_a_cross_border_settlement_exception_is_a_rejection_with_ac03(service, db):
+    """Nothing was credited: the tracker reads REJECTED and so does the lifecycle (wire rejects
+    plan R5: a cross-border EXCEPTION is a reject with AC03 and a reversing entry, not RETURNED)."""
     _initiate_to_gb(service, settlement_outcome="EXCEPTION")
     payment = db["payments"].docs[0]
     last = _gpi(db)[-1]
     assert (last["gpiStatus"], last["outcome"], last["hop"]["role"]) == (
         gpi.RJCT, gpi.REJECTED, "CREDITOR_AGENT")
-    assert last["reasonCode"] == payment["clearing"]["returnCode"], "the rail's own code"
+    assert last["reasonCode"] == "AC03"
     assert last["reportable"] is True
     assert gpi.ACCC not in {e["gpiStatus"] for e in _gpi(db)}
     assert _tracking(db)["trackingStatus"] == gpi.REJECTED
     assert _tracking(db)["hopsConfirmed"] == 3, "the refusing creditor agent is not counted"
-    assert payment["lifecycle"]["currentState"] == "RETURNED"
+    assert payment["lifecycle"]["currentState"] == "REJECTED"
+    assert payment["rejection"]["reasonCode"] == "AC03"
 
 
 @pytest.mark.parametrize("creditor_bic,route", [

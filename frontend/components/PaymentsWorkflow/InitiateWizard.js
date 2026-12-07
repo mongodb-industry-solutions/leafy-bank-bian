@@ -86,6 +86,25 @@ const STATEMENT_OUTCOMES = [
   { value: "LATE", label: "Late", description: "Line is missing today, booked on the next statement" },
   { value: "AMOUNT_TRANSPOSED", label: "Amount transposed", description: "Two digits swapped — a keying error" },
 ];
+// Wire rejects plan D3 — where an outgoing wire is refused and with which ISO code. RAIL: the
+// rail refuses the pacs.008 at stage 5, before any money moves. SETTLEMENT: refused at stage 7
+// after posting, so the principal is reversed. Mirrors `reject_reasons.LEVER_POINTS`; the
+// backend is the source of truth. `crossBorderOnly`: a domestic wire cannot be refused by the
+// receiving bank (a domestic refusal is a return after settlement), so the backend rejects
+// AC03 and RR03 there.
+const NO_REJECTION = "NONE";
+const REJECTION_LEVERS = [
+  { value: NO_REJECTION, label: "None", description: "The wire is not rejected" },
+  { value: "RAIL:RC01", label: "Rail refuses — RC01", description: "Incorrect bank identifier. Nothing is debited" },
+  { value: "RAIL:FF01", label: "Rail refuses — FF01", description: "Message refused by the rail. Nothing is debited" },
+  { value: "SETTLEMENT:AC03", label: "Beneficiary bank — AC03", crossBorderOnly: true, description: "Invalid beneficiary account. Posted, then reversed" },
+  { value: "SETTLEMENT:RR03", label: "Beneficiary bank — RR03", crossBorderOnly: true, description: "Missing creditor name or address. Posted, then reversed" },
+  { value: "SETTLEMENT:RC01", label: "Intermediary — RC01", description: "Incorrect bank identifier. Posted, then reversed" },
+  { value: "SETTLEMENT:RR04", label: "Our compliance — RR04", description: "Compliance hold. Posted, then reversed" },
+];
+const OUR_COUNTRY = "US";
+const isCrossBorder = (form) => (form.beneficiaryCountry || "").toUpperCase() !== OUR_COUNTRY;
+const rejectionLever = (form) => REJECTION_LEVERS.find((o) => o.value === form.simulatedRejection);
 const TRANSFER_TYPES = [
   ["OWN_ACCOUNT", "Own account"],
   ["THIRD_PARTY", "Third party"],
@@ -125,6 +144,8 @@ const EMPTY = {
   simulatedSettlementOutcome: "MATCHED",
   // reconciliation plan A1 lever (wire-only; default CLEAN)
   simulatedStatementOutcome: "CLEAN",
+  // wire rejects lever (wire-only; NONE = no simulated rejection)
+  simulatedRejection: NO_REJECTION,
 };
 
 const isWire = (form) => form.rail === "WIRE";
@@ -202,6 +223,10 @@ function buildPayload(form) {
     // exceptions queue needs the non-happy settlement paths reachable from the wizard.
     payload.simulatedSettlementOutcome = form.simulatedSettlementOutcome;
     payload.simulatedStatementOutcome = form.simulatedStatementOutcome;
+    if (form.simulatedRejection && form.simulatedRejection !== NO_REJECTION) {
+      const [point, reasonCode] = form.simulatedRejection.split(":");
+      payload.simulatedRejection = { point, reasonCode };
+    }
   } else {
     // An account we hold — name, BIC and address resolve from the snapshot server-side.
     payload.creditor = { accountId: form.creditorAccountId };
@@ -240,6 +265,9 @@ function validate(form) {
   if (!form.purpose) e.purpose = "Describe the payment.";
 
   if (isWire(form)) {
+    if (rejectionLever(form)?.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)) {
+      e.simulatedRejection = "A domestic wire cannot be rejected by the receiving bank. Pick another rejection.";
+    }
     if (!form.beneficiaryName) e.beneficiaryName = "Required.";
     if (!form.beneficiaryAccountNo) e.beneficiaryAccountNo = "Required.";
     if (!form.beneficiaryCountry) e.beneficiaryCountry = "Required.";
@@ -328,6 +356,11 @@ const AUTOFILL_SCENARIOS = [
     path: "Sent over SWIFT via JPMorgan Chase to Royal Bank of Canada. Tracked hop by hop with SWIFT gpi.",
     rail: "WIRE", bic: "ROYCCAT2", payee: "Adventure Works Supply Co", address: "77 Harbour Street, Toronto",
     amount: "2378.40", priority: "URGENT", purpose: "Invoice settlement" },
+  { group: "International", label: "GB · rejected by Barclays", title: "International wire rejected by the beneficiary bank",
+    story: "A supplier payment to Northwind Traders in London. Barclays refuses it: the account number is invalid (AC03).",
+    path: "Sent over SWIFT via JPMorgan Chase. After posting, Barclays rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "BARCGB22", payee: "Northwind Traders Ltd", address: "12 Cheapside, London",
+    amount: "6400.00", priority: "NORMAL", purpose: "Supplier payment", rejection: "SETTLEMENT:AC03" },
 
   { group: "Domestic", label: "Citibank · urgent", title: "Urgent US wire",
     story: "An urgent supplier payment to Contoso Manufacturing in Detroit, banking with Citibank.",
@@ -349,6 +382,11 @@ const AUTOFILL_SCENARIOS = [
     path: "Stays in the US. Not urgent, so it goes over CHIPS, which nets payments and costs less than Fedwire.",
     rail: "WIRE", bic: "CHASUS33", payee: "Proseware Ltd", address: "200 Park Avenue, Chicago",
     amount: "1240.00", priority: "NORMAL", purpose: "Invoice settlement" },
+  { group: "Domestic", label: "Citibank · compliance hold", title: "US wire stopped by our compliance",
+    story: "An invoice paid to Contoso Manufacturing in Detroit. Leafy Bank compliance places a hold (RR04) before settlement.",
+    path: "Stays in the US. After posting, compliance rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
+    rail: "WIRE", bic: "CITIUS33", payee: "Contoso Manufacturing Inc", address: "440 Industrial Way, Detroit",
+    amount: "7300.00", priority: "NORMAL", purpose: "Invoice settlement", rejection: "SETTLEMENT:RR04" },
 
   { group: "Internal", label: "Third party · small", title: "Transfer to another Leafy Bank customer",
     story: "A small invoice payment to a different customer who also banks with Leafy Bank.",
@@ -411,7 +449,7 @@ function pickDebtor(accountsByCustomer, amount, fits) {
   return pool.length ? pick(pool) : null;
 }
 
-function autofill(form, scenario, { accountsByCustomer, allAccounts }) {
+function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejectionActive }) {
   const sameCurrency = (a, b) => (a.currency || "USD") === (b.currency || "USD");
   const creditable = (o) => usable(o, "CREDIT");
   const ownSiblings = ({ customerId, account }) =>
@@ -453,6 +491,10 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts }) {
     // happy-path and the exception queue never fires (defect `autofill-incoherence` class).
     simulatedSettlementOutcome: form.simulatedSettlementOutcome,
     simulatedStatementOutcome: form.simulatedStatementOutcome,
+    // Same rule for the rejection lever: autofill must not silently clear the presenter's choice.
+    // A rejection preset sets its own lever; the next plain preset must not inherit it.
+    simulatedRejection:
+      scenario.rejection ?? (presetRejectionActive ? NO_REJECTION : form.simulatedRejection),
   };
 
   if (scenario.rail === "WIRE") {
@@ -585,7 +627,9 @@ export default function InitiateWizard({ onInitiated }) {
       }
     }
     const scenario = AUTOFILL_SCENARIOS[idx];
-    setForm((f) => autofill(f, scenario, { accountsByCustomer, allAccounts }));
+    setForm((f) => autofill(f, scenario, {
+      accountsByCustomer, allAccounts, presetRejectionActive: !!appliedScenario?.rejection,
+    }));
     setAppliedScenario(scenario);
     setScenarioIdx((idx + 1) % n);
     setShowErrors(false);
@@ -694,7 +738,8 @@ export default function InitiateWizard({ onInitiated }) {
       // Stage 7 outcome row — re-enabled for stage 9 (doc 24 §3 step 8).
       ...(isWire(form)
         ? [["Settlement outcome", form.simulatedSettlementOutcome],
-           ["Correspondent statement", form.simulatedStatementOutcome]]
+           ["Correspondent statement", form.simulatedStatementOutcome],
+           ["Simulated rejection", rejectionLever(form)?.label || "None"]]
         : []),
       ["Channel", "BRANCH (bank-assisted)"],
     ];
@@ -1226,6 +1271,45 @@ export default function InitiateWizard({ onInitiated }) {
                 </div>
               </div>
             </SectionCard>
+
+            {isWire(form) && (
+              <SectionCard
+                n={4}
+                title="Simulated Rejection"
+                subtitle="Presenter lever — make this wire be refused. Not part of the payment instruction."
+                className={styles.fullSpan}
+              >
+                <div style={{ maxWidth: 420 }}>
+                  <Select
+                    label="Reject this wire"
+                    description="Where the wire is refused, and the ISO 20022 reason code."
+                    value={form.simulatedRejection}
+                    onChange={(v) => set("simulatedRejection", v)}
+                    allowDeselect={false}
+                    errorMessage={err("simulatedRejection")}
+                    state={state("simulatedRejection")}
+                  >
+                    {REJECTION_LEVERS.map((o) => (
+                      <Option
+                        key={o.value}
+                        value={o.value}
+                        description={o.description}
+                        disabled={o.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)}
+                      >
+                        {o.label}
+                      </Option>
+                    ))}
+                  </Select>
+                </div>
+                {form.simulatedRejection !== NO_REJECTION && !errors.simulatedRejection && (
+                  <div className={styles.infoBox}>
+                    {form.simulatedRejection.startsWith("RAIL")
+                      ? "The rail refuses the message before any money moves: the payment ends REJECTED and the customer is never debited."
+                      : "The wire is posted, then refused before settlement: the payment ends REJECTED and the principal is reversed automatically."}
+                  </div>
+                )}
+              </SectionCard>
+            )}
           </div>
         )}
 

@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from contexts.payment_order_initiation.domain import lifecycle_history as history
+from contexts.payment_order_initiation.domain import reject_reasons
 from shared import business_clock
 
 
@@ -283,8 +284,13 @@ def advance(
     session=None,
     extra: Optional[dict] = None,
     at: Optional[datetime] = None,
+    rejection: Optional[dict] = None,
 ) -> dict:
     """Move a persisted payment to `to_state`. Returns the updated document.
+
+    `rejection` (REJECTED only) is the structured reject record from `build_rejection`. It is
+    stored twice in the one transaction: as `rejection{}` on the REJECTED event, and as the
+    `payments.rejection` pointer (with `rejectedAt` and the event's id).
 
     `from_state` is the caller's expectation. When given it is enforced as a guard in the
     query itself, so a concurrent advance loses rather than silently double-transitioning.
@@ -301,6 +307,8 @@ def advance(
     """
     if to_state not in TRANSITIONS:
         raise IllegalTransition(f"unknown state {to_state!r}")
+    if rejection is not None and to_state != REJECTED:
+        raise IllegalTransition(f"a rejection record belongs to {REJECTED}, not {to_state}")
 
     now = at or datetime.now(timezone.utc)
     query = {"_id": payment_oid}
@@ -324,6 +332,9 @@ def advance(
         "$inc": {"lifecycle.eventCount": 1},
     }
     event = _event(to_state, actor, actor_type, reason, now)
+    if rejection is not None:
+        event["rejection"] = {"type": REJECTION_TYPE, **rejection}
+        update["$set"]["rejection"] = {**rejection, "rejectedAt": now}
 
     def work(s):
         updated = payments.find_one_and_update(
@@ -336,13 +347,47 @@ def advance(
                 f"could not advance {payment_oid} to {to_state}"
                 + (f" from {from_state}" if from_state else "")
             )
+        seq = updated["lifecycle"]["eventCount"]
         history.collection(payments).insert_one(
-            history.event_document(updated, updated["lifecycle"]["eventCount"], event),
+            history.event_document(updated, seq, event),
             session=s,
         )
+        if rejection is not None:
+            # The event id needs the post-update counter, so it is written after the
+            # transition, inside the same transaction.
+            event_id = history.history_id(updated["paymentId"], history.EVENT, seq)
+            payments.update_one(
+                {"_id": payment_oid}, {"$set": {"rejection.eventId": event_id}}, session=s)
+            updated["rejection"]["eventId"] = event_id
         return updated
 
     return history.run_in_transaction(payments, session, work)
+
+
+REJECTION_TYPE = "REJECT"
+
+
+def build_rejection(
+    *,
+    reason: str,
+    reason_code: Optional[str] = None,
+    initiator: Optional[str] = None,
+    originating_stage: Optional[str] = None,
+    message_ref: Optional[str] = None,
+) -> dict:
+    """The structured reject record. Pure; omits what the caller did not know.
+
+    `reasonText` is the catalog text when `reason_code` is a catalog code, else the caller's
+    free-text `reason` (an internal validation failure has no ISO code).
+    """
+    record = {
+        "reasonCode": reason_code,
+        "reasonText": reject_reasons.text_for(reason_code) or reason,
+        "initiator": initiator,
+        "originatingStage": originating_stage,
+        "messageId": message_ref,
+    }
+    return {k: v for k, v in record.items() if v is not None}
 
 
 def reject(
@@ -353,6 +398,10 @@ def reject(
     actor: str = "transactions-service",
     to_state: str = REJECTED,
     session=None,
+    reason_code: Optional[str] = None,
+    initiator: Optional[str] = None,
+    originating_stage: Optional[str] = None,
+    message_ref: Optional[str] = None,
 ) -> Optional[dict]:
     """Terminate a payment. Tolerant by design — never masks the original failure.
 
@@ -364,12 +413,21 @@ def reject(
     caller's copy, which the ledger's async POSTED can outrun): only a state with a legal
     edge to `to_state` matches. A REJECTED aimed at a SETTLED payment therefore records
     nothing and returns None, and the original state and history stay intact.
+
+    A REJECTED transition also writes the structured reject record (see `advance`). The
+    optional arguments describe it; a caller with no code still gets `reasonText` and
+    `rejectedAt`.
     """
+    rejection = None
+    if to_state == REJECTED:
+        rejection = build_rejection(
+            reason=reason, reason_code=reason_code, initiator=initiator,
+            originating_stage=originating_stage, message_ref=message_ref)
     try:
         return advance(
             payments, payment_oid, to_state,
             actor=actor, reason=reason, session=session,
-            allowed_from=_sources_of(to_state),
+            allowed_from=_sources_of(to_state), rejection=rejection,
         )
     except Exception:  # noqa: BLE001 - deliberate; see the docstring
         logger.exception("could not record %s for payment %s", to_state, payment_oid)
@@ -379,6 +437,11 @@ def reject(
 def _sources_of(to_state: str) -> frozenset:
     """Every state with a legal edge to `to_state`."""
     return frozenset(s for s, successors in TRANSITIONS.items() if to_state in successors)
+
+
+def rejectable_states() -> frozenset:
+    """States a payment can still be REJECTED from (never SETTLED, RECONCILED or ACCEPTED)."""
+    return _sources_of(REJECTED)
 
 
 def _event(state: str, actor: str, actor_type: str, reason: str, at: datetime) -> dict:
@@ -391,7 +454,8 @@ def _event(state: str, actor: str, actor_type: str, reason: str, at: datetime) -
     }
 
 
-def advance_ctx(ctx, to_state: str, *, actor: str, reason: str, session=None, extra=None) -> dict:
+def advance_ctx(ctx, to_state: str, *, actor: str, reason: str, session=None, extra=None,
+                rejection=None) -> dict:
     """`advance` for a stage holding a `PaymentContext`.
 
     Threads `from_state` from the context and keeps it in sync, so a stage does not repeat
@@ -408,6 +472,7 @@ def advance_ctx(ctx, to_state: str, *, actor: str, reason: str, session=None, ex
         session=session,
         extra=extra,
         at=business_clock.ctx_now(ctx),
+        rejection=rejection,
     )
     ctx.current_state = to_state
     ctx.payment_doc = updated

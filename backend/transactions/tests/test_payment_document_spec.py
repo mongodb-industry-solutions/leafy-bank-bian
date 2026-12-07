@@ -148,6 +148,8 @@ _KNOWN_EXTRAS = {
     # 2026-09-30 (reconciliation plan A1): the correspondent-statement lever, persisted for
     # the same hold-and-resume reason as the settlement lever above. None = CLEAN.
     "simulatedStatementOutcome",
+    # Wire rejects plan D3: the rejection lever, persisted for the same hold-and-resume reason.
+    "simulatedRejection",
     # (The FOURTEENTH, `enableEnrichmentAgent`, was retired 2026-09-29 with the Enrichment
     # Agent — Doina struck it from the agentic design. Ordinals below are kept as written.)
     # 2026-09-28 (incoming wire): the three fields the inbound flow adds. Argued for in

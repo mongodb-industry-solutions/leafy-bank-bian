@@ -462,6 +462,9 @@ export function buildLifecycleStages(payment, trace) {
         events: inbound ? eventsFor("ACCEPTED", "REJECTED") : eventsFor("SUBMITTED", "IN_PROGRESS"),
         execution,
         attempts: executions,
+        // pacs.002 status reports (received from the rail, or sent about an incoming payment),
+        // kept apart from the attempts so "the last attempt" stays an attempt.
+        statusReports: payment?.statusReports ?? [],
         // BUSINESS VIEW (her L550-553) and ISO VIEW (L555-563) — the two tabs. Outbound's
         // business view is the pacs.008 payload (`message.payload`, shaped by
         // `execution_documents.canonical_payload`). Inbound's `message` is the pacs.002

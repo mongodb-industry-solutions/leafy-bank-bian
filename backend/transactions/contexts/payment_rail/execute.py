@@ -94,11 +94,13 @@ from typing import Optional
 from bson import ObjectId
 from pymongo.client_session import ClientSession
 
+from contexts.financial_gateway.domain import pacs002
 from contexts.payment_order_initiation.application import funds_reservation
-from contexts.payment_order_initiation.domain import checks, lifecycle
+from contexts.payment_order_initiation.domain import checks, lifecycle, reject_reasons
 from contexts.payment_rail import documents
 from contexts.payment_rail.application import gpi_tracking
 from contexts.payment_rail.domain import execution_documents, gpi, pacs008
+from contexts.payment_rail.ports.rail import RailAck
 from shared import business_clock
 from shared.refs import derive_ref
 from process.payment_context import PaymentContext
@@ -323,11 +325,21 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
 
     # --- 5. rail_submission_acknowledged (R10, R13) --------------------------
-    ack = ctx.rail_gateway.submit(
-        message,
-        network=getattr(strategy, "network", None),
-        payment_id=payment.get("paymentId"),
-    )
+    lever = ctx.simulated_rejection or {}
+    if lever.get("point") == reject_reasons.RAIL:
+        # Wire rejects D3: the demo asked the rail to refuse this message with a given code.
+        reject_code = lever["reasonCode"]
+        ack = RailAck(
+            accepted=False, status_code="RJCT", reason=reject_reasons.text_for(reject_code),
+            message_ref=f"RJCT-{payment.get('paymentId')}", simulated=True,
+        )
+    else:
+        reject_code = gpi.REASON_INVALID_FORMAT
+        ack = ctx.rail_gateway.submit(
+            message,
+            network=getattr(strategy, "network", None),
+            payment_id=payment.get("paymentId"),
+        )
     _acknowledge(ctx, execution_oid, ack, now)
 
     # DR-8.2 — the rail's status response is a message too: stored as an INBOUND
@@ -355,15 +367,40 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
             )
         )
         _flush(ctx, recorded)
+        # The refusal as a pacs.002 RJCT we RECEIVED about our pacs.008 (R3). It is a message
+        # record beside the attempt, not a new attempt: `attempt` is the one it answers.
+        route = _route(snapshot)
+        rejecting = route[1] if len(route) > 1 else {}
+        received = pacs002.build_received(
+            payment=payment, original_message=message,
+            reason_code=reject_code,
+            rejecting_bic=rejecting.get("bic"), rejecting_name=rejecting.get("name"),
+            additional_info=ack.reason, now=now,
+        )
+        _insert(
+            ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS,
+            execution_documents.status_report_execution(
+                payment=payment, direction=execution_documents.RECEIVED, message=received,
+                reason_code=reject_code, reason_text=ack.reason,
+                message_id=pacs002.body(received)["GrpHdr"]["MsgId"],
+                attempt=execution["attempt"], original_execution=execution,
+                original_message_ref=execution.get("paymentMessageId"), now=now,
+            ),
+        )
         # GPI: the message left us (hop 1) and the first agent it reached refused it.
         # reject_at=2 is that agent's hop seq — the sender correspondent, or the creditor
         # agent on a route without one; the rail NACK is the first hop to see the message.
         gpi_tracking.track(
             ctx.collections.payments, ctx.payment_doc, now=business_clock.ctx_now(ctx),
-            route=_route(snapshot), outcome=gpi.REJECTED, reject_at=2,
-            reason_code=gpi.REASON_INVALID_FORMAT,
+            route=_route(snapshot), outcome=gpi.REJECTED,
+            reject_at=reject_reasons.GPI_REJECT_AT.get(reject_code, 2),
+            reason_code=reject_code,
         )
-        raise ValueError(f"Rail rejected the payment message — {ack.status_code}: {ack.reason}")
+        raise reject_reasons.PaymentRejected(
+            f"Rail rejected the payment message — {ack.status_code}: {ack.reason}",
+            reason_code=reject_code,
+            initiator=reject_reasons.NETWORK_OR_INTERMEDIARY,
+        )
 
     recorded.append(
         checks.check(
@@ -439,7 +476,10 @@ def _next_attempt(ctx: PaymentContext) -> int:
     handle = _collection(ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS)
     if handle is None:
         return 1
-    return handle.count_documents({"paymentId": ctx.payment_id}) + 1
+    return handle.count_documents({
+        "paymentId": ctx.payment_id,
+        "messageType": {"$ne": execution_documents.PACS002},
+    }) + 1
 
 
 def _acknowledge(ctx: PaymentContext, execution_oid: ObjectId, ack, now: datetime) -> None:
