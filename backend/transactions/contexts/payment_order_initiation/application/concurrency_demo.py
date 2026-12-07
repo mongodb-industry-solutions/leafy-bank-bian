@@ -304,6 +304,7 @@ def _attempt(service: PaymentsService, db, counter: _CommandRecorder, worker: in
             channel="BRANCH",
             client_reference=reference,
             statement_outcome=camt053.CLEAN,
+            simulate_dual_approval=True,
             before_reserve=rendezvous,
         )
         attempt["outcome"] = RESERVED

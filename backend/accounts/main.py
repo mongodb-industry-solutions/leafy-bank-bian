@@ -10,15 +10,18 @@ from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
 from api_models import (
     AccountActivityRequestRequest,
+    AccountControlByIdRequest,
     AccountControlRequest,
     AccountInitiateRequest,
     AccountRequestRequest,
+    CurrentAccountApexStatusType,
+    CurrentAccountTypeEnum,
     PartyAuthenticationEvaluateRequest,
     PartyAuthenticationQuestionEvaluateRequest,
     PartyReferenceRequestRequest,
@@ -401,6 +404,72 @@ async def account_activity_request(body: AccountActivityRequestRequest):
             "CurrentAccount/CurrentAccountTransaction/Request failed: %s", e
         )
         raise HTTPException(status_code=500, detail="Internal activity error.")
+
+
+# ---------- v14 entry points for the operations above ----------
+#
+# `CurrentAccountBalanceRecord`, `CurrentAccountTransaction`, `CustomerKYCRecord` and the
+# list-style `Request` are not v14 addresses. Each route below is the v14 address for one of
+# them and delegates to the original handler, so request validation, response envelope and
+# error codes are the same. The original routes stay registered.
+#
+#   POST /CurrentAccount/Control                      -> /CurrentAccount/{id}/Control
+#   POST /PartyReferenceDataDirectory/Request         -> /PartyReferenceDataDirectory/{id}/Request
+#   GET  .../{id}/CustomerKYCRecord/Retrieve          -> /PartyReferenceDataDirectory/{id}/Reference/kyc/Retrieve
+#   POST /CurrentAccount/Request                      -> GET /CustomerPosition/{customerId}/Retrieve
+#   POST /CurrentAccount/CurrentAccountTransaction/Request -> GET /PositionKeeping/{accountId|customerId}/Retrieve
+#   GET  .../{id}/CurrentAccountBalanceRecord/Retrieve -> /CurrentAccount/{id}/Retrieve (the
+#        `account` it returns already carries `balance` and `currency`; nothing new needed)
+
+@app.post("/CurrentAccount/{currentaccountid}/Control")
+async def account_control_by_id(currentaccountid: str, body: AccountControlByIdRequest):
+    return await account_control(AccountControlRequest(
+        accountId=currentaccountid,
+        controlAction=body.controlAction,
+        controlReason=body.controlReason,
+    ))
+
+
+@app.post("/PartyReferenceDataDirectory/{partyreferencedatadirectoryid}/Request")
+async def party_request_by_id(
+    partyreferencedatadirectoryid: str, body: PartyReferenceRequestRequest,
+):
+    """The directory is a single logical entry, so the id is accepted for URL shape only."""
+    return await party_request(body)
+
+
+@app.get("/PartyReferenceDataDirectory/{partyreferencedatadirectoryid}/Reference/{referenceid}/Retrieve")
+async def party_reference_retrieve(partyreferencedatadirectoryid: str, referenceid: str):
+    if referenceid != "kyc":
+        raise HTTPException(status_code=404, detail=f"Reference '{referenceid}' not found.")
+    return await party_kyc_retrieve(partyreferencedatadirectoryid)
+
+
+@app.get("/CustomerPosition/{customerpositionid}/Retrieve")
+async def customer_position_retrieve(
+    customerpositionid: str,
+    status: Optional[CurrentAccountApexStatusType] = Query(default=None),
+    type: Optional[CurrentAccountTypeEnum] = Query(default=None),
+):
+    """The customer's accounts. `customerpositionid` is the `customerId`."""
+    return await account_request(AccountRequestRequest(
+        customerId=customerpositionid, status=status, type=type))
+
+
+@app.get("/PositionKeeping/{positionkeepingid}/Retrieve")
+async def position_keeping_retrieve(
+    positionkeepingid: str, limit: int = Query(default=20, ge=1, le=100),
+):
+    """Recent transactions. `positionkeepingid` is an `accountId` (ACC-…) for one account or a
+    `customerId` (CUST-…) for all of a customer's accounts."""
+    if positionkeepingid.startswith("ACC-"):
+        scope = {"accountId": positionkeepingid}
+    elif positionkeepingid.startswith("CUST-"):
+        scope = {"customerId": positionkeepingid}
+    else:
+        raise HTTPException(
+            status_code=400, detail="id must be an accountId (ACC-…) or a customerId (CUST-…).")
+    return await account_activity_request(AccountActivityRequestRequest(limit=limit, **scope))
 
 
 # ---------------------------------------------------------------------------

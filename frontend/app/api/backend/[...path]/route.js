@@ -56,6 +56,14 @@ const BACKEND_BY_PREFIX = {
   // falls through to CONSENT_BACKEND and every inbound call 404s behind `/api/v1` (the
   // 2026-07-06 lesson: a new backend prefix must be scoped into the map, never assumed).
   FinancialGateway: TRANSACTIONS_BACKEND,
+  // v14 addresses for operations that used to live under non-BIAN names (see the transactions,
+  // accounts and ledger services' "v14 entry points" sections). Same rule as above: each prefix
+  // is scoped in here explicitly, never assumed.
+  PaymentRail: TRANSACTIONS_BACKEND,
+  PaymentConfirmation: TRANSACTIONS_BACKEND,
+  CustomerPosition: ACCOUNTS_BACKEND,
+  PositionKeeping: ACCOUNTS_BACKEND,
+  AccountReconciliation: LEDGER_BACKEND,
   // GL pipeline monitor routes (read-only) live on the ledger service.
   pipeline: LEDGER_BACKEND,
   // Back-office payments workflow routes (read-only) live on the transactions service —

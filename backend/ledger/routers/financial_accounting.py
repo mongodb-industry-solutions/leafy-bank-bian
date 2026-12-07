@@ -85,3 +85,14 @@ def retrieve_account_reconciliation(
         raise HTTPException(status_code=404, detail=f"Payment {body.paymentId} not found")
 
     return to_json_response(check.as_dict())
+
+
+@router.get("/AccountReconciliation/{accountreconciliationid}/Retrieve")
+def retrieve_account_reconciliation_by_id(
+    accountreconciliationid: str,
+    request: Request,
+) -> JSONResponse:
+    """v14 address for the route above. The reconciliation is per payment, so the id is the
+    `paymentId`."""
+    return retrieve_account_reconciliation(
+        AccountReconciliationRetrieveRequest(paymentId=accountreconciliationid), request)

@@ -96,6 +96,10 @@ class PaymentContext:
     # Demo clock run (`shared.business_clock`). None = untagged: real time, today's behaviour.
     # Set only by in-process callers; persisted as `payments.demo.clockRunId`.
     clock_run_id: Optional[str] = None
+    # Dual approval is a real hold at PENDING_APPROVAL unless an in-process scenario opts into
+    # the labelled simulated approver so its payment can settle unattended. Never set from the
+    # API request: a caller must not be able to waive the second signatory.
+    simulate_dual_approval: bool = False
     # Demo-only rendezvous, called with the context just before stage 3 reserves funds. The
     # concurrency showcase uses it to release several payments into the reserve together; None
     # in every real path.
