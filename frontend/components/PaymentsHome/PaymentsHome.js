@@ -34,7 +34,7 @@ export default function PaymentsHome({ bianModelUrl }) {
       <section className={styles.hero}>
         <Overline className={styles.eyebrow}>BIAN-aligned · ISO 20022 · MongoDB Atlas</Overline>
         <H1 className={styles.title}>Leafy Bank</H1>
-        <H3 as="p" className={styles.tagline}>Payments Lifecycle Explorer</H3>
+        <H3 as="p" className={styles.tagline}>Payments Lifecycle</H3>
         <Body className={styles.subtitle}>
           One document model carries a payment from initiation to reconciliation. ACID settlement up
           front, a change-stream ledger behind it.
