@@ -683,7 +683,23 @@ def test_a_return_before_acceptance_closes_rejected_not_returned(service, db):
     assert _payment_doc(db)["lifecycle"]["currentState"] == "REJECTED"
 
 
-def test_the_uta_queue_never_opens_two_rows_for_one_payment(service, db):
+def test_a_return_after_a_rejection_is_refused_and_leaves_no_message(service, db):
+    """A rejected payment cannot be returned. The refusal must come before the pacs.004 is
+    stored, so no stray message remains."""
+    from contexts.financial_gateway.application import uta
+    from contexts.payment_order_initiation.domain import lifecycle
+
+    payment, _ = _held(service, db)
+    uta.build_return(service, payment, return_reason_code=pacs004.REASON_ACCOUNT_INCORRECT)
+    rejected = _payment_doc(db)
+    assert rejected["lifecycle"]["currentState"] == "REJECTED"
+
+    with pytest.raises(lifecycle.IllegalTransition):
+        uta.build_return(service, rejected, return_reason_code=pacs004.REASON_ACCOUNT_INCORRECT)
+
+    returns = [m for m in db["canonicalJsonStorage"].find({})
+               if m["purpose"] == inbound_documents.PURPOSE_RETURN]
+    assert len(returns) == 1, "only the first, legal return stored a pacs.004"
     """Same dedupe key and index as the outbound writer — a replay cannot double-queue."""
     service.receive_inbound(_message(creditor_name="Completely Different Person"))
     service.receive_inbound(_message(creditor_name="Completely Different Person"))

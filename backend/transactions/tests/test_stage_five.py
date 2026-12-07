@@ -197,7 +197,7 @@ def test_every_iso_value_comes_from_the_canonical_payment(wire_payment, db):  # 
         # The UETR is the stored value minus its internal `UETR-` prefix.
         pacs008.iso_uetr(wire_payment["uetr"]),
         pacs008.SETTLEMENT_CLEARING,
-        pacs008.SETTLEMENT_COVER,
+        pacs008.SETTLEMENT_INSTRUCTED_AGENT,
         # Our own agent identity — a constant of the bank, not of the payment.
         "LEAFUS33", "Leafy Bank", "US", "021000021", "USABA",
     }
@@ -248,7 +248,9 @@ def test_the_instructed_agent_is_the_sender_correspondent_when_the_route_has_one
     the country correspondent stays IntrmyAgt1. Settled across a correspondent's books."""
     body = pacs008.body(pacs008.build(_ROUTE_PAYMENT, snapshot=_ROUTE_SNAPSHOT))
     assert body["GrpHdr"]["InstdAgt"]["FinInstnId"]["BICFI"] == "CHASUS33"
-    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] == pacs008.SETTLEMENT_COVER
+    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] == pacs008.SETTLEMENT_INSTRUCTED_AGENT
+    assert pacs008.SETTLEMENT_INSTRUCTED_AGENT == "INDA"
+    assert not hasattr(pacs008, "SETTLEMENT_COVER"), "cover (COVE) is added with the cover payment"
     txn = body["CdtTrfTxInf"][0]
     assert txn["CdtrAgt"]["FinInstnId"]["BICFI"] == "NWBKGB2L"
     assert txn["IntrmyAgt1"]["FinInstnId"]["BICFI"] == "BARCGB22"
@@ -595,6 +597,32 @@ def test_a_missing_gateway_refuses_rather_than_pretending(service, db):  # noqa:
     assert execution["status"] == execution_documents.FAILED
     assert execution["railStatus"]["code"] == "RJCT"
     assert db["transactions"].docs == [], "a refused message moves no money"
+    # The rail's refusal is a pre-settlement rejection (pacs.002 RJCT): REJECTED, not FAILED.
+    payment = db["payments"].docs[0]
+    assert payment["lifecycle"]["currentState"] == "REJECTED"
+    assert "stage 5 execute" in joined(db, payment)["lifecycle"]["events"][-1]["reason"]
+
+
+# --- an unsupported rail is refused at stage 5, not run as a book transfer ------
+
+@pytest.mark.parametrize("rail", ["ACH", "CARD", "RTP"])
+def test_a_rail_with_no_execution_path_is_refused_before_any_state_change(monkeypatch, rail):
+    from types import SimpleNamespace
+
+    from contexts.payment_order_initiation.domain import lifecycle
+
+    flushed = []
+    monkeypatch.setattr(execute, "_flush", lambda ctx, recorded: flushed.extend(recorded))
+    ctx = SimpleNamespace(
+        payment_rail=rail, current_state=lifecycle.APPROVED, payment_doc={},
+    )
+
+    with pytest.raises(ValueError, match=f"Rail {rail} has no execution path"):
+        execute.run(ctx)
+
+    assert ctx.current_state == lifecycle.APPROVED, "no transition was attempted"
+    assert flushed[-1]["name"] == "rail_supported"
+    assert flushed[-1]["result"] == "FAIL"
 
 
 # --- B6: the boundary field ----------------------------------------------------

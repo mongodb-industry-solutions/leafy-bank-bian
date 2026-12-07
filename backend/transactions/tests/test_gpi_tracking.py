@@ -454,7 +454,7 @@ def test_a_non_usd_wire_has_no_sender_correspondent_end_to_end(service, db, cred
     assert [(h["role"], h["bic"]) for h in snapshot["route"]] == route
     body = pacs008.body(pacs008.build(db["payments"].docs[0], snapshot=snapshot))
     assert body["GrpHdr"]["InstdAgt"]["FinInstnId"]["BICFI"] == creditor_bic
-    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] != pacs008.SETTLEMENT_COVER
+    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] != pacs008.SETTLEMENT_INSTRUCTED_AGENT
 
     settle.complete_due(FakeConnection(db), "db", delay_seconds=0)
     events = _gpi(db)

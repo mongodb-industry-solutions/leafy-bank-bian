@@ -738,11 +738,43 @@ def test_illegal_transition_is_refused():
     assert L.SETTLED not in L.TRANSITIONS[L.DRAFT], "cannot settle straight from DRAFT"
     assert L.TRANSITIONS[L.REJECTED] == frozenset(), "terminals are terminal"
 
-    # Money has moved by SUBMITTED, so an outright refusal is no longer available —
-    # a correction must be a compensating outcome instead.
+    # Money is in flight from SUBMITTED, so a correction is normally a compensating outcome,
+    # but a refusal (pacs.002 RJCT) is still possible until the payment settles.
     assert L.REJECTED in L.TRANSITIONS[L.VALIDATED]
-    assert L.REJECTED not in L.TRANSITIONS[L.SETTLED]
+    for state in (L.SUBMITTED, L.IN_PROGRESS, L.POSTED):
+        assert L.REJECTED in L.TRANSITIONS[state], f"{state} is rejectable before settlement"
+    for state in (L.SETTLED, L.RECONCILED, L.ACCEPTED):
+        assert L.REJECTED not in L.TRANSITIONS[state], f"{state} is past the point of refusal"
     assert L.REVERSED in L.TRANSITIONS[L.SETTLED]
+
+
+def test_reject_is_recorded_while_the_payment_is_in_flight(service, db):
+    from contexts.payment_order_initiation.domain import lifecycle as L
+
+    payment = _initiate_external(service)
+    assert payment["lifecycle"]["currentState"] == "IN_PROGRESS"
+
+    updated = L.reject(db["payments"], payment["_id"], reason="Rejected by the network")
+
+    assert updated["lifecycle"]["currentState"] == "REJECTED"
+    assert updated["status"] == "REJECTED"
+    assert joined(db, updated)["lifecycle"]["events"][-1]["reason"] == "Rejected by the network"
+
+
+def test_reject_never_overwrites_a_settled_payment(service, db):
+    """A settled payment cannot be rejected: reject() records nothing and says so."""
+    from contexts.payment_order_initiation.domain import lifecycle as L
+
+    payment = _initiate(service)  # INTERNAL rail settles inside stage 5
+    assert payment["lifecycle"]["currentState"] == "SETTLED"
+    events_before = joined(db, payment)["lifecycle"]["events"]
+
+    assert L.reject(db["payments"], payment["_id"], reason="too late") is None
+
+    stored = db["payments"].find_one({"paymentId": payment["paymentId"]})
+    assert stored["lifecycle"]["currentState"] == "SETTLED"
+    assert stored["status"] == "SETTLED"
+    assert joined(db, stored)["lifecycle"]["events"] == events_before
 
 
 def test_advance_rejects_a_state_it_cannot_reach(service, db):
@@ -792,8 +824,8 @@ def test_external_wire_stays_at_in_progress_but_moves_money_to_clearing(service,
     written — but `SETTLED` has NOT fired. Settlement is deferred to `settle.py`, which
     owns the IN_PROGRESS → SETTLED transition once the simulated response arrives.
 
-    The state is still inside `_POST_EXECUTION_TERMINALS`, so the payment can never become
-    REJECTED from here, which is correct once a message has left the bank.
+    The state is still before settlement, so the payment can still be REJECTED from here (a
+    network or bank-side refusal); once SETTLED it can only be returned or reversed.
     """
     payment = _initiate_external(service)
 

@@ -123,12 +123,17 @@ HAPPY_PATH = [
     AUTHORISED, APPROVED, SUBMITTED, IN_PROGRESS, POSTED, SETTLED, RECONCILED,
 ]
 
-# Which terminals are reachable depends on whether money has moved.
+# Which terminals are reachable depends on how far the payment has progressed.
 #   before SUBMITTED — the payment can still be refused outright
-#   from SUBMITTED on — money is in flight, so a correction is a compensating outcome,
-#                       never a refusal. A settled payment cannot become REJECTED.
+#   from SUBMITTED on — a correction is a compensating outcome (returned, reversed,
+#                       refunded, failed)
+# A refusal is also still possible until settlement: a rail NACK, a network or intermediary
+# rejection (pacs.002 RJCT) or a bank-side hold reaches the payment while it is SUBMITTED,
+# IN_PROGRESS or POSTED (`_REJECTABLE_IN_FLIGHT`, Wire Processing Extensions PDF). A SETTLED
+# payment can never become REJECTED; it can only be RETURNED.
 _PRE_EXECUTION_TERMINALS = frozenset({REJECTED, CANCELLED, FAILED})
 _POST_EXECUTION_TERMINALS = frozenset({FAILED, RETURNED, REVERSED, REFUNDED})
+_REJECTABLE_IN_FLIGHT = frozenset({SUBMITTED, IN_PROGRESS, POSTED})
 
 _IN_FLIGHT_FROM = HAPPY_PATH.index(SUBMITTED)
 
@@ -215,6 +220,8 @@ TRANSITIONS = {
     state: frozenset(successors | _terminals_for(state))
     for state, successors in _FORWARD.items()
 }
+for _s in _REJECTABLE_IN_FLIGHT:
+    TRANSITIONS[_s] = TRANSITIONS[_s] | {REJECTED}
 for _t in TERMINALS:
     TRANSITIONS[_t] = frozenset()
 
@@ -272,6 +279,7 @@ def advance(
     reason: str,
     actor_type: str = "SERVICE",
     from_state: Optional[str] = None,
+    allowed_from: Optional[frozenset] = None,
     session=None,
     extra: Optional[dict] = None,
     at: Optional[datetime] = None,
@@ -280,6 +288,9 @@ def advance(
 
     `from_state` is the caller's expectation. When given it is enforced as a guard in the
     query itself, so a concurrent advance loses rather than silently double-transitioning.
+
+    `allowed_from` is the looser form, for a caller that does not know the current state
+    (`reject`): the query matches only when the payment is in one of these states.
 
     `extra` is merged into the `$set` — for stage-owned fields written at the same moment as
     the transition (`clearing.settledAt`, a fraud block), so the state change and the data it
@@ -297,6 +308,8 @@ def advance(
         if to_state not in TRANSITIONS[from_state]:
             raise IllegalTransition(f"{from_state} -> {to_state} is not a legal transition")
         query["lifecycle.currentState"] = from_state
+    elif allowed_from is not None:
+        query["lifecycle.currentState"] = {"$in": sorted(allowed_from)}
 
     update = {
         "$set": {
@@ -346,15 +359,26 @@ def reject(
     Called by the saga when a stage raises, so it must not raise itself: the caller is
     already re-raising the real error, and a bookkeeping failure here would replace a useful
     business message with a confusing one.
+
+    The transition is guarded in the query against the payment's CURRENT state (not the
+    caller's copy, which the ledger's async POSTED can outrun): only a state with a legal
+    edge to `to_state` matches. A REJECTED aimed at a SETTLED payment therefore records
+    nothing and returns None, and the original state and history stay intact.
     """
     try:
         return advance(
             payments, payment_oid, to_state,
             actor=actor, reason=reason, session=session,
+            allowed_from=_sources_of(to_state),
         )
     except Exception:  # noqa: BLE001 - deliberate; see the docstring
         logger.exception("could not record %s for payment %s", to_state, payment_oid)
         return None
+
+
+def _sources_of(to_state: str) -> frozenset:
+    """Every state with a legal edge to `to_state`."""
+    return frozenset(s for s, successors in TRANSITIONS.items() if to_state in successors)
 
 
 def _event(state: str, actor: str, actor_type: str, reason: str, at: datetime) -> dict:

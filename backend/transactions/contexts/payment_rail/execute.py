@@ -55,10 +55,10 @@ settlement response arrives. An internal book transfer still settles inside the 
 because for a book transfer settlement genuinely *is* simultaneous with the money move.
 
 `IN_PROGRESS`, not a rejection: the rail has accepted the message and settlement is pending,
-which is a real wire's actual state between submission and confirmation. It is also inside
-`_POST_EXECUTION_TERMINALS` (`lifecycle.py:75`), so from here the payment can only be
-RETURNED / REVERSED / FAILED / REFUNDED — never REJECTED, which is correct once a message has
-left the bank.
+which is a real wire's actual state between submission and confirmation. From here the payment
+can still be REJECTED until it settles (a rejection reported by the network, an intermediary or
+a bank-side hold, `lifecycle._REJECTABLE_IN_FLIGHT`), and once SETTLED it can only be RETURNED
+/ REVERSED / FAILED / REFUNDED.
 
 ## Gated on stage 4 (R9)
 
@@ -73,7 +73,8 @@ Writes ctx: current_state -> SUBMITTED -> IN_PROGRESS [-> SETTLED]; result,
             `canonicalJsonStorage`; `payments.clearing.*`, `payments.refs.canonicalJsonId`,
             `payments.refs.paymentExecutionIds[]`; five `payments.checks[]` entries
 
-TODO (Phase 2, and unreachable until then — `rail_viability.PHASE_1_RAILS`):
+TODO (Phase 2): only INTERNAL and WIRE execute here. Any other rail is refused explicitly in
+`run` (`rail_supported`), so a payment never falls through to the book-transfer path.
   - `adapters/ach_nacha.py` (US corridors; IAT cross-border) and `adapters/card_iso8583.py`,
     as further implementations of `ports/rail.RailGateway`. Three implementations of one port
     is the structural form of the canonical-envelope premise (doc 09 §3) — if ACH ends up
@@ -106,10 +107,11 @@ logger = logging.getLogger(__name__)
 
 STAGE = "5 execute"
 
-# Rails that address an external network, and therefore run the mapper. Phase 1 is wires;
-# `rail_viability.PHASE_1_RAILS` refuses ACH/CARD/RTP in stage 3, so this set is deliberately
-# narrower than the `rail` enum rather than pretending to cover it.
+# Rails that address an external network, and therefore run the mapper. Phase 1 is wires. Stage 3
+# does not refuse ACH/CARD/RTP (`rail_viability.is_phase_1` only changes a check's wording), so
+# `run` refuses any rail that is neither INTERNAL nor in this set.
 RAIL_BOUND = frozenset({"WIRE"})
+INTERNAL_RAIL = "INTERNAL"
 
 # The spec's own values for a book transfer, from the `internal_transfer` sampleDocument.
 # Copied rather than invented so that sample stays reproducible end to end (doc 19 B4).
@@ -161,9 +163,18 @@ def run(ctx: PaymentContext) -> None:
         f"(payment order {(payment.get('refs') or {}).get('paymentOrderId')}).",
     )
 
-    if ctx.payment_rail not in RAIL_BOUND:
+    if ctx.payment_rail == INTERNAL_RAIL:
         _execute_internal(ctx, record, recorded, now)
         return
+
+    if ctx.payment_rail not in RAIL_BOUND:
+        # ACH, CARD and RTP have no execution path yet. Refuse before any state change
+        # rather than letting the payment run as a book transfer and fail in `_money_move`.
+        refuse(
+            "rail_supported",
+            f"Rail {ctx.payment_rail} has no execution path yet; only "
+            f"{INTERNAL_RAIL} and {', '.join(sorted(RAIL_BOUND))} payments can be executed.",
+        )
 
     _execute_rail_bound(ctx, record, recorded, now)
 
@@ -331,10 +342,11 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
 
     if not ack.accepted:
-        # The rail refused the message. Not the caller's error and not a fraud decision, so
-        # it terminates the payment as FAILED rather than REJECTED — and the attempt survives
-        # on `paymentExecutions` with the rail's own reason, which is what stage 9 repairs
-        # from. The check is recorded before the raise, per `refuse`.
+        # The rail refused the message (a pacs.002 RJCT before settlement). Not the caller's
+        # error and not a fraud decision. The saga terminates the payment as REJECTED, legal
+        # from SUBMITTED (`lifecycle._REJECTABLE_IN_FLIGHT`), and the attempt survives on
+        # `paymentExecutions` with the rail's own reason. The check is recorded before the
+        # raise, per `refuse`.
         recorded.append(
             checks.check(
                 STAGE, "rail_submission_acknowledged", checks.FAIL,

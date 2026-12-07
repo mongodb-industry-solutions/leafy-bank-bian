@@ -74,6 +74,9 @@ _NB_OF_TXS = "1"
 # ISO 20022 SettlementMethod1Code, the subset a wire can take. Derived from the routing
 # decision, never stored on the payment — see `settlement_method()` and Q40.
 SETTLEMENT_CLEARING = "CLRG"
+# Settled through the instructed agent's books: the serial method through a correspondent.
+# Not the cover method, which is a separate code (COVE) added with the cover payment.
+SETTLEMENT_INSTRUCTED_AGENT = "INDA"
 
 # ISO's UETR is a bare UUIDv4 and is now minted and stored that way. Payments created before
 # 2026-11-10 carried a `UETR-` prefix (see `backend/data/migrate_uetr_to_uuid4.py`); stripping
@@ -86,7 +89,6 @@ def iso_uetr(uetr: Optional[str]) -> Optional[str]:
     if not uetr:
         return uetr
     return uetr.removeprefix(_UETR_STORAGE_PREFIX)
-SETTLEMENT_COVER = "INDA"
 
 
 def settlement_method(*, clearing_network: Optional[str], via_correspondent: bool) -> str:
@@ -100,7 +102,7 @@ def settlement_method(*, clearing_network: Optional[str], via_correspondent: boo
     rather than asserted, because it is ours and not hers.
     """
     if via_correspondent and not clearing_network:
-        return SETTLEMENT_COVER
+        return SETTLEMENT_INSTRUCTED_AGENT
     return SETTLEMENT_CLEARING
 
 
@@ -202,7 +204,7 @@ def build(payment: dict, *, settlement_mtd: Optional[str] = None,
     # (pre-routeVersion 1), or a route with no such hop (non-USD), keeps the old behaviour.
     sender_hop = sender_correspondent(snap)
     resolved_settlement_mtd = settlement_mtd or (
-        SETTLEMENT_COVER if sender_hop else settlement_method(
+        SETTLEMENT_INSTRUCTED_AGENT if sender_hop else settlement_method(
             clearing_network=snap.get("clearingNetwork"),
             via_correspondent=bool(
                 snap_correspondent.get("bic") or correspondent.get("correspondentBic")

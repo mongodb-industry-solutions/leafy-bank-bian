@@ -237,6 +237,14 @@ def build_return(service, payment: dict, *, return_reason_code: str) -> dict:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
 
+    # Refuse an illegal close (return after a rejection or a return) BEFORE the pacs.004 is
+    # stored, so a refused return leaves no stray message behind.
+    state = (payment.get("lifecycle") or {}).get("currentState")
+    if _return_target(state) not in lifecycle.TRANSITIONS.get(state, frozenset()):
+        raise lifecycle.IllegalTransition(
+            f"{payment.get('paymentId')} is {state}; it cannot be returned"
+        )
+
     original_ref = (payment.get("refs") or {}).get("canonicalJsonId")
     message = return_doc(
         oid=oid,
@@ -249,6 +257,14 @@ def build_return(service, payment: dict, *, return_reason_code: str) -> dict:
 
     _close_returned(service, payment, message, return_reason_code, now)
     return message
+
+
+def _return_target(state: str) -> str:
+    """The terminal a return closes the payment in, by where it stood (DR-9.IN2)."""
+    return (
+        lifecycle.RETURNED if state in (lifecycle.ACCEPTED, lifecycle.IN_PROGRESS)
+        else lifecycle.REJECTED
+    )
 
 
 def _close_returned(service, payment: dict, message: dict, reason_code: str,
@@ -265,10 +281,7 @@ def _close_returned(service, payment: dict, message: dict, reason_code: str,
     state machine allows rather than fighting it.
     """
     state = (payment.get("lifecycle") or {}).get("currentState")
-    to_state = (
-        lifecycle.RETURNED if state in (lifecycle.ACCEPTED, lifecycle.IN_PROGRESS)
-        else lifecycle.REJECTED
-    )
+    to_state = _return_target(state)
     returned = lifecycle.advance(
         service.payments,
         payment["_id"],
