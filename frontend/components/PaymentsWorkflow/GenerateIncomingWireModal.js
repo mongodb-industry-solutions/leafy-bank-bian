@@ -146,7 +146,8 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
         </Select>
 
         <TextInput
-          label="Amount"
+          label={`Amount (${form.originatorCurrency})`}
+          description="The sender's amount, in the originator currency."
           value={form.amount}
           onChange={(e) => set({ amount: e.target.value })}
           inputMode="decimal"
@@ -183,10 +184,16 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
         {domestic && (
           <div className={styles.wireHint}>A domestic wire is sent and received in one currency.</div>
         )}
-        {fxExpected && (
+        {fxExpected && form.scenario === "HAPPY" && (
           <div className={styles.wireHint}>
             FX conversion expected: {form.originatorCurrency} to {form.beneficiaryCurrency} at
-            the simulated rate.
+            the simulated rate. The beneficiary is credited the converted amount, so it will
+            differ from the {form.originatorCurrency} amount above.
+          </div>
+        )}
+        {form.scenario !== "HAPPY" && (
+          <div className={styles.wireHint}>
+            This wire is rejected before posting, so nothing is credited.
           </div>
         )}
 

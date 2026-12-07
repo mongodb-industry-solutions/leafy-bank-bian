@@ -434,7 +434,7 @@ export function buildLifecycleStages(payment, trace) {
       status: inbound ? undefined : (execution?.status ?? tx?.transactionStatus),
       meta: inbound
         ? (payment?.refs?.statusResponseMessageId
-            ? `pacs.002 ${rejectedAtStage4 ? "RJCT" : "ACCP"}`
+            ? `pacs.002 ${rejectedAtStage4 ? "RJCT sent" : "ACCP"}`
             : "stage 5")
         : stageFiveMeta(payment, reached, execution, tx),
       // Her L938: outbound "executes" by transforming the canonical payment into an

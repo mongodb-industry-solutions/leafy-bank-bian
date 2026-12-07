@@ -105,10 +105,14 @@ function nodeStates(stages, paymentStatus, rejection) {
       return s.reached ? "current" : "pending";
     }
     // Linear saga (stages 1-5): order is the fact.
+    // The stage that raised the rejection is the failed one, even when a later stage still ran:
+    // an inbound refusal is decided at stage 4, and stage 5 then sends the pacs.002 RJCT.
+    if (failed && rejectedAt === s.stage) return "failed";
     if (i < lastReached) return "completed";
     if (i === lastReached) {
-      // An inbound RJCT status report that went out is a completed stage, not a failure.
-      if (failed && s.rejectionCommunicated) return "completed";
+      // An inbound RJCT status report that went out finished the stage, but the payment was
+      // refused: a neutral "closed" marker, not a tick (a tick means success).
+      if (failed && s.rejectionCommunicated) return "closed";
       return failed ? "failed" : done ? "completed" : "current";
     }
     return "pending";
@@ -163,7 +167,7 @@ function MiniStepper({ stages, states, selectedKey, onSelect }) {
       <div className={styles.miniStepperTrack} onKeyDown={onKeyDown}>
         {stages.map((s, i) => {
           const issue = attentionLabel(stageAttention(s));
-          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6;
+          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6 && !s.rejectionCommunicated;
           return (
             <Fragment key={s.key}>
               {i > 0 && (
@@ -862,9 +866,10 @@ function rejectionSummary(payment) {
   const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
   const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
   const stage = parseInt(r.originatingStage, 10);
+  const inbound = payment?.direction === "INBOUND";
   const money =
-    stage === 5 ? "Nothing was debited."
-    : stage === 7 ? "The posted debit was reversed."
+    stage === 7 ? "The posted debit was reversed."
+    : stage <= 5 ? (inbound ? "Nothing was posted." : "Nothing was debited.")
     : null;
   return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
 }
@@ -2561,10 +2566,17 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
 
   // Group first so the stepper reads as Doina's 8 stages — stage 6 as one
   // "Accounting & Posting" node with the four panels nested — rather than ~12 nodes.
-  const stages = useMemo(
-    () => (payment ? groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction) : null),
-    [payment, trace]
-  );
+  const stages = useMemo(() => {
+    if (!payment) return null;
+    const grouped = groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction);
+    // An inbound payment refused at stage 4 never posts or settles: say so instead of leaving
+    // those two stages as unexplained empty circles.
+    if (payment.direction === "INBOUND" && payment.status === "REJECTED") {
+      return grouped.map((s) =>
+        (s.stage === 6 || s.stage === 7) && !s.meta ? { ...s, meta: "not applicable" } : s);
+    }
+    return grouped;
+  }, [payment, trace]);
   const states = useMemo(
     () => nodeStates(stages, payment?.status, payment?.rejection),
     [stages, payment?.status, payment?.rejection]

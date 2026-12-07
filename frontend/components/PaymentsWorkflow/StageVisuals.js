@@ -430,6 +430,17 @@ const STAGE_STATES = {
 
 /** The state chips for a stage, or nothing when the stage defines none. */
 export function StageStates({ stageKey, payment }) {
+  // An inbound payment refused at stage 4 goes to REJECTED, not ACCEPTED: the path must say so.
+  if (payment?.direction === "INBOUND" && payment?.status === "REJECTED") {
+    if (stageKey === "authorization") {
+      return <StatesStrip seen={seenStates(payment)} states={[S("FINAL_VALIDATED"), S("REJECTED")]}
+        note="REJECTED is set when stage 5 sends the pacs.002 RJCT; nothing is posted" />;
+    }
+    if (stageKey === "execution") {
+      return <StatesStrip seen={seenStates(payment)} states={[S("REJECTED")]}
+        note="set on transmission of the RJCT; nothing is posted" />;
+    }
+  }
   const entry = STAGE_STATES[stageKey];
   const def = entry?.[payment?.direction] || entry?.both;
   if (!def) return null;
