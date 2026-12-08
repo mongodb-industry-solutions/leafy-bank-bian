@@ -744,16 +744,20 @@ def investigate(agent: Any, db: Any, case_id: str, payment_id: str) -> Optional[
             return case.get("agent")
         snap = _snapshot(db, payment_id)
         cases.record_risk(db, case_id, snap["risk"])
-        cases.set_agent_fields(db, case_id, {"startedAt": _now().isoformat(),
-                                             "finishedAt": None, "proposedAction": None})
+        # A crashed run resumes from its checkpoint; its proposal (possibly already approved)
+        # must survive, since `execute` reads it from the case.
+        resuming = is_interrupted_mid_run(agent, case_id)
+        fields = {"startedAt": _now().isoformat(), "finishedAt": None}
+        if not resuming:
+            fields["proposedAction"] = None
+        cases.set_agent_fields(db, case_id, fields)
         risk = snap["risk"] or {}
         user_msg = (f"{payment_id} is {snap['status']} (case {case_id}). Computed: phase "
                     f"{risk.get('phase')}, risk {risk.get('riskLevel')}, blocker "
                     f"{risk.get('blockerType')}, {risk.get('minutesToExternal')} min to the "
                     "external cut-off. Investigate and act.")
-        # Continue a crashed run from its checkpoint instead of stacking a new user message
-        # on top of unanswered tool calls.
-        run_input = None if is_interrupted_mid_run(agent, case_id) else {
+        # Resuming avoids stacking a new user message on top of unanswered tool calls.
+        run_input = None if resuming else {
             "messages": [HumanMessage(user_msg)], "case_id": case_id,
             "payment_id": payment_id, "reinvestigated": False, "nudged": False, "decision": None,
             "verification": None, "execute_error": None}

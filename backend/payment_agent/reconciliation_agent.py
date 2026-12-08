@@ -679,14 +679,18 @@ def investigate(agent: Any, db: Any, exception_id: str, payment_id: str) -> Opti
     exc = _exception(db, exception_id)
     if exc.get("status") != "OPEN":
         return exc.get("agent")
-    set_agent_fields(db, exception_id, {"startedAt": _now().isoformat(), "nextCheckAt": None,
-                                        "proposedAction": None})
+    # A crashed run resumes from its checkpoint; its proposal (possibly already approved) must
+    # survive, since `execute` reads it from the exception.
+    resuming = is_interrupted_mid_run(agent, exception_id)
+    fields = {"startedAt": _now().isoformat(), "nextCheckAt": None}
+    if not resuming:
+        fields["proposedAction"] = None
+    set_agent_fields(db, exception_id, fields)
     user_msg = (f"{exc.get('category')} on {payment_id} (exception {exception_id}). "
                 f"Detail: {json.dumps(exc.get('detail'), default=str)}. Investigate and act.")
     try:
-        # Continue a crashed run from its checkpoint instead of stacking a new user message
-        # on top of unanswered tool calls.
-        run_input = None if is_interrupted_mid_run(agent, exception_id) else {
+        # Resuming avoids stacking a new user message on top of unanswered tool calls.
+        run_input = None if resuming else {
             "messages": [HumanMessage(user_msg)], "exception_id": exception_id,
             "payment_id": payment_id, "reinvestigated": False}
         agent.invoke(run_input, config=_config(exception_id))
