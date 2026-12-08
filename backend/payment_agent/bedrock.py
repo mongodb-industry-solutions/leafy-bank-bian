@@ -33,8 +33,10 @@ def bedrock_model():
     model_id = os.getenv("BEDROCK_MODEL_ID", DEFAULT_MODEL_ID)
     region = os.getenv("AWS_REGION", DEFAULT_REGION)
     logger.info("Bedrock chat model: %s in %s", model_id, region)
-    # Application inference profile ARNs don't encode the provider, so langchain-aws can't infer it.
-    provider = {"provider": "anthropic"} if model_id.startswith("arn:") else {}
+    # Application inference profile ARNs don't encode the provider, so langchain-aws can't infer
+    # it. Defaults to anthropic; set BEDROCK_PROVIDER when overriding with another vendor's ARN.
+    provider = ({"provider": os.getenv("BEDROCK_PROVIDER", "anthropic")}
+                if model_id.startswith("arn:") else {})
     return ChatBedrockConverse(
         model=model_id,
         region_name=region,

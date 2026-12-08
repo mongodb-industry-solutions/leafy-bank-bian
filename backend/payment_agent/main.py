@@ -112,7 +112,14 @@ def reconciliation_investigate(req: InvestigateRequest) -> dict:
     if RECON_AGENT is None or _DB is None:
         logger.warning("/reconciliation/investigate called but agent not ready — no-op.")
         return {"exceptionId": req.exceptionId, "agent": None}
-    agent_block = investigate(RECON_AGENT, _DB, req.exceptionId, req.paymentId)
+    # An unclaimed run on a thread another invocation is executing would look "crashed" and
+    # be resumed concurrently, so take the same in-process claim as the worker.
+    if not reconciliation_worker._claim(req.exceptionId):
+        raise HTTPException(status_code=409, detail="Investigation already running for this exception.")
+    try:
+        agent_block = investigate(RECON_AGENT, _DB, req.exceptionId, req.paymentId)
+    finally:
+        reconciliation_worker._release(req.exceptionId)
     return {"exceptionId": req.exceptionId, "agent": agent_block}
 
 
