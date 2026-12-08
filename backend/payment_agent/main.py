@@ -112,7 +112,14 @@ def reconciliation_investigate(req: InvestigateRequest) -> dict:
     if RECON_AGENT is None or _DB is None:
         logger.warning("/reconciliation/investigate called but agent not ready — no-op.")
         return {"exceptionId": req.exceptionId, "agent": None}
-    agent_block = investigate(RECON_AGENT, _DB, req.exceptionId, req.paymentId)
+    # An unclaimed run on a thread another invocation is executing would look "crashed" and
+    # be resumed concurrently, so take the same in-process claim as the worker.
+    if not reconciliation_worker._claim(req.exceptionId):
+        raise HTTPException(status_code=409, detail="Investigation already running for this exception.")
+    try:
+        agent_block = investigate(RECON_AGENT, _DB, req.exceptionId, req.paymentId)
+    finally:
+        reconciliation_worker._release(req.exceptionId)
     return {"exceptionId": req.exceptionId, "agent": agent_block}
 
 
@@ -193,14 +200,20 @@ def approve_investigation(exception_id: str, req: ApproveRequest) -> dict:
     """
     if RECON_AGENT is None or _DB is None:
         raise HTTPException(status_code=503, detail="Reconciliation agent not ready.")
-    if not is_awaiting_approval(RECON_AGENT, exception_id):
-        raise HTTPException(status_code=409,
-                            detail=f"No agent proposal is awaiting approval on {exception_id}.")
+    if not reconciliation_worker._claim(exception_id):
+        raise HTTPException(status_code=409, detail="A run is already in progress for this exception.")
     try:
-        agent_block = resume(RECON_AGENT, _DB, exception_id, req.decision, req.note, req.by)
-    except Exception:  # noqa: BLE001
-        logger.warning("approve resume failed for %s", exception_id, exc_info=True)
-        raise HTTPException(status_code=502, detail="Resuming the agent failed; the proposal is still paused.")
+        if not is_awaiting_approval(RECON_AGENT, exception_id):
+            raise HTTPException(status_code=409,
+                                detail=f"No agent proposal is awaiting approval on {exception_id}.")
+        try:
+            agent_block = resume(RECON_AGENT, _DB, exception_id, req.decision, req.note, req.by)
+        except Exception:  # noqa: BLE001
+            logger.warning("approve resume failed for %s", exception_id, exc_info=True)
+            raise HTTPException(status_code=502,
+                                detail="Resuming the agent failed; the proposal is still paused.")
+    finally:
+        reconciliation_worker._release(exception_id)
     return {"exceptionId": exception_id, "decision": req.decision, "agent": agent_block}
 
 
