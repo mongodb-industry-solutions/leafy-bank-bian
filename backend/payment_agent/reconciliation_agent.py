@@ -620,6 +620,19 @@ def is_awaiting_approval(agent: Any, exception_id: str) -> bool:
         return False
 
 
+def is_interrupted_mid_run(agent: Any, thread_id: str) -> bool:
+    """True when a crashed run left pending nodes in the checkpoint (not an approval pause).
+
+    Such a thread can end on an AI message whose `tool_use` blocks have no `tool_result` yet.
+    Invoking it with a new HumanMessage appends that message after the orphaned `tool_use`,
+    and Bedrock rejects the history with "tool_use ids were found without tool_result"."""
+    try:
+        state = agent.get_state(_config(thread_id))
+        return bool(state.next) and not any(task.interrupts for task in state.tasks)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 # A failed run (expired AWS SSO token, Bedrock throttling) is retried by the worker's sweep
 # this long after the failure, up to MAX_ERROR_ATTEMPTS times; the manual trigger always works.
 ERROR_RETRY_AFTER_SECONDS = 60
@@ -671,9 +684,12 @@ def investigate(agent: Any, db: Any, exception_id: str, payment_id: str) -> Opti
     user_msg = (f"{exc.get('category')} on {payment_id} (exception {exception_id}). "
                 f"Detail: {json.dumps(exc.get('detail'), default=str)}. Investigate and act.")
     try:
-        agent.invoke({"messages": [HumanMessage(user_msg)], "exception_id": exception_id,
-                      "payment_id": payment_id, "reinvestigated": False},
-                     config=_config(exception_id))
+        # Continue a crashed run from its checkpoint instead of stacking a new user message
+        # on top of unanswered tool calls.
+        run_input = None if is_interrupted_mid_run(agent, exception_id) else {
+            "messages": [HumanMessage(user_msg)], "exception_id": exception_id,
+            "payment_id": payment_id, "reinvestigated": False}
+        agent.invoke(run_input, config=_config(exception_id))
     except Exception as e:  # noqa: BLE001 — never propagate to the worker.
         logger.warning("reconciliation agent invoke failed for %s — exception unchanged.",
                        exception_id, exc_info=True)

@@ -56,7 +56,7 @@ import transactions_client
 # Shared with the Reconciliation Agent (approved Q7): the step timeline, the interrupt-based
 # pause check, the thread reader and the tag-leak cleaner are thread-generic.
 from reconciliation_agent import (  # noqa: F401 — re-exported for the C3 routes
-    _clean_text, is_awaiting_approval, messages_to_steps, thread_messages)
+    _clean_text, is_awaiting_approval, is_interrupted_mid_run, messages_to_steps, thread_messages)
 
 logger = logging.getLogger(__name__)
 
@@ -751,10 +751,13 @@ def investigate(agent: Any, db: Any, case_id: str, payment_id: str) -> Optional[
                     f"{risk.get('phase')}, risk {risk.get('riskLevel')}, blocker "
                     f"{risk.get('blockerType')}, {risk.get('minutesToExternal')} min to the "
                     "external cut-off. Investigate and act.")
-        agent.invoke({"messages": [HumanMessage(user_msg)], "case_id": case_id,
-                      "payment_id": payment_id, "reinvestigated": False, "nudged": False, "decision": None,
-                      "verification": None, "execute_error": None},
-                     config=_config(case_id))
+        # Continue a crashed run from its checkpoint instead of stacking a new user message
+        # on top of unanswered tool calls.
+        run_input = None if is_interrupted_mid_run(agent, case_id) else {
+            "messages": [HumanMessage(user_msg)], "case_id": case_id,
+            "payment_id": payment_id, "reinvestigated": False, "nudged": False, "decision": None,
+            "verification": None, "execute_error": None}
+        agent.invoke(run_input, config=_config(case_id))
     except Exception as e:  # noqa: BLE001 — never propagate to the worker.
         logger.warning("cutoff agent invoke failed for %s — case unchanged.", case_id,
                        exc_info=True)
