@@ -73,6 +73,12 @@ PACS002 = "pacs.002"
 SENT = "SENT"
 RECEIVED = "RECEIVED"
 
+# `paymentExecutions.leg`: which of a payment's messages this record is. PRIMARY is the
+# payment's own pacs.008; the cover message (step 3) is a further leg. Records written before
+# `leg` existed carry none and read as PRIMARY.
+PRIMARY_LEG = "PRIMARY"
+COVER_LEG = "COVER"
+
 # `paymentExecutions.status` — the *internal* normalised status. Her L255-258 asks for both
 # this and the rail's own status, which is why `railStatus{}` is a separate block.
 SUBMITTED = "SUBMITTED"
@@ -109,13 +115,15 @@ def status_report_execution(
         "paymentExecutionId": derive_ref("PE", oid),
         "paymentId": payment.get("paymentId"),
         "attempt": attempt,
+        "leg": PRIMARY_LEG,
+        "uetr": payment.get("uetr"),
         "rail": payment.get("rail"),
         "amount": payment.get("amount"),
         "currency": payment.get("currency"),
         "messageType": PACS002,
         "direction": direction,
-        "messageStandard": STATUS_MESSAGE_STANDARD,
-        "messageFormat": STATUS_MESSAGE_FORMAT,
+        "messageStandard": MESSAGE_STANDARDS[PACS002],
+        "messageFormat": MESSAGE_FORMATS[PACS002],
         "message": message,
         "originalPaymentExecutionId": (original_execution or {}).get("paymentExecutionId"),
         "originalMessageRef": original_message_ref,
@@ -139,12 +147,18 @@ def payment_execution(
     attempt: int = 1,
     now: datetime,
     oid: Optional[ObjectId] = None,
+    leg: str = PRIMARY_LEG,
+    message_type: str = PACS008,
 ) -> dict:
     """One execution **attempt** against a rail, with the message that was sent.
 
     Her L854-862: one document per attempt, and *"this is where the canonical payment is
     transformed into a rail-specific message"* — so the message travels on the artifact that
     records the attempt, not on the payment.
+
+    `leg` is PRIMARY for the payment's own message; a cover message is a further leg of the
+    same attempt. `uetr` is copied up from the payment so a record can be found by it without
+    opening the ISO message.
 
     `status` starts at `SUBMITTED` because that is true at insert: the message has been
     handed to the rail and no answer has arrived. `acknowledge()` moves it.
@@ -156,6 +170,8 @@ def payment_execution(
         "paymentExecutionId": derive_ref("PE", oid),
         "paymentId": payment.get("paymentId"),
         "attempt": attempt,
+        "leg": leg,
+        "uetr": payment.get("uetr"),
         # --- what was executed, and how -------------------------------------
         "rail": payment.get("rail"),
         "clearingNetwork": getattr(strategy, "network", None),
@@ -164,10 +180,10 @@ def payment_execution(
         "amount": payment.get("amount"),
         "currency": payment.get("currency"),
         # --- the message, as sent -------------------------------------------
-        "messageType": PACS008,
+        "messageType": message_type,
         "direction": SENT,
-        "messageStandard": pacs008.MESSAGE_STANDARD,
-        "messageFormat": pacs008.MESSAGE_FORMAT,
+        "messageStandard": MESSAGE_STANDARDS[message_type],
+        "messageFormat": MESSAGE_FORMATS[message_type],
         "message": message,
         # --- the decisions this attempt rests on -----------------------------
         "paymentMessageId": payment_message_id,
@@ -261,6 +277,11 @@ def payment_message(
 # No serialised body is built (the rail is simulated) — this identifies the message type.
 STATUS_MESSAGE_STANDARD = "ISO20022"
 STATUS_MESSAGE_FORMAT = "pacs.002.001.08"
+
+# `messageStandard` / `messageFormat` per `messageType`, so an execution record names the message
+# it carries instead of assuming pacs.008. A new message type (pacs.009 at step 3) adds a row.
+MESSAGE_STANDARDS = {PACS008: pacs008.MESSAGE_STANDARD, PACS002: STATUS_MESSAGE_STANDARD}
+MESSAGE_FORMATS = {PACS008: pacs008.MESSAGE_FORMAT, PACS002: STATUS_MESSAGE_FORMAT}
 
 
 def status_message(

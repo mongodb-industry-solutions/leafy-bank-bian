@@ -156,7 +156,8 @@ export function buildLifecycleStages(payment, trace) {
   // Stage 7 — settlement event and position (doc 21 step 8).
   const se = trace?.settlementEvent ?? null;
   const positions = payment?.settlementPositions ?? [];
-  const position = positions.length ? positions[0] : null;
+  // The API lists the PRIMARY position first; a record without `leg` predates it and is PRIMARY.
+  const position = positions.find((p) => !p.leg || p.leg === "PRIMARY") ?? null;
   const clearing = payment?.clearing ?? {};
 
   const reached = (...states) => events.some((e) => states.includes(e.state));

@@ -27,13 +27,19 @@ def _matches(doc: dict, query: dict) -> bool:
                 break
             have = have[part]
         if missing:
-            # MongoDB: a missing field matches `$ne` (it is not equal to anything), and
-            # nothing else here.
+            # MongoDB: a missing field matches `$ne`, `$nin` and an `$in` that lists None (it is
+            # not equal to anything / equals null), and nothing else here.
             if isinstance(want, dict) and set(want) == {"$ne"} and want["$ne"] is not None:
+                continue
+            if isinstance(want, dict) and set(want) == {"$nin"} and None not in want["$nin"]:
+                continue
+            if isinstance(want, dict) and set(want) == {"$in"} and None in want["$in"]:
                 continue
             return False
         if isinstance(want, dict):
             if "$in" in want and have not in want["$in"]:
+                return False
+            if "$nin" in want and have in want["$nin"]:
                 return False
             if "$ne" in want and have == want["$ne"]:
                 return False

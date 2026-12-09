@@ -22,6 +22,7 @@ from contexts.payment_order_initiation.domain import lifecycle, lifecycle_histor
 from contexts.payment_rail.domain import execution_documents, gpi, pacs008
 from database.connection import MongoDBConnection
 from process.exceptions import READ_PROJECTION as _EXCEPTION_PROJECTION
+from shared import settlement_legs as leg_codes
 
 # A payment needing attention is one that stopped somewhere it will never leave. The set is
 # taken from the state machine rather than restated, so a new terminal state cannot silently
@@ -240,7 +241,9 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
         .sort("attempt", 1)
     )
     payment["executions"] = [
-        _with_xml(e) for e in all_executions if e.get("messageType") != execution_documents.PACS002
+        _with_xml(e) for e in all_executions
+        if e.get("messageType") != execution_documents.PACS002
+        and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
     payment["statusReports"] = [
         _with_xml(e) for e in all_executions if e.get("messageType") == execution_documents.PACS002
@@ -250,12 +253,15 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
         .find({"paymentId": payment_id}, {"_id": 0})
         .sort("createdAt", 1)
     )
-    # Stage 7's settlementPositions — one doc per settlement run (doc 21 R12, step 6).
-    # Empty list for internal transfers (no settlement run) and pre-stage-7 payments.
-    payment["settlementPositions"] = list(
+    # Stage 7's settlementPositions: the PRIMARY position first, then COVER and RETURN legs, so
+    # a reader that takes the first one gets the payment's own. Empty list for internal
+    # transfers (no settlement run) and pre-stage-7 payments.
+    leg_order = {leg_codes.PRIMARY: 0, leg_codes.COVER: 1, leg_codes.RETURN: 2}
+    payment["settlementPositions"] = sorted(
         connection.get_collection(db_name, "settlementPositions")
         .find({"paymentId": payment_id}, {"_id": 0})
-        .sort("createdAt", 1)
+        .sort("createdAt", 1),
+        key=lambda p: leg_order.get(p.get("leg") or leg_codes.PRIMARY, 3),
     )
     # Stage 4's routingSnapshots — the immutable execution-strategy decision (doc 18 R7).
     # One per payment (insert-only, written at the ROUTED transition). Attached here so the

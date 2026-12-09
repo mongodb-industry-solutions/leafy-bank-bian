@@ -479,6 +479,7 @@ def _next_attempt(ctx: PaymentContext) -> int:
     return handle.count_documents({
         "paymentId": ctx.payment_id,
         "messageType": {"$ne": execution_documents.PACS002},
+        "leg": {"$ne": execution_documents.COVER_LEG},
     }) + 1
 
 

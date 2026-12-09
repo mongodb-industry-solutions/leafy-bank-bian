@@ -60,6 +60,7 @@ import os
 from typing import Optional
 
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
 
 from contexts.payment_order_initiation.domain import checks, lifecycle, reject_reasons
 from contexts.payment_rail.application import gpi_tracking
@@ -73,6 +74,7 @@ from process.exceptions import (
 from process import compensation
 from process.payment_context import PaymentContext
 from shared import business_clock
+from shared import settlement_legs as leg_codes
 from shared.refs import derive_ref
 
 logger = logging.getLogger(__name__)
@@ -121,7 +123,7 @@ def _stamp_expected_window(db, payment_id: str, settled_at: datetime) -> None:
     """Record on the settlement position when its statement line is due (DR-7.1 drift).
     Written at the SETTLED flip, the moment the correspondent can book the wire."""
     db["settlementPositions"].update_one(
-        {"paymentId": payment_id, "settlementStatus": "SETTLED"},
+        {"paymentId": payment_id, "settlementStatus": "SETTLED", **leg_codes.PRIMARY_LEG_FILTER},
         {"$set": {"expectedWindow": {
             "from": settled_at,
             "by": settled_at + timedelta(seconds=_STATEMENT_EXPECTED_WITHIN_SECONDS),
@@ -209,7 +211,10 @@ def _simulated_response(payment_id: str, model: str, outcome: str) -> dict:
 
 
 def _write_settlement_position(ctx: PaymentContext, response: dict, model: str) -> str:
-    """R12 / FR-7.4 / FR-7.6 — one `settlementPositions` document per settlement run.
+    """R12 / FR-7.4 / FR-7.6 — the PRIMARY `settlementPositions` document of a payment.
+
+    One per payment: a second run (a retry after DELAYED) rewrites it, see
+    `_store_primary_position`.
 
     Records the **expected** position (per the payment's clearing instruction = the amount
     credited to the clearing account at stage 6, read from the `transactions` doc) and the
@@ -296,12 +301,52 @@ def _write_settlement_position(ctx: PaymentContext, response: dict, model: str) 
         doc["settlementAmount"] = settlement_amount
         doc["settlementCurrency"] = settlement_currency
 
-    c.db["settlementPositions"].insert_one(doc)
-    logger.info(
-        "settlementPositions %s created for paymentId=%s (model=%s, outcome=%s)",
-        position_id, ctx.payment_id, model, outcome,
+    return _store_primary_position(c.db["settlementPositions"], doc, model, outcome)
+
+
+# Fields a retry rewrites. Identity (`_id`, `settlementPositionId`, `createdAt`) is kept, and so
+# is everything later flows add to the position (`expectedWindow`, `actualAmount`,
+# `sourceMessageRef`, `journalEntryId`, `adjustmentPending`).
+_POSITION_IDENTITY = ("_id", "settlementPositionId", "createdAt", "leg", "runCount")
+
+
+def _store_primary_position(positions, doc: dict, model: str, outcome: str) -> str:
+    """Insert the PRIMARY position, or rewrite it when this payment settles again.
+
+    `(paymentId, leg)` is unique, so a retry (RETRY_SETTLEMENT after DELAYED, or an operator
+    `settle_payment`) cannot add a second row. It replaces the outcome on the first and counts
+    the run; the delay itself stays on the payment's `settlement_delayed` check and exception.
+    """
+    doc = {**doc, "leg": leg_codes.PRIMARY, "runCount": 1}
+    existing = positions.find_one({"paymentId": doc["paymentId"], **leg_codes.PRIMARY_LEG_FILTER})
+    if existing is None:
+        try:
+            positions.insert_one(doc)
+        except DuplicateKeyError:
+            existing = positions.find_one(
+                {"paymentId": doc["paymentId"], **leg_codes.PRIMARY_LEG_FILTER})
+            if existing is None:  # pragma: no cover - the index fired for another reason
+                raise
+        else:
+            logger.info(
+                "settlementPositions %s created for paymentId=%s (model=%s, outcome=%s)",
+                doc["settlementPositionId"], doc["paymentId"], model, outcome,
+            )
+            return doc["settlementPositionId"]
+
+    rewritten = {k: v for k, v in doc.items() if k not in _POSITION_IDENTITY}
+    positions.update_one(
+        {"_id": existing["_id"]},
+        {"$set": {**rewritten, "leg": leg_codes.PRIMARY,
+                  "runCount": (existing.get("runCount") or 1) + 1,
+                  "updatedAt": datetime.now(timezone.utc)}},
     )
-    return position_id
+    logger.info(
+        "settlementPositions %s rewritten for paymentId=%s (model=%s, outcome=%s, run=%s)",
+        existing.get("settlementPositionId"), doc["paymentId"], model, outcome,
+        (existing.get("runCount") or 1) + 1,
+    )
+    return existing.get("settlementPositionId")
 
 
 def _record_check(ctx: PaymentContext, name: str, result: str, detail: str) -> None:

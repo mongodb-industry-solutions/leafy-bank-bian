@@ -50,6 +50,7 @@ from shared.posting_rules import (
     decompose_settlement_adjustment,
 )
 from shared.refs import PREFIX_GROUP, PREFIX_LEDGER_EVENT, derive_ref
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -373,7 +374,7 @@ def process_settlement(
         # Plan A4 D2 — POST_ADJUSTMENT set this on the position so reconciliation waits for
         # the event instead of re-raising the discrepancy; the event now exists.
         connection.get_collection(db_name, "settlementPositions").update_many(
-            {"paymentId": payment_id, "adjustmentPending": True},
+            {"paymentId": payment_id, "adjustmentPending": True, **PRIMARY_LEG_FILTER},
             {"$set": {"adjustmentPending": False}},
         )
 

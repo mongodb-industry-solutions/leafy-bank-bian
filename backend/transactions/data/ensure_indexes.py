@@ -183,6 +183,20 @@ PAYMENT_EXECUTIONS_INDEXES = [
     },
 ]
 
+# `settlementPositions` — one position per payment per leg (PRIMARY, COVER, RETURN). Partial on
+# `paymentId` being a string so a later position with no payment (ACH's net position per
+# window, direction and value date) is outside this key and gets its own index. Legacy rows
+# without `leg` are indexed as null: run `data.backfill_settlement_position_leg` first, or the
+# build fails on the duplicates a DELAYED retry left behind.
+SETTLEMENT_POSITIONS_INDEXES = [
+    {
+        "name": "idx_settlement_position_payment_leg_unique",
+        "keys": [("paymentId", ASCENDING), ("leg", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"paymentId": {"$type": "string"}},
+    },
+]
+
 # `canonicalJsonStorage` — the one collection for both demos. Insert-only on our side:
 # nothing updates a message record, because a re-mapping is a new attempt with a new message.
 #
@@ -428,6 +442,9 @@ def ensure_transactions_indexes(connection: MongoDBConnection, db_name: str) -> 
         ),
         "paymentExecutions": _ensure(
             connection, db_name, "paymentExecutions", PAYMENT_EXECUTIONS_INDEXES
+        ),
+        "settlementPositions": _ensure(
+            connection, db_name, "settlementPositions", SETTLEMENT_POSITIONS_INDEXES
         ),
         "canonicalJsonStorage": _ensure(
             connection, db_name, "canonicalJsonStorage", PAYMENT_MESSAGES_INDEXES

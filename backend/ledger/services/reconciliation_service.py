@@ -28,6 +28,7 @@ from typing import Optional
 
 from database.connection import MongoDBConnection
 from services import payment_events
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 from services.exceptions_service import (
     ACTION_RECHECK,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -201,9 +202,10 @@ def _rail_confirmation(payment: dict, connection: MongoDBConnection, db_name: st
         code = response["statusCode"]
         return code == "ACCP", payment_amount_minors, f"pacs.002 {code}"
     # A pacs.002 status-report record (messageType) is not an attempt; `$ne` keeps pre-R3
-    # attempts, which carry no messageType.
+    # attempts, which carry no messageType. A cover-leg message is not the payment's attempt.
     executions = list(connection.get_collection(db_name, "paymentExecutions")
-                      .find({"paymentId": payment_id, "messageType": {"$ne": "pacs.002"}},
+                      .find({"paymentId": payment_id, "messageType": {"$ne": "pacs.002"},
+                             "leg": {"$ne": "COVER"}},
                             {"_id": 0}).sort("attempt", 1))
     code = ((executions[-1].get("railStatus") or {}).get("code")) if executions else None
     if not code:
@@ -247,7 +249,8 @@ def _compute_rejected(payment: dict, connection: MongoDBConnection,
                                   detail=f"The transmitted pacs.002 says {code}, but the payment is REJECTED."))
     else:
         executions = list(connection.get_collection(db_name, "paymentExecutions").find(
-            {"paymentId": payment_id, "messageType": {"$ne": _PACS002}}, {"_id": 0}
+            {"paymentId": payment_id, "messageType": {"$ne": _PACS002}, "leg": {"$ne": "COVER"}},
+            {"_id": 0}
         ).sort("attempt", 1))
         if not executions:
             legs.append(LegResult(LEG_PAYMENT_RAIL, LEG_NOT_APPLICABLE,
@@ -439,7 +442,7 @@ def compute_reconciliation(
     else:
         pe_coll = connection.get_collection(db_name, "paymentExecutions")
         executions = list(pe_coll.find(
-            {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"}},
+            {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"}, "leg": {"$ne": "COVER"}},
             {"_id": 0}).sort("attempt", 1))
         if not executions:
             legs.append(LegResult(LEG_PAYMENT_RAIL, LEG_PENDING,
@@ -474,7 +477,8 @@ def compute_reconciliation(
     # internal transfer (no settlement run). This leg IS the mirror account (doc 22 B3 / Q58):
     # expected (grossAmount) vs actual (the posted leg).
     sp_coll = connection.get_collection(db_name, "settlementPositions")
-    positions = list(sp_coll.find({"paymentId": payment_id}, {"_id": 0}).sort("createdAt", 1))
+    positions = list(sp_coll.find({"paymentId": payment_id, **PRIMARY_LEG_FILTER}, {"_id": 0})
+                     .sort("createdAt", 1))
     position = positions[-1] if positions else None
 
     if is_internal:

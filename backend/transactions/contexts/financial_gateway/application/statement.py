@@ -40,6 +40,7 @@ from contexts.financial_gateway.domain.inbound_documents import (
 )
 from contexts.payment_orchestration.domain.routing import _CORRESPONDENT_BY_COUNTRY
 from shared.refs import derive_ref
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ def generate_statement(
            or (w["_settledAt"] >= window_from
                and w.get("simulatedStatementOutcome") != camt053.LATE)]
     positions = {p["paymentId"]: p for p in db["settlementPositions"].find(
-        {"paymentId": {"$in": [w["paymentId"] for w in due]}},
+        {"paymentId": {"$in": [w["paymentId"] for w in due]}, **PRIMARY_LEG_FILTER},
     )}
     entries = []
     for w in sorted(due, key=lambda w: w["_settledAt"]):
@@ -254,7 +255,7 @@ def issue_corrected_statement(db, exception_id: str, *,
     if exc.get("status") != "OPEN" or not exc.get("awaitingCorrectedStatement"):
         raise ValueError(f"Exception {exception_id} is not awaiting a corrected statement.")
     position = db["settlementPositions"].find_one(
-        {"paymentId": exc["paymentId"]}, sort=[("createdAt", -1)])
+        {"paymentId": exc["paymentId"], **PRIMARY_LEG_FILTER}, sort=[("createdAt", -1)])
     if position is None:
         raise ValueError(f"Payment {exc['paymentId']} has no settlement position.")
     account_code = position.get("settlementAccountCode") or NOSTRO_USD

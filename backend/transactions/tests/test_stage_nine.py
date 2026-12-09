@@ -532,6 +532,11 @@ def test_resolve_retry_on_delayed_settles_and_auto_resolves(service, db):
     # the retry landed MATCHED → payment SETTLED
     payment_after = joined(db, db["payments"].find_one({"paymentId": payment["paymentId"]}))
     assert payment_after["lifecycle"]["currentState"] == lifecycle.SETTLED
+    # one position, rewritten by the retry: DELAYED then MATCHED is two runs, not two rows
+    [position] = db["settlementPositions"].find({"paymentId": payment["paymentId"]})
+    assert position["leg"] == "PRIMARY"
+    assert position["outcome"] == "MATCHED"
+    assert position["runCount"] == 2
 
 
 def _discrepant_wire(service, db, *, charge_bearer=None, over_debit=True):

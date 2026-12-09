@@ -32,6 +32,7 @@ from services.exceptions_service import (
     SUBJECT_STATEMENT_LINE,
     record_exception,
 )
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,8 @@ def _match_line(positions_coll, account_code: str, currency: str, line: dict) ->
     """The position this line settles, or None. A position already holding an actual amount
     is not re-matched — the first statement that books a payment is the one that counts."""
     position = positions_coll.find_one(
-        {"paymentId": line.get("reference"), "settlementAccountCode": account_code},
+        {"paymentId": line.get("reference"), "settlementAccountCode": account_code,
+         **PRIMARY_LEG_FILTER},
         sort=[("createdAt", -1)],
     )
     if position is None or position.get("actualAmount") is not None:
@@ -100,7 +102,7 @@ def _apply_correction(positions, account_code: str, stmt: dict, line: dict,
     ref = line["correctsEntry"]
     position = positions.find_one(
         {"paymentId": line.get("reference"), "settlementAccountCode": account_code,
-         "sourceMessageRef": ref["paymentMessageId"]},
+         "sourceMessageRef": ref["paymentMessageId"], **PRIMARY_LEG_FILTER},
         sort=[("createdAt", -1)])
     if position is None:
         return False

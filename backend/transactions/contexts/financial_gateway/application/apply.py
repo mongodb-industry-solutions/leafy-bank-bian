@@ -437,8 +437,10 @@ def _write_position(ctx: PaymentContext, now: datetime) -> str:
         "createdAt": now,
         "sourceSystem": "leafy-bank-payments-service",
     }
-    ctx.collections.db["settlementPositions"].insert_one(doc)
-    return position_id
+    # Same store as the outbound writer: one PRIMARY position per payment, keyed (paymentId, leg).
+    return settle._store_primary_position(
+        ctx.collections.db["settlementPositions"], doc, "CORRESPONDENT", settle.MATCHED,
+    )
 
 
 def _incoming_initiator(reason_code: str, payment: dict) -> str:

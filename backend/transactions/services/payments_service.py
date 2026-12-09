@@ -64,6 +64,7 @@ from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycl
 from process.payment_context import PaymentCollections, PaymentContext
 from contexts.payment_orchestration.domain import cutoff_policy
 from shared import business_clock, hold_queues
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -142,10 +143,12 @@ class PaymentsService:
 
     def list_payment_executions(self, payment_id: str) -> list:
         """Every pacs.008 execution attempt for a payment, oldest first — append-only, so the
-        order is the history. pacs.002 status-report records are not attempts and are left out."""
+        order is the history. pacs.002 status-report records and cover-leg messages are not
+        attempts and are left out."""
         return list(
             self.payment_executions.find(
-                {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"}}, {"_id": 0})
+                {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"},
+                 "leg": {"$ne": "COVER"}}, {"_id": 0})
             .sort("attempt", 1)
         )
 
@@ -1543,7 +1546,7 @@ class PaymentsService:
                     "already acted. Nothing was posted."
                 )
             self.db["settlementPositions"].update_many(
-                {"paymentId": payment["paymentId"]},
+                {"paymentId": payment["paymentId"], **PRIMARY_LEG_FILTER},
                 {"$set": {"adjustmentPending": True}},
                 session=session,
             )
@@ -1584,7 +1587,8 @@ class PaymentsService:
         waiting = list(self.db["settlementPositions"].find(
             {"settlementAccountCode": ((stmt or {}).get("statement") or {}).get("accountCode"),
              "actualAmount": None,
-             "expectedAmount": {"$gte": amount - 0.005, "$lte": amount + 0.005}},
+             "expectedAmount": {"$gte": amount - 0.005, "$lte": amount + 0.005},
+             **PRIMARY_LEG_FILTER},
             {"_id": 0, "paymentId": 1}))
         for pos in waiting:
             lifecycle = (self.payments.find_one(

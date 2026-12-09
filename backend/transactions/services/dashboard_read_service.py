@@ -15,6 +15,7 @@ from typing import Optional
 from contexts.payment_order_initiation.domain import lifecycle, lifecycle_history
 from database.connection import MongoDBConnection
 from services import workflow_read_service
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 # window -> (length, bucket unit, bucket size)
 WINDOWS = {
@@ -202,7 +203,7 @@ def _settlement(connection, db_name: str, match: dict) -> list[dict]:
     """Settlement positions per settlement model (correspondent, central bank, vostro)."""
     coll = connection.get_collection(db_name, "settlementPositions")
     rows = coll.aggregate([
-        {"$match": match},
+        {"$match": {**match, **PRIMARY_LEG_FILTER}},
         {"$group": {
             "_id": {"$ifNull": ["$modelLabel", "$model"]},
             "positions": {"$sum": 1},
