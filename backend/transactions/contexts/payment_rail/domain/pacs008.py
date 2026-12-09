@@ -41,6 +41,7 @@ from __future__ import annotations
 from typing import Optional
 
 from contexts.payment_order_initiation.domain import bank_identity
+from shared import settlement_method as settlement_method_codes
 
 MESSAGE_FORMAT = "pacs.008.001.08"
 MESSAGE_STANDARD = "ISO20022"
@@ -75,8 +76,10 @@ _NB_OF_TXS = "1"
 # decision, never stored on the payment — see `settlement_method()` and Q40.
 SETTLEMENT_CLEARING = "CLRG"
 # Settled through the instructed agent's books: the serial method through a correspondent.
-# Not the cover method, which is a separate code (COVE) added with the cover payment.
 SETTLEMENT_INSTRUCTED_AGENT = "INDA"
+# The cover method: this pacs.008 carries only the customer instruction and goes direct to the
+# beneficiary bank; the funds travel on a separate pacs.009 COV (see `pacs009`).
+SETTLEMENT_COVER = "COVE"
 
 # ISO's UETR is a bare UUIDv4 and is now minted and stored that way. Payments created before
 # 2026-11-10 carried a `UETR-` prefix (see `backend/data/migrate_uetr_to_uuid4.py`); stripping
@@ -203,7 +206,9 @@ def build(payment: dict, *, settlement_mtd: Optional[str] = None,
     # instruct and the one whose books we settle across (INDA). A snapshot without `route`
     # (pre-routeVersion 1), or a route with no such hop (non-USD), keeps the old behaviour.
     sender_hop = sender_correspondent(snap)
+    cover = snap.get("settlementMethod") == settlement_method_codes.COVER
     resolved_settlement_mtd = settlement_mtd or (
+        SETTLEMENT_COVER if cover else
         SETTLEMENT_INSTRUCTED_AGENT if sender_hop else settlement_method(
             clearing_network=snap.get("clearingNetwork"),
             via_correspondent=bool(
@@ -283,7 +288,7 @@ def build(payment: dict, *, settlement_mtd: Optional[str] = None,
         # NOT the beneficiary's own bank, so this element appears exactly when a hop
         # genuinely happens (orchestrate.py, R26). Read from the payment doc, not the
         # snapshot — see the build() docstring: the snapshot cannot decide the hop.
-        "IntrmyAgt1": _agent(correspondent.get("intermediaryBic")),
+        "IntrmyAgt1": None if cover else _agent(correspondent.get("intermediaryBic")),
         "CdtrAgt": _agent(
             cdtr_agt.get("bic"), cdtr_agt.get("bankName"),
             cdtr_agt.get("clearingSystemMemberId"), cdtr_agt.get("clearingSystemCode"),
@@ -372,10 +377,15 @@ def to_xml(message: dict, *, indent: bool = True) -> str:
     here proves schema conformance — see `test_the_pacs008_matches_the_iso20022_format_spec`
     for exactly what is and is not checked.
     """
+    return _serialise(message, MESSAGE_ROOT, NAMESPACE, indent=indent)
+
+
+def _serialise(message: dict, message_root: str, namespace: str, *, indent: bool = True) -> str:
+    """The shared walk: `Document/<message_root>` in `namespace`. pacs.009 reuses it."""
     from xml.etree import ElementTree as ET
 
-    root = ET.Element(ROOT, {"xmlns": NAMESPACE})
-    _append(root, MESSAGE_ROOT, body(message))
+    root = ET.Element(ROOT, {"xmlns": namespace})
+    _append(root, message_root, ((message or {}).get(ROOT) or {}).get(message_root) or message or {})
     if indent:
         ET.indent(root, space="  ")
     return ET.tostring(root, encoding="unicode", xml_declaration=True)
@@ -449,8 +459,13 @@ def elements(message: dict) -> list:
     Feeds `canonicalJsonStorage.transformationAudit[]` and the UI's ISO VIEW, so the demo can say
     which elements were produced without the reader parsing the message.
     """
+    return _elements_of(body(message))
+
+
+def _elements_of(message_body: dict) -> list:
+    """`elements` for an already-unwrapped message body. pacs.009 reuses it."""
     out = []
-    for group, children in body(message).items():
+    for group, children in message_body.items():
         # `CdtTrfTxInf` is a list (1..n); everything else is an object.
         for child in (children if isinstance(children, list) else [children]):
             for name, value in (child or {}).items():

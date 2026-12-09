@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from contexts.payment_order_initiation.domain import bank_identity
+from shared import settlement_method as settlement_method_codes
 
 # --- the enums we may emit ----------------------------------------------------
 # Sourced from the spec, never hand-rolled (defect 2026-04-28). `wireDetails.network`:
@@ -89,11 +90,24 @@ _CORRESPONDENT_BY_COUNTRY = {
 # same seed parity test through `route_bics()`.
 _SENDER_CORRESPONDENT_BY_CURRENCY = {"USD": "CHASUS33"}
 
-# `routingSnapshots.route[].role`. COVER_INTERMEDIARY is reserved for the pacs.009 COV leg.
+# `routingSnapshots.route[].role`. COVER_INTERMEDIARY is a bank on the pacs.009 COV leg's chain.
+# A COVER wire's route holds those hops instead of SENDER_CORRESPONDENT / INTERMEDIARY, because
+# the correspondents carry the funds, not the pacs.008 (which goes direct to the beneficiary bank).
 DEBTOR_AGENT = "DEBTOR_AGENT"
 SENDER_CORRESPONDENT = "SENDER_CORRESPONDENT"
 INTERMEDIARY = "INTERMEDIARY"
+COVER_INTERMEDIARY = "COVER_INTERMEDIARY"
 CREDITOR_AGENT = "CREDITOR_AGENT"
+
+# A domestic wire has no correspondent chain, so a domestic COVER funds through our own
+# currency correspondent (`_SENDER_CORRESPONDENT_BY_CURRENCY`). ⚠️ SIMULATED, a demo convention
+# and not a Fedwire/CHIPS rule; the key names it in the hop and the rationale.
+DOMESTIC_COVER_KEY = "DOMESTIC_COVER"
+
+
+class CoverUnavailable(ValueError):
+    """A COVER wire has no funding chain to carry the pacs.009. The caller refuses the payment:
+    silently sending it SERIAL would not be what the customer asked for."""
 
 
 @dataclass(frozen=True)
@@ -130,6 +144,7 @@ class ExecutionStrategy:
     # reconstructed strategy carries no route.
     route: tuple = ()
     sender_correspondent_bic: Optional[str] = None
+    settlement_method: str = settlement_method_codes.SERIAL
 
 
 def decide(
@@ -144,8 +159,10 @@ def decide(
     requested_execution_date: Optional[date],
     now: date,
     now_hour_et: int,
+    settlement_method: str = settlement_method_codes.SERIAL,
 ) -> ExecutionStrategy:
-    """Pick the execution strategy. Total: every rail returns something.
+    """Pick the execution strategy. Total: every rail returns something, except a COVER wire
+    with no funding chain, which raises `CoverUnavailable`.
 
     `now_hour_et` is passed in rather than read from a clock so the cut-off branch is
     testable without freezing time.
@@ -227,6 +244,27 @@ def decide(
             creditor_bic=creditor_bic,
         )
 
+    cover = rail == "WIRE" and settlement_method == settlement_method_codes.COVER
+    if cover:
+        chain = _cover_chain(
+            network=network, currency=currency, creditor_country=creditor_country,
+            creditor_bic=creditor_bic, sender_correspondent_bic=sender_correspondent_bic,
+            correspondent_bic=correspondent_bic,
+        )
+        if not chain:
+            raise CoverUnavailable(
+                "Cover settlement needs a correspondent to carry the pacs.009, and this "
+                "payment has none: the beneficiary bank "
+                f"{creditor_bic or '(unknown)'} is itself our correspondent for this payment. "
+                "Send it SERIAL."
+            )
+        rationale += (
+            " Settlement method COVER: the pacs.008 goes direct to the beneficiary bank and a "
+            "pacs.009 COV carries the funds through "
+            + ", ".join(bic for bic, _ in chain) + " (SIMULATED cover chain)."
+        )
+        route = _cover_route(chain, creditor_bic=creditor_bic)
+
     cutoff_hour = _CUTOFF_HOUR_ET.get(network) if network else None
     within_cutoff = cutoff_hour is None or now_hour_et < cutoff_hour
 
@@ -244,6 +282,44 @@ def decide(
         rationale=rationale,
         route=route,
         sender_correspondent_bic=sender_correspondent_bic,
+        settlement_method=settlement_method_codes.COVER if cover
+        else settlement_method_codes.SERIAL,
+    )
+
+
+def _cover_chain(*, network, currency, creditor_country, creditor_bic,
+                 sender_correspondent_bic, correspondent_bic) -> list:
+    """The banks that carry a COVER wire's funds, in order, as `(bic, keyed_by)`.
+
+    Cross-border: the same sender and country correspondents a SERIAL wire would pass through.
+    Domestic: our currency correspondent, unless it is the beneficiary bank itself. Empty when
+    no bank sits between us and the beneficiary bank.
+    """
+    creditor = (creditor_bic or "").upper()
+    if network == SWIFT:
+        chain = []
+        if sender_correspondent_bic:
+            chain.append((sender_correspondent_bic, f"CURRENCY:{(currency or '').upper()}"))
+        if correspondent_bic and correspondent_bic.upper() not in {
+            creditor, (sender_correspondent_bic or "").upper()
+        }:
+            chain.append((correspondent_bic, f"COUNTRY:{(creditor_country or '').upper()}"))
+        return chain
+    funding = _SENDER_CORRESPONDENT_BY_CURRENCY.get((currency or "").upper())
+    if funding and funding.upper() != creditor:
+        return [(funding, DOMESTIC_COVER_KEY)]
+    return []
+
+
+def _cover_route(chain: list, *, creditor_bic) -> tuple:
+    """The COVER route: us, the funding chain, the beneficiary bank."""
+    hops = [(DEBTOR_AGENT, bank_identity.OUR_BIC, None)]
+    hops += [(COVER_INTERMEDIARY, bic, keyed_by) for bic, keyed_by in chain]
+    if creditor_bic:
+        hops.append((CREDITOR_AGENT, creditor_bic, None))
+    return tuple(
+        RouteHop(seq=i, role=role, bic=bic, keyed_by=keyed_by)
+        for i, (role, bic, keyed_by) in enumerate(hops, start=1)
     )
 
 
@@ -315,7 +391,8 @@ def correspondent_bics() -> frozenset:
 
 
 def route_bics() -> frozenset:
-    """Every correspondent BIC a route can name — both tables, for the seed parity test."""
+    """Every correspondent BIC a route can name — both tables, for the seed parity test.
+    The domestic cover chain draws on the currency table, so it is covered by the same set."""
     return correspondent_bics() | frozenset(_SENDER_CORRESPONDENT_BY_CURRENCY.values())
 
 

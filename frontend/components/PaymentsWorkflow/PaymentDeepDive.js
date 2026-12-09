@@ -28,7 +28,7 @@ import KeyFacts from "./KeyFacts";
 import {
   PostingChain, FundsFlow, CategoryTable, FxProvenance, CutoffClock, PartyFlow, EnvelopeChips,
   StatePath, IntakeOrder, BianStrip, Card, StageStates, GateCards, DualApprovalCallout, LimitGauge, ResolutionOutcome,
-  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, SettlementOutcomes, PostingDirection,
+  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, CoverSettlement, SettlementOutcomes, PostingDirection,
   InboundResolutionChecks, InboundValidationChecks,
 } from "./StageVisuals";
 import { stageBian, stageCapabilities, stageCopy, stageFacts, stageQueries, stageWrites, settlementDelta } from "./stageContent";
@@ -46,8 +46,6 @@ const FAILED_STATES = new Set([
   "REJECTED", "FAILED", "RETURNED", "REVERSED", "REFUNDED", "CANCELLED",
 ]);
 const SUCCESS_TERMINAL = new Set(["SETTLED", "RECONCILED", "POSTED", "COMPLETED"]);
-// Stages that write SWIFT gpi reports: 5 (rail execution, sent) and 7 (settlement, final).
-const GPI_STAGES = new Set([5, 7]);
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -430,6 +428,10 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
           )}
           {stage.key === "g:Clearing & Settlement" && (
             <>
+              <CoverSettlement
+                payment={payment}
+                position={stage.children?.find((c) => c.key === "settlementConfirm")?.data?.coverPosition}
+              />
               <FundsFlow payment={payment} position={settlementPosition} />
               <SettlementOutcomes position={settlementPosition} direction={payment?.direction} />
             </>
@@ -1143,6 +1145,29 @@ const RJCT_EXAMPLE = {
   },
 };
 
+// One row per produced element of an ISO message, relative to its message root: pacs.008
+// (FIToFICstmrCdtTrf), pacs.009 (FICdtTrf) or pacs.002 (FIToFIPmtStsRpt).
+function isoRowsOf(iso) {
+  const body =
+    iso?.Document?.FIToFICstmrCdtTrf ??
+    iso?.Document?.FICdtTrf ??
+    iso?.Document?.FIToFIPmtStsRpt ??
+    iso;
+  const rows = [];
+  Object.entries(body || {}).forEach(([group, children]) => {
+    (Array.isArray(children) ? children : [children]).forEach((child) => {
+      Object.entries(child || {}).forEach(([name, value]) => {
+        if (value == null) return;
+        rows.push({
+          element: `${group}/${name}`,
+          value: typeof value === "object" ? JSON.stringify(value) : String(value),
+        });
+      });
+    });
+  });
+  return rows;
+}
+
 function RailViews({ data, inbound }) {
   const business = data?.business;
   const iso = data?.iso;
@@ -1185,20 +1210,10 @@ function RailViews({ data, inbound }) {
   // TxInfAndSts}` (pacs002.py MESSAGE_ROOT) — a different message root, same envelope
   // shape. Paths are shown relative to whichever message root is present — repeating the
   // wrapper on every row would be noise.
-  const isoBody =
-    iso?.Document?.FIToFICstmrCdtTrf ?? iso?.Document?.FIToFIPmtStsRpt ?? iso;
-  const isoRows = [];
-  Object.entries(isoBody).forEach(([group, children]) => {
-    (Array.isArray(children) ? children : [children]).forEach((child) => {
-      Object.entries(child || {}).forEach(([name, value]) => {
-        if (value == null) return;
-        isoRows.push({
-          element: `${group}/${name}`,
-          value: typeof value === "object" ? JSON.stringify(value) : String(value),
-        });
-      });
-    });
-  });
+  const isoRows = isoRowsOf(iso);
+  const cover = data?.cover;
+  const coverIso = cover?.execution?.message ?? null;
+  const coverRows = coverIso ? isoRowsOf(coverIso) : [];
 
   return (
     <>
@@ -1255,6 +1270,47 @@ function RailViews({ data, inbound }) {
           schema exists in this workspace. Do not claim conformance in front of an audience
           that would know the difference — claim the mapping, which is what her L565 asks
           for. */}
+      {coverIso && (
+        <Tab name="COVER ISO VIEW">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              pacs.009 COV &rarr; {cover.execution.messageFormat}
+              {cover.message?.mappingVersion ? ` (mapping ${cover.message.mappingVersion})` : ""}
+              {cover.execution.simulated ? " \u00b7 SIMULATED rail" : ""}. Same UETR as the pacs.008;
+              the customer transfer rides in UndrlygCstmrCdtTrf.
+            </Body>
+            <div className={styles.isoRows}>
+              {coverRows.map((row) => (
+                <div key={row.element} className={styles.isoRow}>
+                  <span className={styles.isoElement}>{row.element}</span>
+                  <span className={styles.isoValue}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+            <div className={styles.detailBlockTitle}>Cover message as sent</div>
+            <div className={styles.codeScroll}>
+              <Code language="json" copyButtonAppearance="hover">
+                {JSON.stringify(coverIso, null, 2)}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
+      {cover?.execution?.messageXml && (
+        <Tab name="COVER XML">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              ISO 20022 {cover.execution.messageFormat} COV through the correspondents (SIMULATED).
+              Well-formed and namespaced; not schema-validated.
+            </Body>
+            <div className={styles.codeScroll}>
+              <Code language="xml" copyButtonAppearance="hover">
+                {cover.execution.messageXml}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
       {xml && (
         <Tab name="XML">
           <div className={styles.tabBody}>
@@ -1414,6 +1470,9 @@ function summaryRows(stage, payment) {
       // The rest (message, network, status, attempt, ref, simulated) is in the key facts.
       const e = d?.execution;
       return [
+        ["Settlement method", d?.settlementMethod],
+        ["Cover execution", d?.cover?.execution?.paymentExecutionId],
+        ["Cover message", d?.cover?.execution?.paymentMessageId],
         ["Rail status", d?.railStatus?.code ? `${d.railStatus.code} — ${d.railStatus.reason || ""}` : null],
         ["Network code", d?.clearing?.networkCode],
         ["Settlement date", d?.clearing?.settlementDate],
@@ -1501,6 +1560,8 @@ function summaryRows(stage, payment) {
       const clr = d?.clearing;
       const outcome = pos?.outcome;
       const rows = [
+        ["Settlement method", payment?.settlementMethod],
+        ["Cover settled", d?.coverPosition ? `${d.coverPosition.batchRef} · ${fmtWhen(d.coverPosition.settledAt)}` : null],
         ["Settlement model", pos?.modelLabel],
         // FR-7.1 (Doina Sep 18) — the event is named to read as the external-settlement posting
         // (eventType: SETTLEMENT, distinct from the stage-6 PAYMENT_PRINCIPAL event).
@@ -2647,6 +2708,9 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.status && (
             <StatusPill status={payment.status} />
           )}
+          {payment?.settlementMethod && (
+            <StatusPill family="gray" label={`${payment.settlementMethod === "COVER" ? "Cover" : "Serial"} method`} />
+          )}
           <TrackingPill tracking={payment?.tracking} />
           <LensToggle lens={lens} onChange={setLens} />
         </div>
@@ -2681,11 +2745,9 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               selectedKey={selectedKey}
               onSelect={setSelectedKey}
             />
-            {/* gpi reports are written at stage 5 (sent) and stage 7 (credited / rejected),
-                so the strip lives there; every other stage keeps the header pill only. */}
-            {GPI_STAGES.has((stages.find((s) => s.key === selectedKey) ?? stages[0])?.stage) && (
-              <GpiTracker payment={payment} lens={lens} />
-            )}
+            {/* gpi reports start at stage 5 and the final one lands at stage 7, but the
+                strip shows at every stage: it renders nothing until a report exists. */}
+            <GpiTracker payment={payment} lens={lens} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

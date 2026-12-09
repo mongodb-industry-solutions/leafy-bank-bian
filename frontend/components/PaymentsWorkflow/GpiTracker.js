@@ -7,6 +7,8 @@ import IconButton from "@leafygreen-ui/icon-button";
 import Icon from "@leafygreen-ui/icon";
 import Tooltip from "@leafygreen-ui/tooltip";
 
+import { workflowApi } from "@/lib/api/client";
+
 import styles from "./PaymentsWorkflow.module.css";
 import StatusPill from "./StatusPill";
 import { fmtWhen } from "@/lib/paymentsWorkflow/status";
@@ -166,6 +168,51 @@ function HopChain({ events }) {
   );
 }
 
+// The sending bank's own query: ask the tracker for one UETR and read back the hop reports.
+function TrackerLookup({ uetr }) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState({ loading: false, data: null, error: null });
+
+  const lookup = async () => {
+    setState({ loading: true, data: null, error: null });
+    const { data, error } = await workflowApi(`tracking/${encodeURIComponent(uetr)}`);
+    setState({ loading: false, data, error });
+  };
+
+  const events = state.data ? [...(state.data.events ?? [])].sort((a, b) => a.seq - b.seq) : [];
+
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.disclosure}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <Icon glyph={open ? "ChevronDown" : "ChevronRight"} size={12} />
+        {open ? "Hide tracker lookup" : "Look up this UETR at the tracker"}
+      </button>
+      {open && (
+        <div>
+          <button type="button" className={styles.disclosure} onClick={lookup} disabled={state.loading}>
+            {state.loading ? "Asking the tracker…" : `Query tracker for ${uetr}`}
+          </button>
+          {state.error && <div className={styles.muted}>Tracker lookup failed: {state.error}</div>}
+          {state.data && (
+            <>
+              <div className={styles.gpiNarrative}>
+                Tracker status: {state.data.tracking?.trackingStatus ?? "not tracked"}
+                {state.data.paymentId ? ` · ${state.data.paymentId}` : ""}
+              </div>
+              {events.length > 0 && <HopChain events={events} />}
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function GpiTracker({ payment, lens }) {
   const [showHops, setShowHops] = useState(false);
   if (!payment?.gpiEvents?.length) return null;
@@ -185,6 +232,8 @@ export default function GpiTracker({ payment, lens }) {
       </div>
 
       <HopChain events={events} />
+
+      {payment.direction !== "INBOUND" && events[0].uetr && <TrackerLookup uetr={events[0].uetr} />}
 
       {showTechnical && (
         <>

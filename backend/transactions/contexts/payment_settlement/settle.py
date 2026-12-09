@@ -75,6 +75,7 @@ from process import compensation
 from process.payment_context import PaymentContext
 from shared import business_clock
 from shared import settlement_legs as leg_codes
+from shared import settlement_method as settlement_method_codes
 from shared.refs import derive_ref
 
 logger = logging.getLogger(__name__)
@@ -349,6 +350,66 @@ def _store_primary_position(positions, doc: dict, model: str, outcome: str) -> s
     return existing.get("settlementPositionId")
 
 
+def _settle_cover(ctx: PaymentContext, model: str) -> None:
+    """The COVER position of a COVER wire: the interbank funds, settled before the credit.
+
+    The pacs.009 COV was acknowledged in stage 5; here it settles. It is a memo record: the one
+    `{paymentId}-SETTLEMENT` ledger event still posts when the PRIMARY flips SETTLED, so the cover
+    position adds no GL entry (wire cover plan D3). Written once, insert-if-missing: a retry after
+    DELAYED finds it and leaves it, because the cover already settled and only the credit is late.
+    """
+    positions = ctx.collections.db["settlementPositions"]
+    if positions.find_one({"paymentId": ctx.payment_id, "leg": leg_codes.COVER}) is not None:
+        return
+    cover_execution = ctx.collections.db["paymentExecutions"].find_one(
+        {"paymentId": ctx.payment_id, "leg": leg_codes.COVER}) or {}
+    payment = ctx.payment_doc or {}
+    txn = ctx.collections.db["transactions"].find_one({"paymentId": ctx.payment_id}) or {}
+    oid = ObjectId()
+    position_id = derive_ref("SP", oid)
+    model_info = _SETTLEMENT_MODELS[model]
+    now = datetime.now(timezone.utc)
+    doc = {
+        "_id": oid,
+        "settlementPositionId": position_id,
+        "paymentId": ctx.payment_id,
+        "leg": leg_codes.COVER,
+        "runCount": 1,
+        "rail": ctx.payment_rail,
+        "model": model,
+        "modelLabel": model_info["label"],
+        "clearingAccountCode": _WIRE_CLEARING_CODE,
+        "settlementAccountCode": model_info["settlementAccountCode"],
+        "expectedAmount": txn.get("amount", payment.get("amount", 0)),
+        "expectedCurrency": txn.get("currency", payment.get("currency", "USD")),
+        "actualAmount": txn.get("amount", payment.get("amount", 0)),
+        "actualCurrency": txn.get("currency", payment.get("currency", "USD")),
+        "grossAmount": payment.get("amount", 0),
+        "currency": payment.get("currency", "USD"),
+        "outcome": MATCHED,
+        "settlementStatus": "SETTLED",
+        "batchRef": f"SIM-COV-{uuid.uuid4().hex[:8].upper()}",
+        "statusCode": "ACCC",
+        "coverExecutionId": cover_execution.get("paymentExecutionId"),
+        "coverMessageRef": (cover_execution.get("railStatus") or {}).get("messageRef"),
+        "uetr": payment.get("uetr"),
+        "simulated": True,
+        "createdAt": now,
+        "settledAt": now,
+        "sourceSystem": "leafy-bank-payments-service",
+    }
+    try:
+        positions.insert_one(doc)
+    except DuplicateKeyError:
+        return
+    _record_check(
+        ctx, "cover_settled", checks.PASS,
+        f"pacs.009 COV settled (SIMULATED) — {model_info['label']} "
+        f"({model_info['settlementAccountCode']}), position {position_id}. The cover funds are "
+        "in place before the beneficiary credit is confirmed.",
+    )
+
+
 def _record_check(ctx: PaymentContext, name: str, result: str, detail: str) -> None:
     """Append one check to the payment's checks[] and flush immediately."""
     entry = checks.check(
@@ -495,6 +556,8 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
     # non-matched settlement leaves a stored record for stage-8 reconciliation
     # (otherwise legs 2/3 sit PENDING forever with no signal). FR-7.6 records the FX
     # exchange on the doc when stage 3 levied an FX rate.
+    if settlement_method_codes.of(ctx.payment_doc) == settlement_method_codes.COVER:
+        _settle_cover(ctx, model)
     _write_settlement_position(ctx, response, model)
 
     # --- B4: transition the payment per the outcome ------------------------------

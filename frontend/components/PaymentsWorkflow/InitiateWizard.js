@@ -102,6 +102,18 @@ const REJECTION_LEVERS = [
   { value: "SETTLEMENT:RC01", label: "Intermediary — RC01", description: "Incorrect bank identifier. Posted, then reversed" },
   { value: "SETTLEMENT:RR04", label: "Our compliance — RR04", description: "Compliance hold. Posted, then reversed" },
 ];
+// Wire cover plan D4. SERIAL is one pacs.008 passed bank to bank; COVER sends the pacs.008 direct
+// to the beneficiary bank and the funds on a pacs.009 COV through the correspondents. The
+// backend decides whether a COVER wire has a funding chain: it refuses one with none.
+const SERIAL = "SERIAL";
+const COVER = "COVER";
+const SETTLEMENT_METHODS = [
+  { value: SERIAL, label: "Serial", description: "One pacs.008 passed bank to bank along the route" },
+  { value: COVER, label: "Cover", description: "pacs.008 direct to the beneficiary bank, funds on a pacs.009 COV through the correspondents" },
+];
+// Our USD correspondent. A domestic cover funds through it, so a domestic wire to this bank
+// itself has no funding chain. Mirrors `routing._SENDER_CORRESPONDENT_BY_CURRENCY`.
+const DOMESTIC_COVER_BIC = "CHASUS33";
 const OUR_COUNTRY = "US";
 const isCrossBorder = (form) => (form.beneficiaryCountry || "").toUpperCase() !== OUR_COUNTRY;
 const rejectionLever = (form) => REJECTION_LEVERS.find((o) => o.value === form.simulatedRejection);
@@ -146,6 +158,8 @@ const EMPTY = {
   simulatedStatementOutcome: "CLEAN",
   // wire rejects lever (wire-only; NONE = no simulated rejection)
   simulatedRejection: NO_REJECTION,
+  // wire settlement method (wire-only; SERIAL = today's single pacs.008)
+  settlementMethod: SERIAL,
 };
 
 const isWire = (form) => form.rail === "WIRE";
@@ -223,6 +237,7 @@ function buildPayload(form) {
     // exceptions queue needs the non-happy settlement paths reachable from the wizard.
     payload.simulatedSettlementOutcome = form.simulatedSettlementOutcome;
     payload.simulatedStatementOutcome = form.simulatedStatementOutcome;
+    if (form.settlementMethod === COVER) payload.settlementMethod = COVER;
     if (form.simulatedRejection && form.simulatedRejection !== NO_REJECTION) {
       const [point, reasonCode] = form.simulatedRejection.split(":");
       payload.simulatedRejection = { point, reasonCode };
@@ -267,6 +282,9 @@ function validate(form) {
   if (isWire(form)) {
     if (rejectionLever(form)?.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)) {
       e.simulatedRejection = "A domestic wire cannot be rejected by the receiving bank. Pick another rejection.";
+    }
+    if (form.settlementMethod === COVER && form.bic === DOMESTIC_COVER_BIC && !isCrossBorder(form)) {
+      e.settlementMethod = "A cover payment needs a correspondent between us and the beneficiary bank. JPMorgan Chase is our correspondent for this one, so send it Serial.";
     }
     if (!form.beneficiaryName) e.beneficiaryName = "Required.";
     if (!form.beneficiaryAccountNo) e.beneficiaryAccountNo = "Required.";
@@ -395,6 +413,31 @@ const AUTOFILL_SCENARIOS = [
     path: "Never leaves the bank: same customer, same ledger, settles at once.",
     rail: "INTERNAL", transferType: "OWN_ACCOUNT", amount: "9800.00", priority: "NORMAL", purpose: "Treasury sweep" },
 
+  // Cover wires. Their own menu group: "Any" skips them, like rejected wires. Each sets
+  // `method: COVER`. Cross-border covers fund through JPMorgan Chase (and our country
+  // correspondent when it differs); a domestic cover funds through JPMorgan Chase too, so the
+  // beneficiary bank must not be Chase itself.
+  { group: "Cover", label: "GB · Barclays", title: "International cover wire to the UK",
+    story: "A supplier payment to Northwind Traders in London, sent by the cover method.",
+    path: "Two linked messages with one UETR: the pacs.008 goes direct to Barclays, and a pacs.009 COV carries the funds through JPMorgan Chase. The cover settles before Barclays credits the beneficiary.",
+    rail: "WIRE", bic: "BARCGB22", payee: "Northwind Traders Ltd", address: "12 Cheapside, London",
+    amount: "9600.00", priority: "NORMAL", purpose: "Supplier payment", method: COVER },
+  { group: "Cover", label: "DE · Deutsche Bank", title: "International cover wire to Germany",
+    story: "A freight bill paid to Fabrikam Logistics in Hamburg, sent by the cover method.",
+    path: "Two linked messages with one UETR: the pacs.008 goes direct to Deutsche Bank, and a pacs.009 COV carries the funds through JPMorgan Chase. The cover settles before the credit.",
+    rail: "WIRE", bic: "DEUTDEFF", payee: "Fabrikam Logistics GmbH", address: "Hafenstrasse 8, Hamburg",
+    amount: "4300.00", priority: "NORMAL", purpose: "Freight and handling", method: COVER },
+  { group: "Cover", label: "Citibank · urgent", title: "Urgent US cover wire",
+    story: "An urgent supplier payment to Contoso Manufacturing in Detroit, banking with Citibank, sent by the cover method.",
+    path: "Stays in the US over Fedwire. The pacs.008 goes direct to Citibank and a pacs.009 COV carries the funds through JPMorgan Chase, which is our simulated funding correspondent. The cover settles first.",
+    rail: "WIRE", bic: "CITIUS33", payee: "Contoso Manufacturing Inc", address: "440 Industrial Way, Detroit",
+    amount: "5200.00", priority: "URGENT", purpose: "Supplier payment", method: COVER },
+  { group: "Cover", label: "Citibank · normal", title: "Standard US cover wire",
+    story: "Quarterly rent paid to Wide World Importers in New York, banking with Citibank, sent by the cover method.",
+    path: "Stays in the US over CHIPS. The pacs.008 goes direct to Citibank and a pacs.009 COV carries the funds through JPMorgan Chase (simulated). The cover settles first.",
+    rail: "WIRE", bic: "CITIUS33", payee: "Wide World Importers", address: "350 Fifth Avenue, New York",
+    amount: "2750.00", priority: "NORMAL", purpose: "Quarterly rent", method: COVER },
+
   // Rejected wires. Their own menu group: "Any" skips them, so a clean run never lands on one.
   // Each sets its lever (`rejection` = point:code). RAIL refusals happen at stage 5 before any
   // money moves; SETTLEMENT rejections happen after posting and reverse the principal. AC03 and
@@ -436,11 +479,12 @@ const AUTOFILL_SCENARIOS = [
 // Autopopulate's type picker. Values match the `group` field on AUTOFILL_SCENARIOS.
 // [value, menu label, menu description, short label shown on the button]
 const AUTOFILL_GROUPS = [
-  ["ALL", "Any payment type", "Cycle through every scenario except rejected wires", "Any"],
+  ["ALL", "Any payment type", "Cycle through every scenario except rejected and cover wires", "Any"],
   ["International", "International wire", "SWIFT via our USD correspondent", "International"],
   ["Domestic", "US wire", "Fedwire or CHIPS", "US wire"],
   ["Internal", "Internal transfer", "Book transfer on our own ledger", "Internal"],
   ["Rejected", "Rejected wire", "Refused by the rail, a bank or our compliance", "Rejected"],
+  ["Cover", "Cover wire", "pacs.008 direct plus a pacs.009 COV through the correspondents", "Cover"],
 ];
 
 const pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
@@ -476,7 +520,7 @@ function pickDebtor(accountsByCustomer, amount, fits) {
   return pool.length ? pick(pool) : null;
 }
 
-function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejectionActive }) {
+function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejectionActive, presetMethodActive }) {
   const sameCurrency = (a, b) => (a.currency || "USD") === (b.currency || "USD");
   const creditable = (o) => usable(o, "CREDIT");
   const ownSiblings = ({ customerId, account }) =>
@@ -522,6 +566,10 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
     // A rejection preset sets its own lever; the next plain preset must not inherit it.
     simulatedRejection:
       scenario.rejection ?? (presetRejectionActive ? NO_REJECTION : form.simulatedRejection),
+    // Same rule for the method: a cover preset sets COVER, the next plain preset must not
+    // inherit it, and a carried presenter choice survives.
+    settlementMethod:
+      scenario.method ?? (presetMethodActive ? SERIAL : form.settlementMethod),
   };
 
   if (scenario.rail === "WIRE") {
@@ -533,6 +581,12 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
     return {
       ...next,
       simulatedRejection: leverFits ? next.simulatedRejection : NO_REJECTION,
+      // A carried COVER must still have a funding chain for this preset (see DOMESTIC_COVER_BIC).
+      settlementMethod:
+        next.settlementMethod === COVER && bank.bic === DOMESTIC_COVER_BIC &&
+        bank.country.toUpperCase() === OUR_COUNTRY
+          ? SERIAL
+          : next.settlementMethod,
       beneficiaryName: scenario.payee,
       beneficiaryAddress: scenario.address,
       beneficiaryAccountNo: digits(10),
@@ -552,6 +606,7 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
   return {
     ...next,
     simulatedRejection: NO_REJECTION,
+    settlementMethod: SERIAL,
     creditorAccountId: candidates.length ? pick(candidates).accountId : "",
     transferType: scenario.transferType,
   };
@@ -656,7 +711,7 @@ export default function InitiateWizard({ onInitiated }) {
     let idx = scenarioIdx;
     for (let i = 0; i < n; i++) {
       const candidate = (scenarioIdx + i) % n;
-      if (group === "ALL" ? AUTOFILL_SCENARIOS[candidate].group !== "Rejected" : AUTOFILL_SCENARIOS[candidate].group === group) {
+      if (group === "ALL" ? !["Rejected", "Cover"].includes(AUTOFILL_SCENARIOS[candidate].group) : AUTOFILL_SCENARIOS[candidate].group === group) {
         idx = candidate;
         break;
       }
@@ -664,6 +719,7 @@ export default function InitiateWizard({ onInitiated }) {
     const scenario = AUTOFILL_SCENARIOS[idx];
     setForm((f) => autofill(f, scenario, {
       accountsByCustomer, allAccounts, presetRejectionActive: !!appliedScenario?.rejection,
+      presetMethodActive: !!appliedScenario?.method,
     }));
     setAppliedScenario(scenario);
     setScenarioIdx((idx + 1) % n);
@@ -778,7 +834,8 @@ export default function InitiateWizard({ onInitiated }) {
       ["Priority", form.priority],
       // Stage 7 outcome row — re-enabled for stage 9 (doc 24 §3 step 8).
       ...(isWire(form)
-        ? [["Settlement outcome", form.simulatedSettlementOutcome],
+        ? [["Settlement method", form.settlementMethod === COVER ? "Cover (pacs.008 + pacs.009 COV)" : "Serial (pacs.008)"],
+           ["Settlement outcome", form.simulatedSettlementOutcome],
            ["Correspondent statement", form.simulatedStatementOutcome],
            ["Simulated rejection", rejectionLever(form)?.label || "None"]]
         : []),
@@ -1026,6 +1083,25 @@ export default function InitiateWizard({ onInitiated }) {
                     ))}
                   </Select>
                 </div>
+                {isWire(form) && (
+                  <div style={{ width: 420, maxWidth: "100%" }}>
+                    <Select
+                      label="Settlement method"
+                      description="Serial passes one pacs.008 bank to bank. Cover splits it in two."
+                      value={form.settlementMethod}
+                      onChange={(v) => set("settlementMethod", v)}
+                      allowDeselect={false}
+                      errorMessage={err("settlementMethod")}
+                      state={state("settlementMethod")}
+                    >
+                      {SETTLEMENT_METHODS.map((o) => (
+                        <Option key={o.value} value={o.value} description={o.description}>
+                          {o.label}
+                        </Option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
                 {isWire(form) && (
                   <div style={{ width: 420, maxWidth: "100%" }}>
                     <Select

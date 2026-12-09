@@ -71,6 +71,24 @@ TRACKING_STATUSES = (NOT_TRACKED, SENT, IN_TRANSIT, CREDITED, REJECTED, RETURNED
 HOP_ROLES = (routing.DEBTOR_AGENT, routing.SENDER_CORRESPONDENT, routing.INTERMEDIARY,
              routing.CREDITOR_AGENT)
 
+
+def path_of(route: list, network: Optional[str] = None) -> list:
+    """The hops that handle the pacs.008, in order and numbered 1..n.
+
+    A SERIAL route is all of them. A COVER route also holds COVER_INTERMEDIARY hops, which carry
+    the pacs.009 funds and never see the pacs.008, so they cannot report on it. Dropping them
+    leaves the debtor and creditor agents, renumbered so `reject_at` and the tracker stay
+    contiguous.
+
+    gpi tracks international (SWIFT) wires only. A domestic COVER wire has a route too (its
+    funding chain), so a clearing network other than SWIFT yields no path.
+    """
+    if network not in (None, "SWIFT"):
+        return []
+    kept = [h for h in sorted(route or [], key=lambda h: h["seq"]) if h.get("role") in HOP_ROLES]
+    return [{**h, "seq": i} for i, h in enumerate(kept, start=1)]
+
+
 # Spacing between simulated intermediate confirmations.
 HOP_SPACING_SECONDS = 5
 

@@ -38,7 +38,7 @@ from api_models import (
 from shared import party_authentication_token as party_auth
 from database.connection import MongoDBConnection
 from contexts.payment_order_initiation.domain import lifecycle, reject_reasons
-from contexts.payment_rail.domain import pacs008
+from contexts.payment_rail.domain import pacs008, pacs009
 from encoder.json_encoder import MyJSONEncoder
 from routers.workflow import router as workflow_router
 from services.payments_service import InboundSimulationRejected, PaymentNotFound, PaymentsService
@@ -271,6 +271,7 @@ def _initiate_kwargs(body) -> dict:
         "statement_outcome": body.simulatedStatementOutcome,
         "simulated_rejection": (
             body.simulatedRejection.model_dump() if body.simulatedRejection else None),
+        "settlement_method": body.settlementMethod,
     }
 
 
@@ -838,7 +839,8 @@ def payment_rail_outbound_transaction_retrieve(
             "message": execution.get("message"),
             # Derived, not stored — see `workflow_read_service._with_xml`.
             "messageXml": (
-                pacs008.to_xml(execution["message"]) if execution.get("message") else None
+                (pacs009.to_xml if execution.get("messageType") == "pacs.009" else pacs008.to_xml)(
+                    execution["message"]) if execution.get("message") else None
             ),
             "status": execution.get("status"),
             "railStatus": execution.get("railStatus"),

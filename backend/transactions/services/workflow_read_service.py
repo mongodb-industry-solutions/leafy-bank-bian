@@ -19,7 +19,7 @@ from typing import Optional
 
 from contexts.financial_gateway.domain import pacs002
 from contexts.payment_order_initiation.domain import lifecycle, lifecycle_history
-from contexts.payment_rail.domain import execution_documents, gpi, pacs008
+from contexts.payment_rail.domain import execution_documents, gpi, pacs008, pacs009
 from database.connection import MongoDBConnection
 from process.exceptions import READ_PROJECTION as _EXCEPTION_PROJECTION
 from shared import settlement_legs as leg_codes
@@ -83,6 +83,10 @@ _LIST_PROJECTION = {
     # instead of the misleading single pill Doina flagged.
     "lifecycle.settlementStatus": 1,
     "lifecycle.reconciliationStatus": 1,
+    # The gpi pill on the list row, and the UETR the tracker lookup starts from.
+    "tracking.trackingStatus": 1,
+    "uetr": 1,
+    "settlementMethod": 1,
 }
 
 
@@ -245,6 +249,13 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
         if e.get("messageType") != execution_documents.PACS002
         and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
+    # A COVER wire's pacs.009 COV: the same attempt, its own list so "the last attempt" stays the
+    # customer pacs.008. Empty for a SERIAL wire.
+    payment["coverExecutions"] = [
+        _with_xml(e) for e in all_executions
+        if e.get("messageType") != execution_documents.PACS002
+        and e.get("leg") == leg_codes.COVER
+    ]
     payment["statusReports"] = [
         _with_xml(e) for e in all_executions if e.get("messageType") == execution_documents.PACS002
     ]
@@ -354,8 +365,10 @@ def _with_xml(execution: dict) -> dict:
     """
     message = execution.get("message")
     if message:
-        render = pacs002.to_xml if execution.get("messageType") == execution_documents.PACS002 \
-            else pacs008.to_xml
+        render = {
+            execution_documents.PACS002: pacs002.to_xml,
+            execution_documents.PACS009: pacs009.to_xml,
+        }.get(execution.get("messageType"), pacs008.to_xml)
         execution["messageXml"] = render(message)
     return execution
 

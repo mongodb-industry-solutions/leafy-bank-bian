@@ -171,6 +171,9 @@ _KNOWN_EXTRAS = {
     # initiation; `paymentEvents` (kind GPI) is the source of truth. Moves into the spec
     # with the `/bump-data-model` follow-up.
     "tracking",
+    # Wire cover plan D4: SERIAL | COVER on a WIRE, None on every other rail. The PDF's
+    # `SettlementMethod` canonical field; it joins the spec with the data-model bump (F7).
+    "settlementMethod",
 }
 
 # Written only on a demo-clock (tagged) payment — cutoff plan A1/A2. Asserted on tagged

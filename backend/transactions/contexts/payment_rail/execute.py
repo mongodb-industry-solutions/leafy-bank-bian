@@ -99,9 +99,10 @@ from contexts.payment_order_initiation.application import funds_reservation
 from contexts.payment_order_initiation.domain import checks, lifecycle, reject_reasons
 from contexts.payment_rail import documents
 from contexts.payment_rail.application import gpi_tracking
-from contexts.payment_rail.domain import execution_documents, gpi, pacs008
+from contexts.payment_rail.domain import execution_documents, gpi, pacs008, pacs009
 from contexts.payment_rail.ports.rail import RailAck
 from shared import business_clock
+from shared import settlement_method as settlement_method_codes
 from shared.refs import derive_ref
 from process.payment_context import PaymentContext
 
@@ -415,6 +416,10 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
     _flush(ctx, recorded)
 
+    if settlement_method_codes.of(payment) == settlement_method_codes.COVER:
+        _execute_cover(ctx, record, recorded, payment, snapshot, execution, now)
+        _flush(ctx, recorded)
+
     payment_doc = lifecycle.advance_ctx(
         ctx, lifecycle.IN_PROGRESS,
         actor="payment-rail-service",
@@ -483,6 +488,78 @@ def _next_attempt(ctx: PaymentContext) -> int:
     }) + 1
 
 
+def _execute_cover(ctx: PaymentContext, record, recorded: list, payment: dict,
+                   snapshot: Optional[dict], primary: dict, now: datetime) -> None:
+    """The pacs.009 COV of a COVER wire: message, execution, ack, status message.
+
+    Runs only after the pacs.008 was acknowledged, so a refused pacs.008 never leaves a cover
+    message behind. It is the same attempt as the pacs.008 (`leg` COVER), carries the same UETR,
+    and settles later, in stage 7. `refs.canonicalJsonId` and `ctx.payment_execution_id` stay the
+    pacs.008's: the money move and the `transactions` document key off the customer message.
+    """
+    strategy = ctx.execution_strategy
+    message_oid, execution_oid = ObjectId(), ObjectId()
+    message_id = derive_ref("PM", message_oid)
+    execution_id = derive_ref("PE", execution_oid)
+
+    cover = pacs009.build(payment, snapshot=snapshot)
+    chain = [h["bic"] for h in pacs009.chain(snapshot)]
+    record(
+        "cover_message_generated", checks.PASS,
+        f"{pacs009.MESSAGE_FORMAT} COV built from the same payment ({len(pacs009.elements(cover))} "
+        f"elements, mapping {pacs009.MAPPING_VERSION}), UETR shared with the pacs.008, "
+        f"through {' > '.join(chain) or 'no intermediary'} (SIMULATED cover chain).",
+    )
+    _insert(
+        ctx, "payment_messages", execution_documents.PAYMENT_MESSAGES,
+        execution_documents.payment_message(
+            payment=payment, message=cover, payment_execution_id=execution_id,
+            settlement_mtd=pacs009.SETTLEMENT_INSTRUCTED_AGENT, now=now, oid=message_oid,
+            message_type=execution_documents.PACS009,
+        ),
+    )
+    cover_execution = execution_documents.payment_execution(
+        payment=payment, strategy=strategy, message=cover, payment_message_id=message_id,
+        attempt=primary["attempt"], now=now, oid=execution_oid,
+        leg=execution_documents.COVER_LEG, message_type=execution_documents.PACS009,
+    )
+    _insert(ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS, cover_execution)
+    ctx.collections.payments.update_one(
+        {"_id": ctx.payment_oid},
+        {"$push": {"refs.paymentExecutionIds": execution_id}},
+    )
+
+    ack = ctx.rail_gateway.submit(
+        cover, network=getattr(strategy, "network", None), payment_id=payment.get("paymentId"),
+    )
+    _acknowledge(ctx, execution_oid, ack, now)
+    _insert(
+        ctx, "payment_messages", execution_documents.PAYMENT_MESSAGES,
+        execution_documents.status_message(
+            payment=payment, execution=cover_execution, ack=ack, now=now,
+        ),
+    )
+    if not ack.accepted:
+        recorded.append(
+            checks.check(
+                STAGE, "cover_submission_acknowledged", checks.FAIL,
+                detail=f"{ack.status_code}: {ack.reason}",
+                actor="payment-rail-service", at=now,
+            )
+        )
+        _flush(ctx, recorded)
+        raise reject_reasons.PaymentRejected(
+            f"Rail rejected the cover message — {ack.status_code}: {ack.reason}",
+            reason_code=gpi.REASON_INVALID_FORMAT,
+            initiator=reject_reasons.NETWORK_OR_INTERMEDIARY,
+        )
+    record(
+        "cover_submission_acknowledged", checks.PASS,
+        f"{ack.status_code} for the pacs.009 COV (SIMULATED) — {cover_execution['paymentExecutionId']}, "
+        f"status message {ack.message_ref}. The cover settles in stage 7, before the beneficiary credit.",
+    )
+
+
 def _acknowledge(ctx: PaymentContext, execution_oid: ObjectId, ack, now: datetime) -> None:
     """The one permitted update on an execution attempt: the rail's answer to it.
 
@@ -542,7 +619,8 @@ def _load_routing_snapshot(ctx: PaymentContext, payment: dict):
 
 def _route(snapshot) -> list:
     """The snapshot's GPI route; [] for a legacy snapshot or none, which is never tracked."""
-    return list((snapshot or {}).get("route") or [])
+    snapshot = snapshot or {}
+    return gpi.path_of(snapshot.get("route"), snapshot.get("clearingNetwork"))
 
 
 def _flush(ctx: PaymentContext, recorded: list) -> None:

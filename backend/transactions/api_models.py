@@ -51,6 +51,7 @@ InternalTransferTypeLiteral = Literal["OWN_ACCOUNT", "THIRD_PARTY"]
 # settlement outcomes (FR-7.3 / Doina Sep 17). Mirrors the `settlementPositions.outcome`
 # enum declared in the consolidated spec. Sourced from the spec, not memory.
 SettlementOutcomeLiteral = Literal["MATCHED", "UNMATCHED", "DELAYED", "EXCEPTION"]
+SettlementMethodLiteral = Literal["SERIAL", "COVER"]
 
 # Reconciliation plan A1. How the correspondent's camt.053 line for this wire differs from our
 # books. A simulation control, authored here (not a spec enum); mirrors
@@ -263,6 +264,10 @@ class PaymentOrderInitiateRequest(BaseModel):
     # Wire rejects plan D3. Makes an outgoing wire be refused at a chosen point with a chosen
     # ISO reason code. Persisted as `simulatedRejection` for the same hold-and-resume reason.
     simulatedRejection: Optional[SimulatedRejectionBody] = None
+    # How the wire's funds reach the beneficiary bank: SERIAL (one pacs.008 along the route, the
+    # default) or COVER (a pacs.008 direct plus a pacs.009 COV through the correspondents).
+    # WIRE only. Whether a COVER wire has a funding chain is a stage 4 routing question.
+    settlementMethod: Optional[SettlementMethodLiteral] = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -270,6 +275,8 @@ class PaymentOrderInitiateRequest(BaseModel):
     def _check_cross_field_rules(self):
         if self.simulatedRejection is not None and self.rail != "WIRE":
             raise ValueError("simulatedRejection applies to the WIRE rail only.")
+        if self.settlementMethod is not None and self.rail != "WIRE":
+            raise ValueError("settlementMethod applies to the WIRE rail only.")
         supplied = [n for n in _ENVELOPE_RAIL if getattr(self, n) is not None]
         if len(supplied) > 1:
             raise ValueError(

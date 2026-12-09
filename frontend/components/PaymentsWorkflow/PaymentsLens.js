@@ -12,6 +12,7 @@ import { Select, Option } from "@leafygreen-ui/select";
 
 import styles from "./PaymentsWorkflow.module.css";
 import StatusPill from "./StatusPill";
+import { TrackingPill } from "./GpiTracker";
 import PaymentDeepDive from "./PaymentDeepDive";
 import GenerateIncomingWireModal from "./GenerateIncomingWireModal";
 import { usePaymentsList } from "@/lib/api/hooks";
@@ -407,10 +408,14 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                 <td className={`${styles.numeric} ${styles.cellAmount}`}>
                   {fmtAmount(p.amount, p.currency)}
                 </td>
-                <td><span className={styles.railTag}>{p.rail || "—"}</span></td>
+                <td>
+                  <span className={styles.railTag}>{p.rail || "—"}</span>
+                  {p.settlementMethod === "COVER" && <span className={styles.railTag}> cover</span>}
+                </td>
                 <td>
                   <div className={styles.statusCell}>
                     <StatusPill status={p.status} />
+                    <TrackingPill tracking={p.tracking} />
                     {/* A symbol, not a sentence: the full reason is the tooltip, and the
                         deep-dive carries the detail. */}
                     {p.exception && excOpen && (

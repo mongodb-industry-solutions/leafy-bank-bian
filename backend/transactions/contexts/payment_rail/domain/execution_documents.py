@@ -53,7 +53,7 @@ from typing import Any, Optional
 
 from bson import ObjectId
 
-from contexts.payment_rail.domain import pacs008
+from contexts.payment_rail.domain import pacs008, pacs009
 from shared.refs import derive_ref
 
 PAYMENT_EXECUTIONS = "paymentExecutions"
@@ -69,6 +69,7 @@ INBOUND = "INBOUND"
 # A record without `messageType` is a pre-R3 pacs.008 attempt, so readers that want attempts
 # filter on `{"messageType": {"$ne": PACS002}}`, never on `== PACS008`.
 PACS008 = "pacs.008"
+PACS009 = "pacs.009"
 PACS002 = "pacs.002"
 SENT = "SENT"
 RECEIVED = "RECEIVED"
@@ -229,6 +230,7 @@ def payment_message(
     now: datetime,
     direction: str = OUTBOUND,
     oid: Optional[ObjectId] = None,
+    message_type: str = PACS008,
 ) -> dict:
     """The canonicalized message/protocol representation (her L887-892).
 
@@ -253,9 +255,10 @@ def payment_message(
         "paymentExecutionId": payment_execution_id,
         "direction": direction,
         # --- what it was mapped to -------------------------------------------
-        "messageStandard": pacs008.MESSAGE_STANDARD,
-        "messageFormat": pacs008.MESSAGE_FORMAT,
-        "mappingVersion": pacs008.MAPPING_VERSION,
+        "messageStandard": MESSAGE_STANDARDS[message_type],
+        "messageFormat": MESSAGE_FORMATS[message_type],
+        "mappingVersion": MAPPING_VERSIONS[message_type],
+        **({"purpose": COVER_PURPOSE} if message_type == PACS009 else {}),
         # --- the payload the mapper consumed ---------------------------------
         "payload": canonical_payload(payment),
         # No raw wire message exists: the rail is simulated and nothing is serialised to
@@ -264,7 +267,7 @@ def payment_message(
         "rawMessageRef": None,
         # --- transformation audit (her L892) ---------------------------------
         "transformationAudit": transformation_audit(
-            message, settlement_mtd=settlement_mtd, now=now
+            message, settlement_mtd=settlement_mtd, now=now, message_type=message_type
         ),
         "simulated": True,
         "sourceSystem": SOURCE_SYSTEM,
@@ -280,8 +283,13 @@ STATUS_MESSAGE_FORMAT = "pacs.002.001.08"
 
 # `messageStandard` / `messageFormat` per `messageType`, so an execution record names the message
 # it carries instead of assuming pacs.008. A new message type (pacs.009 at step 3) adds a row.
-MESSAGE_STANDARDS = {PACS008: pacs008.MESSAGE_STANDARD, PACS002: STATUS_MESSAGE_STANDARD}
-MESSAGE_FORMATS = {PACS008: pacs008.MESSAGE_FORMAT, PACS002: STATUS_MESSAGE_FORMAT}
+MESSAGE_STANDARDS = {PACS008: pacs008.MESSAGE_STANDARD, PACS009: pacs009.MESSAGE_STANDARD,
+                     PACS002: STATUS_MESSAGE_STANDARD}
+MESSAGE_FORMATS = {PACS008: pacs008.MESSAGE_FORMAT, PACS009: pacs009.MESSAGE_FORMAT,
+                   PACS002: STATUS_MESSAGE_FORMAT}
+MAPPING_VERSIONS = {PACS008: pacs008.MAPPING_VERSION, PACS009: pacs009.MAPPING_VERSION}
+# `canonicalJsonStorage.purpose` of the cover message, so a reader can pick it without parsing.
+COVER_PURPOSE = "COVER_PAYMENT"
 
 
 def status_message(
@@ -371,7 +379,7 @@ def canonical_payload(payment: dict) -> dict:
 
 
 def transformation_audit(message: dict, *, settlement_mtd: Optional[str],
-                         now: datetime) -> list:
+                         now: datetime, message_type: str = PACS008) -> list:
     """One entry per produced element group, plus the one value we derived.
 
     The derived entry matters: `SttlmMtd` is the single element in the message with no home in
@@ -385,7 +393,7 @@ def transformation_audit(message: dict, *, settlement_mtd: Optional[str],
             "detail": "Mapped by value from the canonical payment.",
             "at": now,
         }
-        for path in pacs008.elements(message)
+        for path in (pacs009 if message_type == PACS009 else pacs008).elements(message)
     ]
     entries.append({
         "element": "GrpHdr/SttlmInf/SttlmMtd",
@@ -396,6 +404,17 @@ def transformation_audit(message: dict, *, settlement_mtd: Optional[str],
         ),
         "at": now,
     })
+    if message_type == PACS009:
+        entries.append({
+            "element": "CdtTrfTxInf/UndrlygCstmrCdtTrf",
+            "source": "PROJECTION",
+            "detail": (
+                "The customer transfer this cover funds, mapped by value; InstdAgt and "
+                "IntrmyAgt1 are the route's COVER_INTERMEDIARY hops (routingSnapshots.route)."
+            ),
+            "at": now,
+        })
+        return entries
     instd = (((pacs008.body(message).get("GrpHdr") or {}).get("InstdAgt") or {})
              .get("FinInstnId") or {}).get("BICFI")
     cdtr = ((((pacs008.body(message).get("CdtTrfTxInf") or [{}])[0].get("CdtrAgt") or {})

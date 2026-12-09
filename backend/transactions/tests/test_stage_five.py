@@ -250,7 +250,7 @@ def test_the_instructed_agent_is_the_sender_correspondent_when_the_route_has_one
     assert body["GrpHdr"]["InstdAgt"]["FinInstnId"]["BICFI"] == "CHASUS33"
     assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] == pacs008.SETTLEMENT_INSTRUCTED_AGENT
     assert pacs008.SETTLEMENT_INSTRUCTED_AGENT == "INDA"
-    assert not hasattr(pacs008, "SETTLEMENT_COVER"), "cover (COVE) is added with the cover payment"
+    assert pacs008.SETTLEMENT_COVER == "COVE"
     txn = body["CdtTrfTxInf"][0]
     assert txn["CdtrAgt"]["FinInstnId"]["BICFI"] == "NWBKGB2L"
     assert txn["IntrmyAgt1"]["FinInstnId"]["BICFI"] == "BARCGB22"
@@ -463,9 +463,10 @@ def test_nothing_replaces_or_deletes_a_payment_execution():
     }
     assert not (called & forbidden), f"{called & forbidden} must never touch an execution artifact"
 
-    # `update_one` appears exactly twice: the `refs.paymentExecutionIds` push on `payments`,
-    # and `_acknowledge`. A third would need justifying here.
-    assert source.count(".update_one(") == 2
+    # `update_one` appears exactly three times: the `refs.paymentExecutionIds` push on `payments`
+    # for the pacs.008, the same push for a COVER wire's pacs.009, and `_acknowledge`. A fourth
+    # would need justifying here.
+    assert source.count(".update_one(") == 3
 
 
 def test_the_acknowledgement_updates_only_three_named_fields():

@@ -3,6 +3,7 @@
 // settlement compares with what was booked (stage 7). Each reads only fields the backend
 // already stores, and renders nothing when they are absent.
 
+import { Fragment } from "react";
 import Icon from "@leafygreen-ui/icon";
 import Tooltip from "@leafygreen-ui/tooltip";
 import { fmtAmount, fmtWhen } from "@/lib/paymentsWorkflow/status";
@@ -756,6 +757,32 @@ export function RouteMap({ snapshot, payment }) {
   if (!snapshot) return null;
   const corr = snapshot.correspondent || {};
   const bene = payment?.creditor;
+  const beneDetail = [bene?.bankName, bene?.bankCountry].filter(Boolean).join(" · ") || bene?.bic || "—";
+  if (snapshot.settlementMethod === "COVER") {
+    // Two lanes: the customer pacs.008 goes straight to the beneficiary bank, the funds ride the
+    // pacs.009 COV through the correspondents (SIMULATED chain).
+    const chain = (snapshot.route || []).filter((h) => h.role === "COVER_INTERMEDIARY");
+    return (
+      <div className={styles.laneStack} role="group" aria-label="Cover route">
+        <div className={styles.chain} role="group" aria-label="pacs.008 lane">
+          <Node label="Leafy Bank" detail="pacs.008 · customer instruction" done />
+          <Hop label="direct" />
+          <Node label="Beneficiary bank" detail={beneDetail} done={!!bene} />
+        </div>
+        <div className={styles.chain} role="group" aria-label="pacs.009 COV lane">
+          <Node label="Leafy Bank" detail="pacs.009 COV · funds" done />
+          {chain.map((h) => (
+            <Fragment key={h.seq}>
+              <Hop label="cover" />
+              <Node label="Cover correspondent" detail={[h.bankName || h.bic, "simulated"].filter(Boolean).join(" · ")} done />
+            </Fragment>
+          ))}
+          <Hop label={snapshot.clearingNetwork || "to"} />
+          <Node label="Beneficiary bank" detail={beneDetail} done={!!bene} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.chain} role="group" aria-label="Route">
       <Node label="Leafy Bank" detail={snapshot.executionStrategy || "origin"} done />
@@ -851,18 +878,62 @@ export function RailFlow({ payment, data }) {
       </div>
     );
   }
+  const cover = data?.cover;
   return (
-    <div className={styles.chain} role="group" aria-label="Rail execution">
-      <Node label="Canonical payment" detail={payment?.paymentId || "—"} done />
-      <Hop label={data?.mappingVersion ? `mapper ${data.mappingVersion}` : "ISO mapper"} />
-      <Node label={e.messageFormat || "ISO 20022"} detail={e.messageStandard || "message"} done />
-      <Hop label="submit" async />
-      <Node label={e.clearingNetwork || payment?.rail || "Network"} detail={e.simulated ? "simulated" : "live"} done />
-      <Hop label="status" async />
+    <div className={styles.laneStack}>
+      <div className={styles.chain} role="group" aria-label="Rail execution">
+        <Node label="Canonical payment" detail={payment?.paymentId || "—"} done />
+        <Hop label={data?.mappingVersion ? `mapper ${data.mappingVersion}` : "ISO mapper"} />
+        <Node label={e.messageFormat || "ISO 20022"} detail={e.messageStandard || "message"} done />
+        <Hop label={cover ? "submit direct" : "submit"} async />
+        <Node label={e.clearingNetwork || payment?.rail || "Network"} detail={e.simulated ? "simulated" : "live"} done />
+        <Hop label="status" async />
+        <Node
+          label="Rail status"
+          detail={data?.railStatus?.code || e.status || "pending"}
+          done={!!(data?.railStatus?.code || e.acknowledgedAt)}
+        />
+      </div>
+      {cover && (
+        <div className={styles.chain} role="group" aria-label="Cover execution">
+          <Node label="Same payment, same UETR" detail={payment?.uetr || "—"} done />
+          <Hop label="cover mapper" />
+          <Node label={cover.execution.messageFormat || "pacs.009"} detail="COV · interbank funds" done />
+          <Hop label="submit via correspondents" async />
+          <Node
+            label={(cover.chain || []).map((h) => h.bic).join(" › ") || "Correspondents"}
+            detail={cover.execution.simulated ? "simulated" : "live"}
+            done
+          />
+          <Hop label="status" async />
+          <Node
+            label="Cover status"
+            detail={cover.execution.railStatus?.code || cover.execution.status || "pending"}
+            done={!!(cover.execution.railStatus?.code || cover.execution.acknowledgedAt)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Stage 7 of a COVER wire: the cover settles first, the beneficiary credit follows. */
+export function CoverSettlement({ payment, position }) {
+  if (payment?.settlementMethod !== "COVER") return null;
+  const settledState = payment?.lifecycle?.settlementStatus;
+  const credited = settledState === "SETTLED";
+  return (
+    <div className={styles.chain} role="group" aria-label="Cover settlement">
       <Node
-        label="Rail status"
-        detail={data?.railStatus?.code || e.status || "pending"}
-        done={!!(data?.railStatus?.code || e.acknowledgedAt)}
+        label="Cover settled"
+        detail={position ? `${position.modelLabel || "pacs.009 COV"} · ${fmtAmount(position.grossAmount, position.currency)}` : "pending"}
+        done={!!position}
+      />
+      <Hop label="then" />
+      <Node
+        label="Beneficiary credit"
+        detail={credited ? "confirmed" : "awaiting confirmation"}
+        done={credited}
       />
     </div>
   );

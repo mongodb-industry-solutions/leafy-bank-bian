@@ -28,7 +28,8 @@ from typing import Optional
 
 from database.connection import MongoDBConnection
 from services import payment_events
-from shared.settlement_legs import PRIMARY_LEG_FILTER
+from shared import settlement_method as settlement_method_codes
+from shared.settlement_legs import COVER as COVER_LEG, PRIMARY_LEG_FILTER
 from services.exceptions_service import (
     ACTION_RECHECK,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -182,6 +183,29 @@ def _clearing_account_net(events: list[dict], clearing_code: str) -> int:
         if credit.get("glAccountCode") == clearing_code:
             total -= int(credit.get("amount") or 0)
     return total
+
+
+def _check_cover_position(leg: "LegResult", cover: Optional[dict], primary: Optional[dict],
+                          payment_amount_minors: Optional[int]) -> "LegResult":
+    """A matched leg 2 of a COVER wire, or the reason the cover does not stand behind it."""
+    def mismatch(detail: str) -> "LegResult":
+        return LegResult(LEG_RAIL_SETTLEMENT, LEG_MISMATCH, left_amount=leg.left_amount,
+                         right_amount=leg.right_amount, detail=detail)
+
+    if cover is None:
+        return mismatch("COVER wire settled with no cover settlement position: the pacs.009 funds "
+                        "never settled.")
+    if cover.get("settlementStatus") != "SETTLED":
+        return mismatch(f"Cover settlement position is {cover.get('settlementStatus')}, not SETTLED.")
+    if _majors_to_minors(cover.get("grossAmount")) != payment_amount_minors:
+        return mismatch("Cover settlement amount differs from the payment amount.")
+    if (cover.get("createdAt") and (primary or {}).get("createdAt")
+            and cover["createdAt"] > primary["createdAt"]):
+        return mismatch("Cover settled after the beneficiary credit position was written; the "
+                        "cover must settle first.")
+    return LegResult(LEG_RAIL_SETTLEMENT, LEG_MATCH, left_amount=leg.left_amount,
+                     right_amount=leg.right_amount,
+                     detail=leg.detail + " Cover (pacs.009) settled before the credit.")
 
 
 def _rail_confirmation(payment: dict, connection: MongoDBConnection, db_name: str,
@@ -590,6 +614,15 @@ def compute_reconciliation(
                                      left_amount=legs[-1].left_amount, right_amount=legs[-1].right_amount,
                                      detail=f"Rail confirmed {label}; its outcome matches the actual settlement position. "
                                             + legs[-1].detail)
+
+    # A COVER wire's funds settle on their own position before the beneficiary credit. The cover
+    # adds no GL event (one `-SETTLEMENT` event per payment), so it is checked here, on the leg
+    # that already tied the PRIMARY position to the ledger, and only once that leg matched.
+    if (legs[-1].leg == LEG_RAIL_SETTLEMENT and legs[-1].result == LEG_MATCH
+            and settlement_method_codes.of(payment) == settlement_method_codes.COVER):
+        legs[-1] = _check_cover_position(
+            legs[-1], sp_coll.find_one({"paymentId": payment_id, "leg": COVER_LEG}, {"_id": 0}),
+            position, payment_amount_minors)
 
     # --- Leg 3: Settlement account ↔ GL ------------------------------------------
     # External: the settlement journal posted AND the clearing account nets to zero across the

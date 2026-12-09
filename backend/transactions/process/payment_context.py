@@ -165,6 +165,8 @@ class PaymentContext:
     # Wire rejects D3: `{point: RAIL | SETTLEMENT, reasonCode}` from the request's
     # `simulatedRejection`, validated at capture, read by stage 5 (RAIL) and stage 7 (SETTLEMENT).
     simulated_rejection: Optional[dict] = None
+    # `SERIAL` | `COVER` from the request (WIRE only); None reads as SERIAL. Read by stage 4.
+    settlement_method: Optional[str] = None
     # Stage 4b operator-review override (FR-4.13 resume). Set by `resolve_review` when an
     # operator approves/declines a payment held at MANUAL_FRAUD_REVIEW. "APPROVED" makes
     # `evaluate.run` skip the fraud re-score and commit the authorisation the model withheld;
