@@ -49,6 +49,7 @@ const SCENARIOS = [
   { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)" },
   { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)" },
   { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)" },
+  { value: "MISMATCH", label: "Unable to apply: beneficiary not matched (UTA queue)" },
 ];
 
 const INITIAL = {

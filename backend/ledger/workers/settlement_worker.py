@@ -317,6 +317,10 @@ def process_settlement(
     payment_id = payment.get("paymentId")
     if not payment_id:
         raise ValueError("payment missing paymentId")
+    if (payment.get("returnOf") or {}).get("suspenseRelease"):
+        # A return of unapplied incoming funds pays out of suspense in ONE event (its principal,
+        # `Dr 2411 / Cr 1111`); there is no clearing leg to settle.
+        return
 
     # Find the clearing account from the transactions doc — by DIRECTION, because the two
     # directions put the clearing account on opposite sides of the same doc (her L1036: the

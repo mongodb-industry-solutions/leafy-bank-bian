@@ -118,19 +118,19 @@ def test_the_settled_flip_stamps_when_the_statement_line_is_due(service, db):
     assert (window["by"] - window["from"]).total_seconds() == settle._STATEMENT_EXPECTED_WITHIN_SECONDS
 
 
-def test_exception_outcome_returns_the_payment(service, db):
-    """B4 exception → settlementStatus RETURNED, currentState RETURNED, saga halts."""
+def test_exception_outcome_settles_a_domestic_wire_and_arms_the_return(service, db):
+    """Wire returns D7: EXCEPTION on a domestic wire is captured like MATCHED (a position is
+    written, settlement PENDING) with the AC04 return lever, and is returned after settlement."""
     _initiate_external(service, settlement_outcome="EXCEPTION")
 
     payment = _payment(db)
-    assert payment["lifecycle"]["currentState"] == "RETURNED"
-    assert payment["lifecycle"]["settlementStatus"] == "RETURNED"
-    assert payment["clearing"]["returnCode"] is not None
+    assert payment["lifecycle"]["currentState"] == "IN_PROGRESS"
+    assert payment["lifecycle"]["settlementStatus"] == "PENDING"
+    assert payment["simulatedReturn"] == {"reasonCode": "AC04"}
 
     positions = _settlement_positions(db)
-    assert len(positions) == 1, "FR-7.4: a position is written even for a returned settlement"
-    assert positions[0]["outcome"] == "EXCEPTION"
-    assert positions[0]["actualAmount"] == 0, "exception: nothing settled"
+    assert len(positions) == 1
+    assert positions[0]["outcome"] == "MATCHED"
 
 
 # --- B4: every settlementStatus value is from the spec enum -------------------
@@ -143,7 +143,7 @@ _SPEC_SETTLEMENT_STATUS_ENUM = {"PENDING", "SETTLED", "FAILED", "RETURNED", None
     ("MATCHED", "PENDING"),
     ("DELAYED", "PENDING"),
     ("UNMATCHED", "PENDING"),
-    ("EXCEPTION", "RETURNED"),
+    ("EXCEPTION", "PENDING"),
 ])
 def test_every_settlement_status_is_in_the_spec_enum(service, db, outcome, expected_status):
     """The 2026-04-28 enum-drift rule: every value sourced from the spec's enum array."""

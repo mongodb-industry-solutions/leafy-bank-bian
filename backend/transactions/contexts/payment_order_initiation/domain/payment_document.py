@@ -315,6 +315,8 @@ def build(ctx, *, debtor: Optional[dict] = None, creditor: Optional[dict] = None
         # Wire rejects D3: where and why this wire is to be refused. Persisted like the levers
         # above so a hold and resume keeps it. None = no simulated rejection.
         "simulatedRejection": ctx.simulated_rejection,
+        # Wire returns D7: the return lever, persisted for the same hold-and-resume reason.
+        "simulatedReturn": ctx.simulated_return,
         # How a wire's funds reach the beneficiary bank (PDF "SettlementMethod"). Stored on
         # every WIRE so a reader never has to guess the default; None for any other rail.
         "settlementMethod": (

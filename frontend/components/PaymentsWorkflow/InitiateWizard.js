@@ -75,7 +75,7 @@ const SETTLEMENT_OUTCOMES = [
   // resolve it reads as a stuck payment in the demo. Re-enable when a rail re-query hook lands.
   // { value: "DELAYED", label: "Delayed", description: "No confirmation yet within the window — PENDING" },
   { value: "UNMATCHED", label: "Fee deducted by correspondent", description: "Settles, but the statement books it $25 short — reconciliation flags the gap" },
-  { value: "EXCEPTION", label: "Exception", description: "Network/correspondent rejected — RETURNED" },
+  { value: "EXCEPTION", label: "Exception", description: "Cross-border: rejected (AC03). Domestic: settles, then returned (AC04)" },
 ];
 // Reconciliation plan A1 — how the correspondent's camt.053 statement books this wire.
 // Mirrors `StatementOutcomeLiteral` (api_models.py).
@@ -101,6 +101,15 @@ const REJECTION_LEVERS = [
   { value: "SETTLEMENT:RR03", label: "Beneficiary bank — RR03", crossBorderOnly: true, description: "Missing creditor name or address. Posted, then reversed" },
   { value: "SETTLEMENT:RC01", label: "Intermediary — RC01", description: "Incorrect bank identifier. Posted, then reversed" },
   { value: "SETTLEMENT:RR04", label: "Our compliance — RR04", description: "Compliance hold. Posted, then reversed" },
+];
+// Wire returns plan D7 — the beneficiary bank returns the wire AFTER it settles (simulated pacs.004);
+// the customer is credited when the funds arrive. Mirrors `return_reasons` (outgoing codes). MS03
+// needs free text and is left to the Return action in the payment view.
+const NO_RETURN = "NONE";
+const RETURN_LEVERS = [
+  { value: NO_RETURN, label: "None", description: "The wire is not returned" },
+  { value: "AC04", label: "Returned — AC04", description: "Closed beneficiary account. Settles, then comes back" },
+  { value: "AC03", label: "Returned — AC03", description: "Invalid beneficiary account number. Settles, then comes back" },
 ];
 // Wire cover plan D4. SERIAL is one pacs.008 passed bank to bank; COVER sends the pacs.008 direct
 // to the beneficiary bank and the funds on a pacs.009 COV through the correspondents. The
@@ -158,6 +167,7 @@ const EMPTY = {
   simulatedStatementOutcome: "CLEAN",
   // wire rejects lever (wire-only; NONE = no simulated rejection)
   simulatedRejection: NO_REJECTION,
+  simulatedReturn: NO_RETURN,
   // wire settlement method (wire-only; SERIAL = today's single pacs.008)
   settlementMethod: SERIAL,
 };
@@ -242,6 +252,9 @@ function buildPayload(form) {
       const [point, reasonCode] = form.simulatedRejection.split(":");
       payload.simulatedRejection = { point, reasonCode };
     }
+    if (form.simulatedReturn && form.simulatedReturn !== NO_RETURN) {
+      payload.simulatedReturn = { reasonCode: form.simulatedReturn };
+    }
   } else {
     // An account we hold — name, BIC and address resolve from the snapshot server-side.
     payload.creditor = { accountId: form.creditorAccountId };
@@ -280,6 +293,9 @@ function validate(form) {
   if (!form.purpose) e.purpose = "Describe the payment.";
 
   if (isWire(form)) {
+    if (form.simulatedReturn !== NO_RETURN && form.simulatedRejection !== NO_REJECTION) {
+      e.simulatedReturn = "A wire is either rejected or returned. Set one lever to None.";
+    }
     if (rejectionLever(form)?.crossBorderOnly && form.beneficiaryCountry && !isCrossBorder(form)) {
       e.simulatedRejection = "A domestic wire cannot be rejected by the receiving bank. Pick another rejection.";
     }
@@ -606,6 +622,7 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
   return {
     ...next,
     simulatedRejection: NO_REJECTION,
+    simulatedReturn: NO_RETURN,
     settlementMethod: SERIAL,
     creditorAccountId: candidates.length ? pick(candidates).accountId : "",
     transferType: scenario.transferType,
@@ -1126,7 +1143,32 @@ export default function InitiateWizard({ onInitiated }) {
                     </Select>
                   </div>
                 )}
+                {isWire(form) && (
+                  <div style={{ width: 420, maxWidth: "100%" }}>
+                    <Select
+                      label="Simulated return"
+                      description="Presenter lever. The wire settles, then comes back."
+                      value={form.simulatedReturn}
+                      onChange={(v) => set("simulatedReturn", v)}
+                      allowDeselect={false}
+                      errorMessage={err("simulatedReturn")}
+                      state={state("simulatedReturn")}
+                    >
+                      {RETURN_LEVERS.map((o) => (
+                        <Option key={o.value} value={o.value} description={o.description}>
+                          {o.label}
+                        </Option>
+                      ))}
+                    </Select>
+                  </div>
+                )}
               </div>
+              {isWire(form) && form.simulatedReturn !== NO_RETURN && !errors.simulatedReturn && (
+                <div className={styles.infoBox} style={{ marginTop: 16 }}>
+                  The wire settles, then the beneficiary bank returns it in full: the original ends RETURNED
+                  and the customer is credited through new entries.
+                </div>
+              )}
               {isWire(form) && form.simulatedRejection !== NO_REJECTION && !errors.simulatedRejection && (
                 <div className={styles.infoBox} style={{ marginTop: 16 }}>
                   {form.simulatedRejection.startsWith("RAIL")

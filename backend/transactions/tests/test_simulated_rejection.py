@@ -136,12 +136,13 @@ def test_a_domestic_settlement_rejection_by_compliance_is_allowed(service, db): 
     assert db["settlementPositions"].docs == []
 
 
-def test_a_domestic_exception_outcome_is_still_returned_not_rejected(service, db):  # noqa: F811
+def test_a_domestic_exception_outcome_is_neither_rejected_nor_returned_before_settlement(service, db):  # noqa: F811
     _initiate_external(service, settlement_outcome="EXCEPTION")
 
     payment = _only_payment(db)
-    assert payment["status"] == "RETURNED"
+    assert payment["status"] == "IN_PROGRESS"
     assert "rejection" not in payment
+    assert payment["simulatedReturn"] == {"reasonCode": "AC04"}
     assert len(db["settlementPositions"].docs) == 1
 
 

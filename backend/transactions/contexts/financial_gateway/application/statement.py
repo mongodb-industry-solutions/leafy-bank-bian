@@ -88,6 +88,8 @@ def _settled_wires(payments, account_code: str, *, skip_presenter_driven: bool =
             "clearing.settlementAccountCode": account_code,
             "clearing.settledAt": {"$ne": None},
             "direction": {"$ne": "INBOUND"},
+            # A return of unapplied funds pays out of suspense; it has no correspondent line to match.
+            "returnOf": {"$exists": False},
         },
         {"paymentId": 1, "clearing.settledAt": 1, "simulatedStatementOutcome": 1,
          "clientReference": 1, "remittance": 1, "creditor.name": 1,

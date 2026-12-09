@@ -197,6 +197,44 @@ def return_doc(
     }
 
 
+def return_message_doc(
+    *,
+    oid: ObjectId,
+    return_payment: dict,
+    message: dict,
+    direction: str,
+    original_message_ref: Optional[str],
+    reason_code: str,
+    now: datetime,
+) -> dict:
+    """The pacs.004 of a settled wire's return, stored on the RETURN payment (wire returns plan).
+
+    `direction` is INBOUND when the beneficiary bank sent it to us (return of our outgoing wire)
+    and OUTBOUND when we send it (return of an incoming wire). Like every message document it
+    carries no status or lifecycle: it is not a second canonical payment.
+    """
+    return {
+        "_id": oid,
+        "paymentMessageId": derive_ref("PM", oid),
+        "paymentId": return_payment.get("paymentId"),
+        "paymentExecutionId": None,
+        "direction": direction,
+        "purpose": PURPOSE_RETURN,
+        "messageStandard": pacs008.MESSAGE_STANDARD,
+        "messageFormat": RETURN_MESSAGE_FORMAT,
+        "mappingVersion": pacs008.MAPPING_VERSION,
+        "payload": message,
+        "rawMessage": None,
+        "rawMessageRef": None,
+        "originalMessageRef": original_message_ref,
+        "returnReasonCode": reason_code,
+        "transformationAudit": None,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
 def statement_doc(
     *,
     oid: ObjectId,

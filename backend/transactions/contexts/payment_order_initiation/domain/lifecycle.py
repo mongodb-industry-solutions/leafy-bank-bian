@@ -223,6 +223,9 @@ TRANSITIONS = {
 }
 for _s in _REJECTABLE_IN_FLIGHT:
     TRANSITIONS[_s] = TRANSITIONS[_s] | {REJECTED}
+# An incoming payment held at RECEIVED as Unable to Apply has its funds in suspense: the bank holds
+# them, so it can return them (wire returns plan D6). The only pre-acceptance edge to RETURNED.
+TRANSITIONS[RECEIVED] = TRANSITIONS[RECEIVED] | {RETURNED}
 for _t in TERMINALS:
     TRANSITIONS[_t] = frozenset()
 
@@ -285,8 +288,12 @@ def advance(
     extra: Optional[dict] = None,
     at: Optional[datetime] = None,
     rejection: Optional[dict] = None,
+    returned: Optional[dict] = None,
 ) -> dict:
     """Move a persisted payment to `to_state`. Returns the updated document.
+
+    `returned` (RETURNED only) is the structured return record from `build_return_record`. Stored
+    like `rejection`: as `return{}` on the RETURNED event and as the `payments.return` pointer.
 
     `rejection` (REJECTED only) is the structured reject record from `build_rejection`. It is
     stored twice in the one transaction: as `rejection{}` on the REJECTED event, and as the
@@ -309,6 +316,8 @@ def advance(
         raise IllegalTransition(f"unknown state {to_state!r}")
     if rejection is not None and to_state != REJECTED:
         raise IllegalTransition(f"a rejection record belongs to {REJECTED}, not {to_state}")
+    if returned is not None and to_state != RETURNED:
+        raise IllegalTransition(f"a return record belongs to {RETURNED}, not {to_state}")
 
     now = at or datetime.now(timezone.utc)
     query = {"_id": payment_oid}
@@ -335,6 +344,9 @@ def advance(
     if rejection is not None:
         event["rejection"] = {"type": REJECTION_TYPE, **rejection}
         update["$set"]["rejection"] = {**rejection, "rejectedAt": now}
+    if returned is not None:
+        event["return"] = {"type": RETURN_TYPE, **returned}
+        update["$set"]["return"] = {**returned, "returnedAt": now}
 
     def work(s):
         updated = payments.find_one_and_update(
@@ -359,12 +371,41 @@ def advance(
             payments.update_one(
                 {"_id": payment_oid}, {"$set": {"rejection.eventId": event_id}}, session=s)
             updated["rejection"]["eventId"] = event_id
+        if returned is not None:
+            event_id = history.history_id(updated["paymentId"], history.EVENT, seq)
+            payments.update_one(
+                {"_id": payment_oid}, {"$set": {"return.eventId": event_id}}, session=s)
+            updated["return"]["eventId"] = event_id
         return updated
 
     return history.run_in_transaction(payments, session, work)
 
 
 REJECTION_TYPE = "REJECT"
+RETURN_TYPE = "RETURN"
+
+
+def build_return_record(
+    *,
+    reason_code: str,
+    reason_text: str,
+    initiator: str,
+    return_payment_id: str,
+    additional_text: Optional[str] = None,
+    originating_stage: Optional[str] = None,
+    message_ref: Optional[str] = None,
+) -> dict:
+    """The structured return record. Pure; omits what the caller did not know."""
+    record = {
+        "reasonCode": reason_code,
+        "reasonText": reason_text,
+        "additionalText": additional_text,
+        "initiator": initiator,
+        "originatingStage": originating_stage,
+        "messageId": message_ref,
+        "paymentId": return_payment_id,
+    }
+    return {k: v for k, v in record.items() if v is not None}
 
 
 def build_rejection(

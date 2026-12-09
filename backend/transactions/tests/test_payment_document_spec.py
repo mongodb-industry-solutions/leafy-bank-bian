@@ -150,6 +150,8 @@ _KNOWN_EXTRAS = {
     "simulatedStatementOutcome",
     # Wire rejects plan D3: the rejection lever, persisted for the same hold-and-resume reason.
     "simulatedRejection",
+    # Wire returns plan D7: the return lever, persisted for the same hold-and-resume reason.
+    "simulatedReturn",
     # (The FOURTEENTH, `enableEnrichmentAgent`, was retired 2026-09-29 with the Enrichment
     # Agent — Doina struck it from the agentic design. Ordinals below are kept as written.)
     # 2026-09-28 (incoming wire): the three fields the inbound flow adds. Argued for in

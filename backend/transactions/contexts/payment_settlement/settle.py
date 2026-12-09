@@ -25,7 +25,7 @@ service's** `settlement_worker` via CDC on `payments` — never by the transacti
 
 MATCHED → captured at `PENDING`, then flipped to `SETTLED` by `complete_due` after a short
 deferred window (default 30s) · DELAYED → `PENDING` (stays at `IN_PROGRESS`, operator-retried)
-· UNMATCHED → settles like MATCHED (an alias for a fee-deducted statement line) · EXCEPTION → `RETURNED`. Every value comes from the spec's
+· UNMATCHED → settles like MATCHED (an alias for a fee-deducted statement line) · EXCEPTION → a cross-border wire is rejected (AC03); a domestic one settles and is then returned after settlement (`returns.run_due`, wire returns plan D7). Every value comes from the spec's
 `settlementStatus` enum — no invented states. The `outcome` classification itself is an enum on
 `settlementPositions` (`MATCHED`/`UNMATCHED`/`DELAYED`/`EXCEPTION`), matched to the spec's
 `settlementStatus` enum via `_OUTCOME_TO_STATUS`. Doina (Sep 17): the four outcomes must be
@@ -543,6 +543,15 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
     if rejection is not None:
         _reject_at_settlement(ctx, rejection["reasonCode"])
         return
+    if outcome == EXCEPTION:
+        # Only a domestic wire reaches here (a cross-border EXCEPTION was rejected above). A
+        # domestic beneficiary-bank refusal arrives AFTER settlement, as a return (PDF, plan D7):
+        # settle like MATCHED and let the return service send it back.
+        outcome = MATCHED
+        if not ctx.simulated_return:
+            ctx.simulated_return = {"reasonCode": "AC04"}
+            ctx.collections.payments.update_one(
+                {"_id": ctx.payment_oid}, {"$set": {"simulatedReturn": ctx.simulated_return}})
     response = _simulated_response(ctx.payment_id, model, outcome)
 
     _record_check(
@@ -563,7 +572,7 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
     # --- B4: transition the payment per the outcome ------------------------------
     now_iso = datetime.now(timezone.utc).isoformat()
     # `extra` carries the settlementStatus + clearing fields for the non-deferred outcomes
-    # (DELAYED / UNMATCHED / EXCEPTION). MATCHED defers and does its own capture write above.
+    # (DELAYED / UNMATCHED). MATCHED defers and does its own capture write above.
     extra: dict = {
         "lifecycle.settlementStatus": _OUTCOME_TO_STATUS[outcome],
         "clearing.batchRef": response["batchRef"],
@@ -663,41 +672,6 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
         )
         ctx.stop(ctx.payment_doc)
         return
-    elif outcome == EXCEPTION:
-        extra["clearing.returnCode"] = response.get("returnCode")
-        lifecycle.advance_ctx(
-            ctx, lifecycle.RETURNED,
-            actor="payment-settlement-service",
-            reason=f"SIMULATED settlement returned — {response.get('returnCode')}",
-            extra=extra,
-        )
-        # GPI: the beneficiary bank refuses it before settlement, so the tracker reads
-        # REJECTED (GPI's rule: RETURNED only after credit); the lifecycle state is its own.
-        gpi_tracking.track(ctx.collections.payments, ctx.payment_doc,
-                           now=business_clock.ctx_now(ctx), outcome=gpi.REJECTED,
-                           reason_code=response.get("returnCode") or gpi.REASON_ACCOUNT_CLOSED)
-        _record_check(
-            ctx, "settlement_returned", checks.FAIL,
-            f"Settlement returned — {response.get('returnCode')}. Payment RETURNED. "
-            f"The clearing position must be reversed (stage 9).",
-        )
-        # Stage 9 — queue the returned settlement (doc 24 B3 site 2). RETURN_FUNDS resolves
-        # it via the compensation path (step 6); the clearing position reversal lives there.
-        record_exception(
-            ctx.collections, ctx.payment_doc or {},
-            CATEGORY_SETTLEMENT_RETURNED,
-            detail={
-                "returnCode": response.get("returnCode"),
-                "expectedAmount": (ctx.payment_doc or {}).get("amount", 0),
-                "actualAmount": 0,  # nothing settled back
-                "discrepancyAmount": None,
-                "discrepancyReason": None,
-                "duplicateOf": None,
-            },
-            source={"stage": STAGE, "service": SERVICE_TRANSACTIONS},
-        )
-        ctx.stop(ctx.payment_doc)
-        return
 
 
 def complete_due(connection, db_name: str, delay_seconds: float = 30.0) -> int:
@@ -737,7 +711,8 @@ def complete_due(connection, db_name: str, delay_seconds: float = 30.0) -> int:
         # the stub) and any payment that never reached settlement capture. Missing -> None
         # -> excluded, which is the intent.
         "clearing.batchRef": {"$ne": None},
-        "simulatedSettlementOutcome": {"$in": [None, MATCHED, UNMATCHED]},
+        # EXCEPTION is a domestic wire that settles and is then returned (`run` rewrites it).
+        "simulatedSettlementOutcome": {"$in": [None, MATCHED, UNMATCHED, EXCEPTION]},
         "clearing.submittedAt": {"$lte": cutoff},
     }
     completed = 0

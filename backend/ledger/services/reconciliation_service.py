@@ -29,7 +29,7 @@ from typing import Optional
 from database.connection import MongoDBConnection
 from services import payment_events
 from shared import settlement_method as settlement_method_codes
-from shared.settlement_legs import COVER as COVER_LEG, PRIMARY_LEG_FILTER
+from shared.settlement_legs import COVER as COVER_LEG, PRIMARY_LEG_FILTER, RETURN as RETURN_LEG
 from services.exceptions_service import (
     ACTION_RECHECK,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -71,6 +71,10 @@ RECONCILED = "RECONCILED"
 # agree (rail refused or never reached, no position, posting reversed), and the item closes as
 # this. A `reconciliationItems.overallResult` only: the payment itself stays REJECTED.
 CLOSED_REJECTED = "CLOSED_REJECTED"
+# Wire returns: a returned payment settled and was then sent back, so RECONCILED would be wrong
+# too. Its original and reverse legs agree and net to zero; the item closes as this, and the
+# payment itself stays RETURNED (`lifecycle.reconciliationStatus` carries it).
+CLOSED_RETURNED = "CLOSED_RETURNED"
 DISCREPANT = "DISCREPANT"
 PENDING = "PENDING"
 
@@ -355,6 +359,125 @@ def _compute_rejected(payment: dict, connection: MongoDBConnection,
     )
 
 
+_RETURNED_STATE = "RETURNED"
+_SETTLED = "SETTLED"
+_POSTED = "POSTED"
+
+
+def _has_return(payment: dict) -> bool:
+    return ((payment.get("lifecycle") or {}).get("currentState") == _RETURNED_STATE
+            and bool((payment.get("refs") or {}).get("returnPaymentId")))
+
+
+def _compute_returned(payment: dict, connection: MongoDBConnection,
+                      db_name: str) -> ReconciliationCheck:
+    """The tie-out for a RETURNED payment and its RETURN payment (wire returns plan D8). Pure reads.
+
+    Expectation: leg 1 the return's pacs.004 record exists for the original amount; leg 2 the
+    original's PRIMARY position and the RETURN position are both SETTLED for the same amount (they
+    net to zero); leg 3 the original's two ledger events and the return's two all posted, with the
+    clearing account netting to zero across the four. Closes as CLOSED_RETURNED, never RECONCILED.
+    """
+    payment_id = payment["paymentId"]
+    return_id = payment["refs"]["returnPaymentId"]
+    return_payment = connection.get_collection(db_name, "payments").find_one(
+        {"paymentId": return_id}, {"_id": 0, "returnOf": 1}) or {}
+    incoming = bool((return_payment.get("returnOf") or {}).get("suspenseRelease"))
+    # An incoming original was never settled through the pipeline: its funds sat in suspense, and
+    # the amount to return is the amount held.
+    held = payment.get("suspense") or {}
+    amount_minors = _majors_to_minors(held.get("amount") if incoming else payment.get("amount"))
+    legs: list[LegResult] = []
+    positions_coll = connection.get_collection(db_name, "settlementPositions")
+
+    # --- leg 1: the return message -----------------------------------------------
+    message = connection.get_collection(db_name, "paymentExecutions").find_one(
+        {"paymentId": return_id, "messageType": "pacs.004"}, {"_id": 0})
+    if message is None:
+        legs.append(LegResult(LEG_PAYMENT_RAIL, LEG_PENDING,
+                              detail="No pacs.004 record for the return yet."))
+    elif _majors_to_minors(message.get("amount")) != amount_minors:
+        legs.append(LegResult(LEG_PAYMENT_RAIL, LEG_MISMATCH, left_amount=amount_minors,
+                              right_amount=_majors_to_minors(message.get("amount")),
+                              detail="The pacs.004 amount differs from the original payment's."))
+    else:
+        legs.append(LegResult(LEG_PAYMENT_RAIL, LEG_MATCH, left_amount=amount_minors,
+                              right_amount=amount_minors,
+                              detail=f"pacs.004 ({message.get('direction')}) returns the full "
+                                     f"original amount, reason {message.get('reasonCode')}."))
+
+    # --- leg 2: original position + reverse position net to zero ------------------
+    primary = positions_coll.find_one({"paymentId": payment_id, **PRIMARY_LEG_FILTER}, {"_id": 0})
+    reverse = positions_coll.find_one({"paymentId": return_id, "leg": RETURN_LEG}, {"_id": 0})
+    primary_minors = _majors_to_minors((primary or {}).get("actualAmount", (primary or {}).get("expectedAmount")))
+    reverse_minors = _majors_to_minors((reverse or {}).get("actualAmount", (reverse or {}).get("expectedAmount")))
+    if incoming:
+        if reverse is None:
+            legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_PENDING,
+                                  detail="The return's reverse settlement position is not written yet."))
+        elif reverse.get("settlementStatus") != _SETTLED or reverse_minors != amount_minors:
+            legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MISMATCH,
+                                  left_amount=amount_minors, right_amount=reverse_minors,
+                                  detail="The reverse position is not SETTLED for the amount held in suspense."))
+        else:
+            legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MATCH,
+                                  left_amount=amount_minors, right_amount=reverse_minors,
+                                  detail="The RETURN position equals the amount held in suspense "
+                                         "(an incoming payment has no original position)."))
+    elif primary is None:
+        legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MISMATCH,
+                              detail="The returned payment has no settlement position of its own."))
+    elif reverse is None:
+        legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_PENDING,
+                              detail="The return's reverse settlement position is not written yet."))
+    elif primary.get("settlementStatus") != _SETTLED or reverse.get("settlementStatus") != _SETTLED:
+        legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MISMATCH,
+                              left_amount=primary_minors, right_amount=reverse_minors,
+                              detail="The original or the reverse position is not SETTLED."))
+    elif primary_minors != reverse_minors:
+        legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MISMATCH,
+                              left_amount=primary_minors, right_amount=reverse_minors,
+                              detail="The reverse position does not equal the original position."))
+    else:
+        legs.append(LegResult(LEG_RAIL_SETTLEMENT, LEG_MATCH,
+                              left_amount=primary_minors, right_amount=reverse_minors,
+                              detail="Original position and reverse (RETURN) position match and net to zero."))
+
+    # --- leg 3: the four events post and clearing nets to zero ---------------------
+    keys = ([f"{payment_id}-SUSP", return_id] if incoming else
+            [payment_id, f"{payment_id}-SETTLEMENT", return_id, f"{return_id}-SETTLEMENT"])
+    events = list(connection.get_collection(db_name, "ledgerEvents").find(
+        {"idempotencyKey": {"$in": keys}}, {"_id": 0}))
+    by_key = {e.get("idempotencyKey"): e for e in events}
+    missing = [k for k in keys if k not in by_key]
+    if missing:
+        legs.append(LegResult(LEG_SETTLEMENT_GL, LEG_PENDING,
+                              detail=f"Awaiting ledger events: {', '.join(missing)}."))
+    elif any(e.get("postingStatus") != "POSTED" for e in events):
+        legs.append(LegResult(LEG_SETTLEMENT_GL, LEG_PENDING,
+                              detail="A ledger event of the original or the return is not yet posted."))
+    else:
+        # outgoing: clearing nets to zero; incoming: the suspense account does
+        clearing_code = (by_key[keys[0]].get("creditLeg") or {}).get("glAccountCode")
+        net = _clearing_account_net(events, clearing_code) if clearing_code else None
+        if net == 0:
+            legs.append(LegResult(LEG_SETTLEMENT_GL, LEG_MATCH,
+                                  detail=f"The original and its return net account "
+                                         f"{clearing_code} to zero."))
+        else:
+            legs.append(LegResult(LEG_SETTLEMENT_GL, LEG_MISMATCH,
+                                  detail=f"Account {clearing_code} nets to {net}, not zero, "
+                                         "across the original and its return."))
+
+    results = [lg.result for lg in legs]
+    overall = DISCREPANT if LEG_MISMATCH in results else PENDING if LEG_PENDING in results \
+        else CLOSED_RETURNED
+    return ReconciliationCheck(
+        payment_id=payment_id, legs=legs, overall=overall,
+        settlement_position_id=(reverse or {}).get("settlementPositionId"),
+    )
+
+
 def compute_reconciliation(
     payment_id: str,
     connection: MongoDBConnection,
@@ -374,6 +497,8 @@ def compute_reconciliation(
 
     if (payment.get("lifecycle") or {}).get("currentState") == _REJECTED_STATE:
         return _compute_rejected(payment, connection, db_name)
+    if _has_return(payment):
+        return _compute_returned(payment, connection, db_name)
 
     rail = payment.get("rail")
     is_internal = rail == "INTERNAL"
@@ -830,6 +955,39 @@ def _stamp_closed_rejected(payments, payment_id: str, check: ReconciliationCheck
     )
 
 
+def _stamp_closed_returned(payments, payment_id: str, check: ReconciliationCheck, ri_coll) -> None:
+    """Close a returned payment's item. The payment is NOT advanced (RETURNED is terminal); its
+    `reconciliationStatus` is the sweep marker. The RETURN payment, which the sweep never checks on
+    its own, closes with it: SETTLED -> RECONCILED."""
+    item = _upsert_reconciliation_item(ri_coll, check)
+    now = _now_utc()
+    original = payments.find_one({"paymentId": payment_id}, {"refs": 1}) or {}
+    payments.update_one(
+        {"paymentId": payment_id},
+        {"$set": {"lifecycle.reconciliationStatus": CLOSED_RETURNED,
+                  "refs.returnReconciliationItemId": item["reconciliationItemId"],
+                  "updatedAt": now}},
+    )
+    return_id = (original.get("refs") or {}).get("returnPaymentId")
+    if return_id:
+        payment_events.advance_with_event(
+            payments,
+            {"paymentId": return_id, "lifecycle.currentState": _SETTLED},
+            {
+                "lifecycle.currentState": _RECONCILED_STATE,
+                "lifecycle.stateEnteredAt": now,
+                "lifecycle.reconciliationStatus": RECONCILED,
+                "status": _RECONCILED_STATE,
+                "updatedAt": now,
+                "refs.reconciliationItemId": item["reconciliationItemId"],
+            },
+            {
+                "state": _RECONCILED_STATE, "at": now, "actor": _ACTOR, "actorType": _ACTOR_TYPE,
+                "reason": f"Closed with the return of {payment_id} — {item['reconciliationItemId']}",
+            },
+        )
+
+
 def _discrepancy_detail(mismatch: Optional[LegResult]) -> dict:
     if mismatch is None:
         return {"discrepancyAmount": None,
@@ -949,6 +1107,11 @@ def reconcile_payment(payment_id: str, connection: MongoDBConnection, db_name: s
     ri_coll = connection.get_collection(db_name, "reconciliationItems")
     exc_coll = connection.get_collection(db_name, "exceptions")
 
+    # A RETURN payment is never reconciled on its own: its original's item covers both.
+    own = payments.find_one({"paymentId": payment_id}, {"returnOf": 1}) or {}
+    if own.get("returnOf"):
+        payment_id = own["returnOf"]["paymentId"]
+
     check = compute_reconciliation(payment_id, connection, db_name)
     if check is None:
         return None, None
@@ -963,6 +1126,10 @@ def reconcile_payment(payment_id: str, connection: MongoDBConnection, db_name: s
         _stamp_closed_rejected(payments, payment_id, check, ri_coll)
         logger.info("reconciliation CLOSED_REJECTED paymentId=%s", payment_id)
         return check, CLOSED_REJECTED
+    if check.overall == CLOSED_RETURNED:
+        _stamp_closed_returned(payments, payment_id, check, ri_coll)
+        logger.info("reconciliation CLOSED_RETURNED paymentId=%s", payment_id)
+        return check, CLOSED_RETURNED
     if check.overall == DISCREPANT:
         _stamp_discrepant(payments, payment_id, check, ri_coll, exc_coll)
         logger.warning(
@@ -986,12 +1153,21 @@ def _rejected_needs_check(payment: dict) -> bool:
     return not closed or lifecycle.get("reconciliationStatus") == DISCREPANT
 
 
+def _returned_needs_check(payment: dict) -> bool:
+    """A RETURNED payment with a return is checked until its item closes; DISCREPANT is re-checked."""
+    return _has_return(payment) and \
+        (payment.get("lifecycle") or {}).get("reconciliationStatus") != CLOSED_RETURNED
+
+
 def is_eligible(payment: dict) -> bool:
-    """SETTLED (external) or POSTED (internal) and not yet RECONCILED, or REJECTED and not yet closed."""
+    """SETTLED (external) or POSTED (internal) and not yet RECONCILED, REJECTED and not yet closed,
+    or RETURNED and not yet closed. A RETURN payment is never eligible: its original covers it."""
+    if payment.get("returnOf"):
+        return False
     lifecycle = payment.get("lifecycle") or {}
     return ((lifecycle.get("currentState") in _ELIGIBLE_STATES
              and lifecycle.get("reconciliationStatus") != RECONCILED)
-            or _rejected_needs_check(payment))
+            or _rejected_needs_check(payment) or _returned_needs_check(payment))
 
 
 def reconcile_settled_payments(connection: MongoDBConnection, db_name: str,
@@ -1009,9 +1185,16 @@ def reconcile_settled_payments(connection: MongoDBConnection, db_name: str,
         {
             "lifecycle.currentState": {"$in": list(_ELIGIBLE_STATES)},
             "lifecycle.reconciliationStatus": {"$ne": RECONCILED},
+            "returnOf": {"$exists": False},
         },
         {"_id": 0, "paymentId": 1, "clientReference": 1},
     ))
+    eligible += [
+        {"paymentId": d.get("paymentId")} for d in payments.find(
+            {"lifecycle.currentState": _RETURNED_STATE, "refs.returnPaymentId": {"$ne": None}},
+            {"_id": 0, "paymentId": 1, "lifecycle": 1, "refs": 1},
+        ) if _returned_needs_check(d)
+    ]
     eligible += [
         {"paymentId": d.get("paymentId")} for d in payments.find(
             {"lifecycle.currentState": _REJECTED_STATE},
@@ -1019,7 +1202,8 @@ def reconcile_settled_payments(connection: MongoDBConnection, db_name: str,
         ) if _rejected_needs_check(d)
     ]
 
-    counts = {RECONCILED: 0, DISCREPANT: 0, PENDING: 0, OUTCOME_MISSING: 0, CLOSED_REJECTED: 0}
+    counts = {RECONCILED: 0, DISCREPANT: 0, PENDING: 0, OUTCOME_MISSING: 0, CLOSED_REJECTED: 0,
+              CLOSED_RETURNED: 0}
     for doc in eligible:
         payment_id = doc.get("paymentId")
         if not payment_id:
@@ -1046,6 +1230,7 @@ def reconcile_settled_payments(connection: MongoDBConnection, db_name: str,
     return {"reconciled": counts[RECONCILED], "discrepant": counts[DISCREPANT],
             "pending": counts[PENDING] + counts[OUTCOME_MISSING],
             "missing": counts[OUTCOME_MISSING], "closedRejected": counts[CLOSED_REJECTED],
+            "closedReturned": counts[CLOSED_RETURNED],
             "eligible": len(eligible)}
 
 

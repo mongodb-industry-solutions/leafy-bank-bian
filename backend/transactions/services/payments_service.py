@@ -205,6 +205,7 @@ class PaymentsService:
         settlement_outcome: Optional[str] = None,
         statement_outcome: Optional[str] = None,
         simulated_rejection: Optional[dict] = None,
+        simulated_return: Optional[dict] = None,
         settlement_method: Optional[str] = None,
         clock_run_id: Optional[str] = None,
         simulate_dual_approval: bool = False,
@@ -256,6 +257,7 @@ class PaymentsService:
             statement_outcome=("FEE_DEDUCTED" if settlement_outcome == "UNMATCHED"
                                else statement_outcome),
             simulated_rejection=simulated_rejection,
+            simulated_return=simulated_return,
             settlement_method=settlement_method,
             clock_run_id=clock_run_id,
             simulate_dual_approval=simulate_dual_approval,
@@ -530,6 +532,25 @@ class PaymentsService:
         ctx.inbound_message_id = (payment.get("refs") or {}).get("canonicalJsonId")
         return ctx
 
+    def return_payment(
+        self, payment_id: str, *, reason_code: str, additional_text: Optional[str] = None,
+    ) -> dict:
+        """Return a settled wire in full (wire returns plan). Returns the RETURN payment.
+
+        Raises `ReturnRefused` (409) when the payment cannot be returned, `ReturnReasonError`
+        (422) for an unusable reason, and `ValueError("... not found")` (404).
+        """
+        from contexts.payment_settlement import returns
+
+        payment = self.payments.find_one({"paymentId": payment_id})
+        if payment is None:
+            raise ValueError(f"Payment {payment_id} not found.")
+        send_back = (returns.return_incoming if payment.get("direction") == "INBOUND"
+                     else returns.return_outgoing)
+        return send_back(
+            self._collections(), payment, reason_code=reason_code, additional_text=additional_text,
+        )
+
     def resolve_uta(
         self,
         exception_id: str,
@@ -537,6 +558,7 @@ class PaymentsService:
         action: str,
         matched_account_id: Optional[str] = None,
         return_reason_code: Optional[str] = None,
+        return_additional_text: Optional[str] = None,
         note: Optional[str] = None,
     ) -> dict:
         """Resolve one Unable-to-Apply exception (FR-9.IN2). Returns the updated exception.
@@ -584,6 +606,7 @@ class PaymentsService:
         else:  # RETURN
             uta.build_return(
                 self, payment, return_reason_code=return_reason_code,
+                additional_text=return_additional_text,
             )
 
         self._mark_exception_resolved(
@@ -686,6 +709,7 @@ class PaymentsService:
             statement_outcome=payment.get("simulatedStatementOutcome"),
             # Wire rejects D3: same hold-and-resume rule for the rejection lever.
             simulated_rejection=payment.get("simulatedRejection"),
+            simulated_return=payment.get("simulatedReturn"),
             # Same rule for the settlement method: a resumed COVER wire stays COVER.
             settlement_method=payment.get("settlementMethod"),
         )

@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from contexts.financial_gateway.domain import pacs002
+from contexts.financial_gateway.domain import pacs002, pacs004
 from contexts.payment_order_initiation.domain import lifecycle, lifecycle_history
 from contexts.payment_rail.domain import execution_documents, gpi, pacs008, pacs009
 from database.connection import MongoDBConnection
@@ -246,9 +246,15 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
     )
     payment["executions"] = [
         _with_xml(e) for e in all_executions
-        if e.get("messageType") != execution_documents.PACS002
+        if e.get("messageType") not in (execution_documents.PACS002, execution_documents.PACS004)
         and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
+    # Wire returns: the pacs.004 of a RETURN payment, in its own list for the same reason.
+    payment["returnMessages"] = [
+        _with_xml(e) for e in all_executions
+        if e.get("messageType") == execution_documents.PACS004
+    ]
+    payment["linkedReturn"] = _linked_return(connection, db_name, payment)
     # A COVER wire's pacs.009 COV: the same attempt, its own list so "the last attempt" stays the
     # customer pacs.008. Empty for a SERIAL wire.
     payment["coverExecutions"] = [
@@ -351,6 +357,25 @@ def _creation_order(payment: dict) -> tuple:
     return (created is None, str(created or ""), payment["paymentId"])
 
 
+def _linked_return(connection: MongoDBConnection, db_name: str, payment: dict) -> Optional[dict]:
+    """The other half of the original/return link, as a small summary the payment view can show.
+
+    On a returned original it is the RETURN payment; on a RETURN payment it is the original.
+    """
+    other_id = ((payment.get("refs") or {}).get("returnPaymentId")
+                or (payment.get("returnOf") or {}).get("paymentId"))
+    if not other_id:
+        return None
+    other = _payments(connection, db_name).find_one(
+        {"paymentId": other_id},
+        {"_id": 0, "paymentId": 1, "status": 1, "direction": 1, "amount": 1, "currency": 1,
+         "return": 1, "returnReason": 1, "clearing.settledAt": 1})
+    if other is None:
+        return None
+    role = "ORIGINAL" if payment.get("returnOf") else "RETURN"
+    return {"role": role, **other}
+
+
 def _with_xml(execution: dict) -> dict:
     """Attach the ISO 20022 XML rendering of the stored message.
 
@@ -368,6 +393,7 @@ def _with_xml(execution: dict) -> dict:
         render = {
             execution_documents.PACS002: pacs002.to_xml,
             execution_documents.PACS009: pacs009.to_xml,
+            execution_documents.PACS004: pacs004.to_xml,
         }.get(execution.get("messageType"), pacs008.to_xml)
         execution["messageXml"] = render(message)
     return execution

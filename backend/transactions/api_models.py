@@ -193,6 +193,26 @@ class InternalDetailsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class SimulatedReturnBody(BaseModel):
+    """Wire returns plan D7: the beneficiary bank returns this wire after it settles.
+
+    The reason code is checked against the return catalog (`return_reasons`) at capture; MS03
+    needs `additionalText`.
+    """
+
+    reasonCode: str
+    additionalText: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class WireReturnRequest(BaseModel):
+    """`POST /workflow/payments/{paymentId}/return` — return a settled outgoing wire now."""
+
+    reasonCode: str
+    additionalText: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+
+
 class SimulatedRejectionBody(BaseModel):
     """Wire rejects plan D3: where an outgoing wire is refused, and with which ISO code.
 
@@ -264,6 +284,9 @@ class PaymentOrderInitiateRequest(BaseModel):
     # Wire rejects plan D3. Makes an outgoing wire be refused at a chosen point with a chosen
     # ISO reason code. Persisted as `simulatedRejection` for the same hold-and-resume reason.
     simulatedRejection: Optional[SimulatedRejectionBody] = None
+    # Wire returns plan D7. The wire settles, then the beneficiary bank returns it in full.
+    # WIRE only; persisted as `simulatedReturn` for the same hold-and-resume reason.
+    simulatedReturn: Optional[SimulatedReturnBody] = None
     # How the wire's funds reach the beneficiary bank: SERIAL (one pacs.008 along the route, the
     # default) or COVER (a pacs.008 direct plus a pacs.009 COV through the correspondents).
     # WIRE only. Whether a COVER wire has a funding chain is a stage 4 routing question.
@@ -275,6 +298,10 @@ class PaymentOrderInitiateRequest(BaseModel):
     def _check_cross_field_rules(self):
         if self.simulatedRejection is not None and self.rail != "WIRE":
             raise ValueError("simulatedRejection applies to the WIRE rail only.")
+        if self.simulatedReturn is not None and self.rail != "WIRE":
+            raise ValueError("simulatedReturn applies to the WIRE rail only.")
+        if self.simulatedReturn is not None and self.simulatedRejection is not None:
+            raise ValueError("A wire cannot be both rejected and returned; set one lever.")
         if self.settlementMethod is not None and self.rail != "WIRE":
             raise ValueError("settlementMethod applies to the WIRE rail only.")
         supplied = [n for n in _ENVELOPE_RAIL if getattr(self, n) is not None]
@@ -541,6 +568,8 @@ class UtaResolveRequest(BaseModel):
     matchedAccountId: Optional[str] = None
     # RETURN only — an ISO 20022 ExternalReturnReason1Code.
     returnReasonCode: Optional[str] = None
+    # RETURN only — free text the pacs.004 carries (required for MS03).
+    returnAdditionalText: Optional[str] = None
     note: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
 

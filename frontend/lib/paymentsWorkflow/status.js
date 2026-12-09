@@ -107,6 +107,7 @@ export const pillFamily = (status) => {
     case "REVERSED":
     case "REFUNDED":
     case "CLOSED_REJECTED":
+    case "CLOSED_RETURNED":
       return "purple";
     // Needs an operator: a reconciliation break, or an inbound Unable-to-Apply (FR-9.IN1),
     // an arrived payment that cannot be credited.

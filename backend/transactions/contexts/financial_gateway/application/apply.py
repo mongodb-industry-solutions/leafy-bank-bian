@@ -276,6 +276,8 @@ def _credit(ctx: PaymentContext, now: datetime) -> None:
             now=now,
             direction="INBOUND",
         )
+        if ctx.return_of:
+            txn_doc["description"] = f"Return of funds — {ctx.return_of.get('paymentId')}"
         c.transactions.insert_one(txn_doc, session=session)
 
         # The BENEFICIARY is notified on an inbound payment — they received money. The
@@ -378,6 +380,10 @@ def _settle_on_arrival(ctx: PaymentContext, now: datetime) -> None:
         },
     )
     ctx.result = ctx.collections.payments.find_one({"_id": ctx.payment_oid})
+    if ctx.return_of:
+        # The return's own movement is not a credit report on the original's UETR: the
+        # original's tracker is closed with RETURNED by the return service.
+        return
     # GPI (decision 3): our one report on a received wire — credited.
     gpi_tracking.track_inbound(
         ctx.collections.payments, ctx.result, now=now, outcome=gpi.CREDITED,
@@ -437,10 +443,38 @@ def _write_position(ctx: PaymentContext, now: datetime) -> str:
         "createdAt": now,
         "sourceSystem": "leafy-bank-payments-service",
     }
+    if ctx.return_of:
+        return _store_return_position(ctx, doc)
     # Same store as the outbound writer: one PRIMARY position per payment, keyed (paymentId, leg).
     return settle._store_primary_position(
         ctx.collections.db["settlementPositions"], doc, "CORRESPONDENT", settle.MATCHED,
     )
+
+
+def _store_return_position(ctx: PaymentContext, doc: dict) -> str:
+    """The reverse position of a return: leg RETURN, on the RETURN payment, tied to the original.
+
+    `(paymentId, leg)` is unique, so a resumed return finds its own row instead of adding one.
+    """
+    from shared import settlement_legs as leg_codes
+
+    positions = ctx.collections.db["settlementPositions"]
+    existing = positions.find_one({"paymentId": ctx.payment_id, "leg": leg_codes.RETURN})
+    if existing is not None:
+        return existing["settlementPositionId"]
+    doc = {
+        **doc,
+        "leg": leg_codes.RETURN,
+        "runCount": 1,
+        "originalPaymentId": ctx.return_of.get("paymentId"),
+        "modelLabel": ("Return from suspense" if ctx.return_of.get("suspenseRelease")
+                       else "Return via correspondent"),
+        "clearingAccountCode": (None if ctx.return_of.get("suspenseRelease")
+                                else doc.get("clearingAccountCode")),
+        "batchRef": f"RETURN-{doc['createdAt'].date().isoformat()}",
+    }
+    positions.insert_one(doc)
+    return doc["settlementPositionId"]
 
 
 def _incoming_initiator(reason_code: str, payment: dict) -> str:

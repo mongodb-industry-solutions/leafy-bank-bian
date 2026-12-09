@@ -271,6 +271,8 @@ def _initiate_kwargs(body) -> dict:
         "statement_outcome": body.simulatedStatementOutcome,
         "simulated_rejection": (
             body.simulatedRejection.model_dump() if body.simulatedRejection else None),
+        "simulated_return": (
+            body.simulatedReturn.model_dump() if body.simulatedReturn else None),
         "settlement_method": body.settlementMethod,
     }
 

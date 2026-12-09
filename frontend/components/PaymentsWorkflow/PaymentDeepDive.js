@@ -98,7 +98,7 @@ function nodeStates(stages, paymentStatus, rejection) {
       if (FAILED_STATES.has(ownStatus)) return "failed";
       if (SUCCESS_TERMINAL.has(ownStatus)) return "completed";
       // A rejected payment's reconciliation closes with nothing settled: finished, but not a success.
-      if (ownStatus === "CLOSED_REJECTED") return "closed";
+      if (ownStatus === "CLOSED_REJECTED" || ownStatus === "CLOSED_RETURNED") return "closed";
       // Reached but not terminal (PENDING, etc.): in flight. Never reached: not started.
       return s.reached ? "current" : "pending";
     }
@@ -739,7 +739,8 @@ function ReconciliationTieOut({ data, payment }) {
   // verdict for the leg that proves it.
   const na = payment?.rail === "INTERNAL"
     ? "N/A — book transfer"
-    : check.overallResult === "CLOSED_REJECTED" ? "N/A — rejected, nothing settled" : "N/A";
+    : check.overallResult === "CLOSED_REJECTED" ? "N/A — rejected, nothing settled"
+    : check.overallResult === "CLOSED_RETURNED" ? "N/A — returned" : "N/A";
   const rows = [
     {
       label: "Payment order",
@@ -819,11 +820,13 @@ function ReconciliationTieOut({ data, payment }) {
         })}
       </div>
       <div className={styles.reconVerdict}>
-        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" ? "purple" : overall === "DISCREPANT" ? "orange" : "blue"}>
+        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" || overall === "CLOSED_RETURNED" ? "purple" : overall === "DISCREPANT" ? "orange" : "blue"}>
           {overall === "RECONCILED"
             ? "=> RECONCILED"
             : overall === "CLOSED_REJECTED"
               ? "=> CLOSED — rejected, nothing settled"
+            : overall === "CLOSED_RETURNED"
+              ? "=> CLOSED — returned, original and return net to zero"
             : overall === "DISCREPANT"
               ? "DISCREPANT — discrepancy flagged"
               : (check.legs || []).some((l) => l.reason === "AWAITING_STATEMENT")
@@ -874,6 +877,75 @@ function rejectionSummary(payment) {
     : stage <= 5 ? (inbound ? "Nothing was posted." : "Nothing was debited.")
     : null;
   return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
+}
+
+/** Wire returns: the original/return link, and the "return this settled payment" action.
+ *  A settled outgoing wire can be sent back once, in full (simulated pacs.004 from the beneficiary
+ *  bank); the customer is credited when the funds arrive. Incoming returns come from the UTA queue. */
+function ReturnPanel({ payment, onReturn }) {
+  const [reason, setReason] = useState("AC04");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  if (!payment) return null;
+  const link = payment.linkedReturn;
+  const state = payment.lifecycle?.currentState || payment.status;
+  const returnable =
+    payment.rail === "WIRE" && payment.direction !== "INBOUND" && !payment.returnOf &&
+    ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
+  if (!link && !returnable) return null;
+  const r = payment.return || payment.returnReason;
+  return (
+    <div className={styles.stageIntro} data-testid="return-panel">
+      {link && (
+        <>
+          <div className={styles.stageIntroLabel}>
+            {link.role === "RETURN" ? "Returned" : "Return of an earlier payment"}
+          </div>
+          <div className={styles.stageIntroText}>
+            {link.role === "RETURN"
+              ? `This payment was returned by ${link.paymentId} (${link.status}).`
+              : `This payment returns ${link.paymentId} (${link.status}).`}
+            {r?.reasonCode && ` Reason ${r.reasonCode}${r.reasonText ? `: ${r.reasonText}` : ""}.`}
+            {r?.additionalText && ` ${r.additionalText}`}
+          </div>
+        </>
+      )}
+      {returnable && !link && (
+        <>
+          <div className={styles.stageIntroLabel}>Return this settled payment</div>
+          <div className={styles.resolveField}>
+            <label className={styles.resolveFieldLabel} htmlFor="wire-return-reason">
+              Return reason (pacs.004 from the beneficiary bank)
+            </label>
+            <Select id="wire-return-reason" size="small" value={reason} onChange={setReason} allowDeselect={false}>
+              {OUTGOING_RETURN_REASONS.map(([code, label]) => (
+                <Option key={code} value={code}>{label}</Option>
+              ))}
+            </Select>
+          </div>
+          {reason === "MS03" && (
+            <TextInput label="Additional text" value={text} onChange={(e) => setText(e.target.value)} />
+          )}
+          <Button
+            size="small"
+            variant="primary"
+            disabled={busy || (reason === "MS03" && !text.trim())}
+            onClick={async () => {
+              setBusy(true);
+              setErr(null);
+              const e = await onReturn(reason, text.trim() || undefined);
+              setErr(e || null);
+              setBusy(false);
+            }}
+          >
+            Return payment
+          </Button>
+          {err && <div className={styles.muted}>{String(err)}</div>}
+        </>
+      )}
+    </div>
+  );
 }
 
 /** The pacs.002 status reports on a payment (`statusReports[]`): received from the rail about
@@ -1979,13 +2051,17 @@ function withUnclaimedStatementLines(twins, open, payment) {
 // the panel routes by data rather than by a hardcoded category check at the call site.
 const UTA_ACTIONS = new Set(["REPAIR", "RETURN"]);
 
-// ISO 20022 ExternalReturnReason1Code — the subset the backend's pacs.004 builder accepts.
-// Mirrors `pacs004.RETURN_REASON_CODES`; an operator picks the reason the sender will see.
+// ISO 20022 ExternalReturnReason1Code. Mirrors `return_reasons` (backend): the three PDF reasons for a
+// return of either direction, plus AC01 and RR04 which only an incoming (unable-to-apply) return uses.
+const OUTGOING_RETURN_REASONS = [
+  ["AC04", "AC04 — Closed beneficiary account"],
+  ["AC03", "AC03 — Invalid beneficiary account number"],
+  ["MS03", "MS03 — Unable to apply (needs text)"],
+];
 const RETURN_REASONS = [
+  ...OUTGOING_RETURN_REASONS,
   ["AC01", "AC01 — Incorrect account number"],
-  ["AC04", "AC04 — Closed account number"],
   ["RR04", "RR04 — Regulatory reason"],
-  ["MS03", "MS03 — No reason specified"],
 ];
 const SEVERITY_LABEL = {
   ACTION_REQUIRED: "Action required",
@@ -2079,6 +2155,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // is one click, which is exactly what her demo panel shows.
   const [repairAccount, setRepairAccount] = useState("");
   const [returnReason, setReturnReason] = useState("AC01");
+  const [returnText, setReturnText] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
   const twinCandidates = useLinkCandidates(baseOpen?.category, refreshKey);
   const linkCandidates = withUnclaimedStatementLines(twinCandidates, baseOpen, payment);
@@ -2132,6 +2209,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
           matchedAccountId:
             action === "REPAIR" ? repairAccount || suggestedAccount : undefined,
           returnReasonCode: action === "RETURN" ? returnReason : undefined,
+          returnAdditionalText: action === "RETURN" && returnReason === "MS03" ? returnText.trim() || undefined : undefined,
           note: note || undefined,
         });
       }
@@ -2205,6 +2283,9 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                   ))}
                 </Select>
               </div>
+              {returnReason === "MS03" && (
+                <TextInput label="Additional text (required for MS03)" value={returnText} onChange={(e) => setReturnText(e.target.value)} />
+              )}
             </>
           )}
           {canLink && (
@@ -2572,11 +2653,22 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
   // because REPAIR and RETURN carry fields none of the outbound actions has — see
   // `UTA_ACTIONS`. Same refresh discipline (defect 2026-09-28 B6): bump BOTH the detail's
   // nudge and the list's shared key, or hitting Back shows the stale OPEN row.
-  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, note } = {}) {
+  // Wire returns: send a settled outgoing wire back in full. Returns the error text, or undefined.
+  async function returnPayment(reasonCode, additionalText) {
+    const { error: err } = await coreApi(
+      `workflow/payments/${paymentId}/return`,
+      { method: "POST", body: { reasonCode, additionalText } }
+    );
+    if (err) return err;
+    setNudge((n) => n + 1);
+    if (onDataChanged) onDataChanged();
+  }
+
+  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, returnAdditionalText, note } = {}) {
     if (!excId) return;
     const { error: err } = await coreApi(
       `workflow/exceptions/${excId}/uta`,
-      { method: "POST", body: { action, matchedAccountId, returnReasonCode, note } }
+      { method: "POST", body: { action, matchedAccountId, returnReasonCode, returnAdditionalText, note } }
     );
     if (err) return err;
     setNudge((n) => n + 1);
@@ -2748,6 +2840,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
             {/* gpi reports start at stage 5 and the final one lands at stage 7, but the
                 strip shows at every stage: it renders nothing until a report exists. */}
             <GpiTracker payment={payment} lens={lens} />
+            <ReturnPanel payment={payment} onReturn={returnPayment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

@@ -53,6 +53,7 @@ from typing import Any, Optional
 
 from bson import ObjectId
 
+from contexts.financial_gateway.domain import pacs004
 from contexts.payment_rail.domain import pacs008, pacs009
 from shared.refs import derive_ref
 
@@ -71,6 +72,7 @@ INBOUND = "INBOUND"
 PACS008 = "pacs.008"
 PACS009 = "pacs.009"
 PACS002 = "pacs.002"
+PACS004 = "pacs.004"
 SENT = "SENT"
 RECEIVED = "RECEIVED"
 
@@ -130,6 +132,55 @@ def status_report_execution(
         "originalMessageRef": original_message_ref,
         "status": REJECTED,
         "railStatus": {"code": "RJCT", "reason": reason_text or reason_code, "messageRef": message_id},
+        "reasonCode": reason_code,
+        "submittedAt": now,
+        "acknowledgedAt": now,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def return_execution(
+    *,
+    payment: dict,
+    direction: str,
+    message: dict,
+    reason_code: str,
+    reason_text: Optional[str],
+    message_id: Optional[str],
+    original_execution: Optional[dict] = None,
+    original_message_ref: Optional[str] = None,
+    now: datetime,
+    oid: Optional[ObjectId] = None,
+) -> dict:
+    """A pacs.004 as a `paymentExecutions` record on the RETURN payment (wire returns plan RT1).
+
+    A message record, not an attempt: `attempt` is 0, so it never advances an attempt counter.
+    `direction` is RECEIVED for a return of our outgoing wire (the beneficiary bank sent it) and
+    SENT for the return we send of an incoming one. `originalPaymentExecutionId` and
+    `originalMessageRef` link back to the original's pacs.008. Insert-only.
+    """
+    oid = oid or ObjectId()
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "attempt": 0,
+        "leg": PRIMARY_LEG,
+        "uetr": payment.get("uetr"),
+        "rail": payment.get("rail"),
+        "amount": payment.get("amount"),
+        "currency": payment.get("currency"),
+        "messageType": PACS004,
+        "direction": direction,
+        "messageStandard": MESSAGE_STANDARDS[PACS004],
+        "messageFormat": MESSAGE_FORMATS[PACS004],
+        "message": message,
+        "originalPaymentExecutionId": (original_execution or {}).get("paymentExecutionId"),
+        "originalMessageRef": original_message_ref,
+        "status": ACKNOWLEDGED,
+        "railStatus": {"code": "RTRN", "reason": reason_text or reason_code, "messageRef": message_id},
         "reasonCode": reason_code,
         "submittedAt": now,
         "acknowledgedAt": now,
@@ -284,9 +335,9 @@ STATUS_MESSAGE_FORMAT = "pacs.002.001.08"
 # `messageStandard` / `messageFormat` per `messageType`, so an execution record names the message
 # it carries instead of assuming pacs.008. A new message type (pacs.009 at step 3) adds a row.
 MESSAGE_STANDARDS = {PACS008: pacs008.MESSAGE_STANDARD, PACS009: pacs009.MESSAGE_STANDARD,
-                     PACS002: STATUS_MESSAGE_STANDARD}
+                     PACS002: STATUS_MESSAGE_STANDARD, PACS004: pacs004.MESSAGE_STANDARD}
 MESSAGE_FORMATS = {PACS008: pacs008.MESSAGE_FORMAT, PACS009: pacs009.MESSAGE_FORMAT,
-                   PACS002: STATUS_MESSAGE_FORMAT}
+                   PACS002: STATUS_MESSAGE_FORMAT, PACS004: pacs004.MESSAGE_FORMAT}
 MAPPING_VERSIONS = {PACS008: pacs008.MAPPING_VERSION, PACS009: pacs009.MAPPING_VERSION}
 # `canonicalJsonStorage.purpose` of the cover message, so a reader can pick it without parsing.
 COVER_PURPOSE = "COVER_PAYMENT"

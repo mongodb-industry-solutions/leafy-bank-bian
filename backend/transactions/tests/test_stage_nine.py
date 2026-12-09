@@ -314,6 +314,32 @@ def _db_payment(db, *, idx=0):
     return pays[idx]
 
 
+def _returned_wire(service, db):
+    """The state the retired domestic EXCEPTION lever used to leave: a wire RETURNED before
+    settlement with an OPEN SETTLEMENT_RETURNED exception and the debtor still debited.
+
+    A domestic refusal is now a return AFTER settlement (wire returns plan D7), so this state is
+    built by hand to keep exercising the operator RETURN_FUNDS path, which still serves
+    SETTLEMENT_RETURNED and SETTLEMENT_UNMATCHED exceptions.
+    """
+    _initiate_external(service)
+    payment = _db_payment(db)
+    lifecycle.advance(
+        db["payments"], payment["_id"], lifecycle.RETURNED, actor="payment-settlement-service",
+        reason="SIMULATED settlement returned — RETURNED_EXCEPTION",
+        from_state=lifecycle.IN_PROGRESS,
+        extra={"lifecycle.settlementStatus": "RETURNED", "clearing.returnCode": "RETURNED_EXCEPTION"},
+    )
+    stored = db["payments"].find_one({"_id": payment["_id"]})
+    record_exception(
+        _collections_from(db), stored, CATEGORY_SETTLEMENT_RETURNED,
+        detail={"returnCode": "RETURNED_EXCEPTION", "expectedAmount": stored["amount"],
+                "actualAmount": 0, "discrepancyAmount": None, "discrepancyReason": None,
+                "duplicateOf": None},
+        source={"stage": SOURCE_STAGE_SETTLE, "service": SERVICE_TRANSACTIONS},
+    )
+
+
 def test_an_unmatched_wire_settles_with_no_stage7_exception(service, db):
     """Sep 17 L1264-1270: an unmatched settlement still SETTLES — the GL posts the full
     amount and stage 8 raises the discrepancy. Stage 7 opens no exception."""
@@ -348,14 +374,20 @@ def test_unmatched_is_an_alias_for_a_fee_deducted_statement_line(service, db):
     assert pos["actualAmount"] is None, "A2: only the statement line supplies the actual"
 
 
-def test_an_exception_wire_ends_returned_with_an_open_settlement_returned_exception(service, db):
+def test_a_domestic_exception_wire_settles_and_is_left_for_the_return_service(service, db):
+    """Wire returns D7: a domestic beneficiary-bank refusal is a return AFTER settlement, so the
+    wire settles like MATCHED, opens no stage-7 exception and carries the AC04 return lever."""
+    from contexts.payment_settlement import settle
+    from tests.test_payments_service import FakeConnection
+
     _initiate_external(service, settlement_outcome="EXCEPTION")
     payment = _db_payment(db)
-    assert payment["lifecycle"]["currentState"] == lifecycle.RETURNED
-    excs = _exceptions(db)
-    assert len(excs) == 1
-    assert excs[0]["category"] == CATEGORY_SETTLEMENT_RETURNED
-    assert excs[0]["detail"]["returnCode"] == "RETURNED_EXCEPTION"
+    assert payment["lifecycle"]["currentState"] == lifecycle.IN_PROGRESS
+    assert payment["simulatedReturn"] == {"reasonCode": "AC04"}
+    assert _exceptions(db) == []
+
+    assert settle.complete_due(FakeConnection(db), "leafy_bank_bian", delay_seconds=0) == 1
+    assert _db_payment(db)["lifecycle"]["currentState"] == lifecycle.SETTLED
 
 
 def test_a_delayed_wire_holds_at_in_progress_with_a_settlement_delayed_exception(service, db):
@@ -450,7 +482,7 @@ def _collections_from(db):
 
 
 def test_return_of_funds_restores_the_debtor_and_clears_1131_with_a_compensating_txn(service, db):
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     payment = _db_payment(db)
     assert payment["lifecycle"]["currentState"] == lifecycle.RETURNED
 
@@ -495,7 +527,7 @@ def test_return_of_funds_restores_the_debtor_and_clears_1131_with_a_compensating
 def test_return_of_funds_raises_when_no_boundary_txn_exists(service, db):
     """A payment with no transactions doc (e.g. a REJECTED-at-initiation payment) cannot be
     reversed — there is nothing to undo. The guard raises rather than silently no-op."""
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     payment = _db_payment(db)
     # wipe the transactions doc to simulate a payment that never moved money
     db["transactions"].docs.clear()
@@ -758,7 +790,7 @@ def test_resolve_dismiss_closes_an_informational_duplicate_signal(service, db):
 
 
 def test_resolve_return_funds_restores_the_debtor(service, db):
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     exc = _exc(db)
     assert exc["category"] == CATEGORY_SETTLEMENT_RETURNED
     payment = _db_payment(db)
@@ -866,7 +898,7 @@ def test_b2_return_funds_is_idempotent_a_second_resolve_does_not_double_compensa
     write must not restore the debtor twice. The first RETURN_FUNDS wins the OPEN claim
     inside its ACID txn; the second finds the exception no longer OPEN and aborts before any
     balance change. Pinning the money invariant: exactly one reversal, debtor restored once."""
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     exc = _exc(db)
     payment = _db_payment(db)
     debtor_id = payment["debtor"]["accountId"]
@@ -895,7 +927,7 @@ def test_b2_return_funds_aborts_if_a_reversal_already_exists(service, db):
     from contexts.payment_rail import documents
     from datetime import datetime, timezone
 
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     exc = _exc(db)
     payment = _db_payment(db)
     original = db["transactions"].find_one({"paymentId": payment["paymentId"]})
@@ -927,7 +959,7 @@ def test_b2_return_funds_maps_a_reversal_unique_collision_to_a_conflict(service,
     from datetime import datetime, timezone
     from process.exceptions import ExceptionConflict
 
-    _initiate_external(service, settlement_outcome="EXCEPTION")
+    _returned_wire(service, db)
     exc = _exc(db)
     payment = _db_payment(db)
     original = db["transactions"].find_one({"paymentId": payment["paymentId"]})

@@ -459,6 +459,9 @@ def trace_payment(
             f"{payment_id}-FEE",
             f"{payment_id}-SETTLEMENT",
             f"{payment_id}-REV",
+            # Wire returns: funds held in suspense, or released for a repair.
+            f"{payment_id}-SUSP",
+            f"{payment_id}-SUSP-REL",
             # A4's approved POST_ADJUSTMENT (Dr 5214 / Cr 1111) — the showcase's R1 evidence.
             f"{payment_id}-ADJ",
             # ...and its recovery from the debtor (Dr customer deposit / Cr 5214).

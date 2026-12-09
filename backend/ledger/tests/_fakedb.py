@@ -35,6 +35,8 @@ def _matches(doc: dict, query: dict) -> bool:
                 continue
             if isinstance(want, dict) and set(want) == {"$in"} and None in want["$in"]:
                 continue
+            if isinstance(want, dict) and set(want) == {"$exists"} and not want["$exists"]:
+                continue
             return False
         if isinstance(want, dict):
             if "$in" in want and have not in want["$in"]:
@@ -49,8 +51,8 @@ def _matches(doc: dict, query: dict) -> bool:
                 return False
             if "$lte" in want and not have <= want["$lte"]:
                 return False
-            if "$exists" in want:
-                return False          # not needed by any caller yet
+            if "$exists" in want and not want["$exists"]:
+                return False
         elif have != want:
             return False
     return True

@@ -38,8 +38,8 @@
         },
         "overallResult": {
           "bsonType": "string",
-          "enum": ["RECONCILED", "DISCREPANT", "PENDING", "CLOSED_REJECTED"],
-          "description": "RECONCILED only when every leg is MATCH or NOT_APPLICABLE. DISCREPANT if any leg MISMATCH. PENDING if any leg is not yet checkable (retried next batch). CLOSED_REJECTED when a REJECTED payment's legs all agree: nothing settled, so it is never RECONCILED."
+          "enum": ["RECONCILED", "DISCREPANT", "PENDING", "CLOSED_REJECTED", "CLOSED_RETURNED"],
+          "description": "RECONCILED only when every leg is MATCH or NOT_APPLICABLE. DISCREPANT if any leg MISMATCH. PENDING if any leg is not yet checkable (retried next batch). CLOSED_REJECTED when a REJECTED payment's legs all agree: nothing settled, so it is never RECONCILED. CLOSED_RETURNED when a RETURNED payment's original and reverse legs agree and net to zero."
         },
         "journalEntryId": {
           "bsonType": ["string", "null"],

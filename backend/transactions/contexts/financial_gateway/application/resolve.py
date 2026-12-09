@@ -293,7 +293,7 @@ def _fail(
     So the resolution is recorded, an open UTA exception is raised into the queue, and the
     saga halts with the payment parked. `resolve_uta` resumes or returns it.
     """
-    from contexts.financial_gateway.application import uta
+    from contexts.financial_gateway.application import suspense, uta
 
     ctx.beneficiary_match = outcome
     _write_resolution(
@@ -302,6 +302,8 @@ def _fail(
         account_status=account_status,
     )
 
+    # The funds have arrived and cannot be applied: hold them in suspense (wire returns D5).
+    suspense.hold(ctx)
     uta.record(ctx, reason=reason, stage=STAGE)
 
     logger.info("inbound payment %s held as Unable to Apply: %s", ctx.payment_id, reason)

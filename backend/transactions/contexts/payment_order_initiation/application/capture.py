@@ -34,7 +34,7 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from contexts.payment_order_initiation.domain import (
-    checks, lifecycle, payment_document, reject_reasons,
+    checks, lifecycle, payment_document, reject_reasons, return_reasons,
 )
 from process.payment_context import PaymentContext
 from shared import business_clock
@@ -139,6 +139,13 @@ def run(ctx: PaymentContext) -> None:
                 (ctx.payment_doc.get("wireDetails") or {}).get("wireType"))
         except reject_reasons.RejectReasonError as exc:
             raise ValueError(f"simulatedRejection: {exc}") from exc
+    if ctx.simulated_return:
+        try:
+            return_reasons.resolve(
+                ctx.simulated_return.get("reasonCode"), return_reasons.OUTGOING,
+                ctx.simulated_return.get("additionalText"))
+        except return_reasons.ReturnReasonError as exc:
+            raise ValueError(f"simulatedReturn: {exc}") from exc
     try:
         lifecycle.insert_payment(c.payments, ctx.payment_doc)
     except DuplicateKeyError:
