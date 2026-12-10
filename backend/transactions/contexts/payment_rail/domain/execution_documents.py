@@ -89,6 +89,22 @@ ACKNOWLEDGED = "ACKNOWLEDGED"
 FAILED = "FAILED"
 REJECTED = "REJECTED"   # a pacs.002 RJCT record: the report itself, not an attempt's outcome
 
+# ACH queue states (decision 3 in plan-ach-lifecycle): an entry execution is created QUEUED at
+# stage 1 and advances in place as it is batched, transmitted and acknowledged.
+QUEUED = "QUEUED"
+BATCHED = "BATCHED"
+TRANSMITTED = "TRANSMITTED"
+
+ACH_ENTRY = "nacha.entry"
+ACH_MESSAGE_STANDARD = "NACHA"
+ACH_MESSAGE_FORMAT = "NACHA-94"
+
+_ACH_TRANSITIONS = {
+    QUEUED: {BATCHED, FAILED},
+    BATCHED: {TRANSMITTED, FAILED},
+    TRANSMITTED: {ACKNOWLEDGED, REJECTED, FAILED},
+}
+
 
 def status_report_execution(
     *,
@@ -270,6 +286,73 @@ def acknowledge(ack: Any, *, now: datetime) -> dict:
         },
         "acknowledgedAt": now,
     }
+
+
+def ach_entry_execution(
+    *,
+    payment: dict,
+    now: datetime,
+    oid: Optional[ObjectId] = None,
+) -> dict:
+    """The execution record of one ACH entry, created QUEUED (stage 1) before any file exists.
+
+    Not a message: `messageType` is `nacha.entry`, so readers that filter on
+    `{"messageType": {"$ne": PACS002}}` still see it as an attempt. `traceNumber`, `achFileId`
+    and `batchNumber` are null until the entry is batched. Returns and NOCs are further
+    documents (never an overwrite of this one).
+    """
+    oid = oid or ObjectId()
+    ach = payment.get("achDetails") or {}
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "attempt": 1,
+        "leg": PRIMARY_LEG,
+        "rail": payment.get("rail"),
+        "amount": payment.get("amount"),
+        "currency": payment.get("currency"),
+        "messageType": ACH_ENTRY,
+        "direction": OUTBOUND,
+        "messageStandard": ACH_MESSAGE_STANDARD,
+        "messageFormat": ACH_MESSAGE_FORMAT,
+        "secCode": ach.get("secCode"),
+        "transactionCode": ach.get("transactionCode"),
+        "traceNumber": None,
+        "achFileId": None,
+        "batchNumber": None,
+        "status": QUEUED,
+        "railStatus": None,
+        "submittedAt": None,
+        "acknowledgedAt": None,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def advance_ach_entry(current_status: str, new_status: str, *, now: datetime,
+                      trace_number: Optional[str] = None, ach_file_id: Optional[str] = None,
+                      batch_number: Optional[int] = None,
+                      rail_status: Optional[dict] = None) -> dict:
+    """The one `$set` that moves an ACH entry execution forward in place.
+
+    Raises ValueError for a transition the queue does not allow. Only the fields that belong to
+    the new state are set: batching sets the file, batch and trace; transmission stamps
+    `submittedAt`; an acknowledgement or rejection stamps `acknowledgedAt` and `railStatus`.
+    """
+    if new_status not in _ACH_TRANSITIONS.get(current_status, set()):
+        raise ValueError(f"ACH entry cannot move from {current_status} to {new_status}")
+    update: dict = {"status": new_status}
+    if new_status == BATCHED:
+        update.update({"traceNumber": trace_number, "achFileId": ach_file_id,
+                       "batchNumber": batch_number})
+    elif new_status == TRANSMITTED:
+        update["submittedAt"] = now
+    else:
+        update["acknowledgedAt"] = now
+        update["railStatus"] = rail_status
+    return update
 
 
 def payment_message(

@@ -515,7 +515,15 @@ def test_object_block_shapes_match_the_spec(schema, block):
 #   correspondent.instructedAgentBic — GPI plan §1b (2026-11-20): the sender correspondent,
 #   the first hop out. A new field so `correspondentBic` keeps its reconciliation meaning.
 #   Moves into the spec with the `/bump-data-model` follow-up.
-_KNOWN_BLOCK_EXTRAS = {"correspondent": {"instructedAgentBic"}}
+#   achDetails.* — ACH phase 3 (2026-12-10): transaction code, company, effective date, receiver,
+#   addenda, trace number, authorization ref. Move into the spec in the single bump after ACH
+#   is deployed.
+_KNOWN_BLOCK_EXTRAS = {
+    "correspondent": {"instructedAgentBic"},
+    "achDetails": {"transactionCode", "companyId", "companyName", "entryDescription", "sameDay",
+                   "effectiveEntryDate", "receiver", "addenda", "traceNumber",
+                   "authorizationRef"},
+}
 
 
 def test_blocks_the_spec_requires_non_null_are_objects_not_none(schema):

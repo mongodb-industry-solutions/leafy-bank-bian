@@ -1,0 +1,125 @@
+"""`achFiles` and the raw-file record in `canonicalJsonStorage` (ACH-DR-2). Pure: no DB, no clock.
+
+An `achFiles` document is the file's ledger entry: window, status, control totals, an embedded
+batch summary, and a reference to the raw NACHA text. The text itself lives in
+`canonicalJsonStorage` as a message with `purpose` ACH_FILE, like every other raw message.
+Content is insert-only; `status` is the only field that moves (`advance_file`).
+
+`fileHash` (SHA-256 of the text) is the idempotency key: a file delivered twice collides on the
+unique index instead of posting twice.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import date, datetime
+from typing import Optional
+
+from bson import ObjectId
+
+from shared.refs import derive_ref
+
+ACH_FILES = "achFiles"
+
+OUTBOUND, INBOUND = "OUTBOUND", "INBOUND"
+
+BUILT = "BUILT"
+TRANSMITTED = "TRANSMITTED"
+ACKNOWLEDGED = "ACKNOWLEDGED"
+SETTLED = "SETTLED"
+REJECTED = "REJECTED"
+
+_TRANSITIONS = {
+    BUILT: {TRANSMITTED, REJECTED},
+    TRANSMITTED: {ACKNOWLEDGED, REJECTED},
+    ACKNOWLEDGED: {SETTLED, REJECTED},
+}
+
+ACH_FILE_PURPOSE = "ACH_FILE"
+MESSAGE_STANDARD = "NACHA"
+MESSAGE_FORMAT = "NACHA-94"
+SOURCE_SYSTEM = "leafy-bank-payments-service"
+
+
+def file_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def ach_file(*, parsed: dict, text: str, direction: str, window: str, settlement_date: date,
+             payment_ids_by_trace: dict[str, str], raw_file_ref: Optional[str],
+             now: datetime, oid: Optional[ObjectId] = None) -> dict:
+    """An `achFiles` document from a parsed file (the writer's `parsed` or the parser's result).
+
+    `payment_ids_by_trace` maps a trace number to its paymentId; an entry with no mapping (an
+    inbound entry not yet matched) contributes no payment id.
+    """
+    oid = oid or ObjectId()
+    header, control = parsed["fileHeader"], parsed["fileControl"]
+    return {
+        "_id": oid,
+        "achFileId": derive_ref("ACHF", oid),
+        "direction": direction,
+        "status": BUILT if direction == OUTBOUND else ACKNOWLEDGED,
+        "window": window,
+        "settlementDate": settlement_date.isoformat(),
+        "fileCreationDate": header["fileCreationDate"],
+        "immediateOrigin": header["immediateOrigin"].strip(),
+        "immediateDestination": header["immediateDestination"].strip(),
+        "controls": {
+            "batchCount": control["batchCount"],
+            "entryCount": control["entryAddendaCount"],
+            "blockCount": control["blockCount"],
+            "entryHash": control["entryHash"],
+            "totalDebitCents": control["totalDebitCents"],
+            "totalCreditCents": control["totalCreditCents"],
+        },
+        "batches": [_batch_summary(b, payment_ids_by_trace) for b in parsed["batches"]],
+        "rawFileRef": raw_file_ref,
+        "fileHash": file_hash(text),
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def _batch_summary(batch: dict, payment_ids_by_trace: dict[str, str]) -> dict:
+    header, control = batch["header"], batch["control"]
+    return {
+        "batchNumber": header["batchNumber"],
+        "secCode": header["standardEntryClass"],
+        "companyId": header["companyIdentification"],
+        "entryDescription": header["companyEntryDescription"],
+        "entryCount": len(batch["entries"]),
+        "debitCents": control["totalDebitCents"],
+        "creditCents": control["totalCreditCents"],
+        "paymentIds": [payment_ids_by_trace[e["traceNumber"]] for e in batch["entries"]
+                       if e["traceNumber"] in payment_ids_by_trace],
+    }
+
+
+def advance_file(current_status: str, new_status: str, *, now: datetime) -> dict:
+    """The one `$set` that moves a file's status. ValueError for a transition not allowed."""
+    if new_status not in _TRANSITIONS.get(current_status, set()):
+        raise ValueError(f"ACH file cannot move from {current_status} to {new_status}")
+    return {"status": new_status, f"{new_status.lower()}At": now}
+
+
+def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: datetime,
+                     oid: Optional[ObjectId] = None) -> dict:
+    """The raw NACHA text as a `canonicalJsonStorage` message. No `paymentId`: a file carries
+    many payments. Insert-only, like every message record."""
+    oid = oid or ObjectId()
+    return {
+        "_id": oid,
+        "paymentMessageId": derive_ref("PM", oid),
+        "achFileId": ach_file_id,
+        "direction": direction,
+        "purpose": ACH_FILE_PURPOSE,
+        "messageStandard": MESSAGE_STANDARD,
+        "messageFormat": MESSAGE_FORMAT,
+        "rawText": text,
+        "fileHash": file_hash(text),
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }

@@ -181,6 +181,15 @@ PAYMENT_EXECUTIONS_INDEXES = [
         "name": "idx_payment_executions_payment_attempt",
         "keys": [("paymentId", ASCENDING), ("attempt", ASCENDING)],
     },
+    # ACH: returns and NOCs find the original entry by trace number, and one trace number is
+    # one entry. Partial on a string so wire executions (no traceNumber) and queued ACH entries
+    # (null until batched) stay out of the key.
+    {
+        "name": "idx_payment_execution_trace_number_unique",
+        "keys": [("traceNumber", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"traceNumber": {"$type": "string"}},
+    },
 ]
 
 # `settlementPositions` — one position per payment per leg (PRIMARY, COVER, RETURN). Partial on
@@ -195,6 +204,28 @@ SETTLEMENT_POSITIONS_INDEXES = [
         "unique": True,
         "partialFilterExpression": {"paymentId": {"$type": "string"}},
     },
+    # ACH net positions (ACH-DR-4): one per (window, direction, value date), no `paymentId`.
+    # Partial on `rail` so wire positions stay outside this key.
+    {
+        "name": "idx_settlement_position_ach_net_unique",
+        "keys": [("window", ASCENDING), ("direction", ASCENDING), ("valueDate", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"rail": "ACH"},
+    },
+]
+
+# `achFiles` (ACH-DR-2): one document per outbound or inbound file. `fileHash` is the
+# idempotency key for an inbound file, so a re-delivered file collides instead of posting twice.
+ACH_FILES_INDEXES = [
+    {"name": "idx_ach_file_id_unique", "keys": [("achFileId", ASCENDING)], "unique": True},
+    {
+        "name": "idx_ach_file_hash_unique",
+        "keys": [("fileHash", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"fileHash": {"$type": "string"}},
+    },
+    {"name": "idx_ach_files_direction_status", "keys": [("direction", ASCENDING), ("status", ASCENDING)]},
+    {"name": "idx_ach_files_window_date", "keys": [("window", ASCENDING), ("settlementDate", ASCENDING)]},
 ]
 
 # `canonicalJsonStorage` — the one collection for both demos. Insert-only on our side:
@@ -449,6 +480,7 @@ def ensure_transactions_indexes(connection: MongoDBConnection, db_name: str) -> 
         "settlementPositions": _ensure(
             connection, db_name, "settlementPositions", SETTLEMENT_POSITIONS_INDEXES
         ),
+        "achFiles": _ensure(connection, db_name, "achFiles", ACH_FILES_INDEXES),
         "canonicalJsonStorage": _ensure(
             connection, db_name, "canonicalJsonStorage", PAYMENT_MESSAGES_INDEXES
         ),

@@ -30,14 +30,16 @@ Deliberately null, not derived:
   * `internalDetails.postingReference` — an FK into `ledgerEvents`, written
     asynchronously by the ledger service. Stage 1 cannot know it.
 
-`achDetails` is a Phase-2 placeholder. It is built so the document shape is right, not
-because ACH works.
+`achDetails` carries the NACHA instruction (Doina Dec 3, ACH-DR-1). `transactionCode` is
+derived from the receiver account type and direction, never taken from the caller;
+`traceNumber` stays null until stage 4 assigns it.
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
+from contexts.payment_rail.domain import ach_validation
 from shared.refs import derive_ref
 
 WIRE = "WIRE"
@@ -103,7 +105,20 @@ def null_wire_details() -> dict:
 
 
 def null_ach_details() -> dict:
-    return {"secCode": None, "direction": None}
+    return {
+        "secCode": None,
+        "direction": None,
+        "transactionCode": None,
+        "companyId": None,
+        "companyName": None,
+        "entryDescription": None,
+        "sameDay": None,
+        "effectiveEntryDate": None,
+        "receiver": None,
+        "addenda": None,
+        "traceNumber": None,
+        "authorizationRef": None,
+    }
 
 
 def null_internal_details() -> dict:
@@ -137,13 +152,52 @@ def build_wire_details(
     }
 
 
-def build_ach_details(*, supplied: Optional[dict] = None) -> dict:
-    """Phase-2 placeholder. The effective entry date is NOT here — it derives from the
-    common-layer `requestedExecutionDate`."""
-    supplied = supplied or {}
+def _ach_receiver(supplied: Optional[dict]) -> Optional[dict]:
+    if not supplied:
+        return None
     return {
-        "secCode": supplied.get("secCode") or _DEFAULT_SEC_CODE,
-        "direction": supplied.get("direction") or _DEFAULT_ACH_DIRECTION,
+        key: supplied.get(key)
+        for key in ("routingNumber", "accountNumber", "accountType", "receiverType",
+                    "name", "individualId")
+    }
+
+
+def build_ach_details(
+    *, supplied: Optional[dict] = None, requested_execution_date: Optional[str] = None
+) -> dict:
+    """The ACH instruction. A caller-supplied `secCode` wins; otherwise it is derived from the
+    receiver type (PPD consumer, CCD business) and falls back to PPD. The effective entry date
+    is the supplied one or the common-layer `requestedExecutionDate` (ISO string)."""
+    supplied = supplied or {}
+    receiver = _ach_receiver(supplied.get("receiver"))
+    direction = supplied.get("direction") or _DEFAULT_ACH_DIRECTION
+    receiver_type = (receiver or {}).get("receiverType")
+    account_type = (receiver or {}).get("accountType")
+
+    sec_code = supplied.get("secCode")
+    if not sec_code:
+        sec_code = (
+            ach_validation.sec_code_for(receiver_type)
+            if receiver_type in (ach_validation.CONSUMER, ach_validation.BUSINESS)
+            else _DEFAULT_SEC_CODE
+        )
+    transaction_code = (
+        ach_validation.transaction_code(account_type, direction)
+        if account_type in (ach_validation.CHECKING, ach_validation.SAVINGS) else None
+    )
+    return {
+        "secCode": sec_code,
+        "direction": direction,
+        "transactionCode": transaction_code,
+        "companyId": supplied.get("companyId"),
+        "companyName": supplied.get("companyName"),
+        "entryDescription": supplied.get("entryDescription"),
+        "sameDay": bool(supplied.get("sameDay", False)),
+        "effectiveEntryDate": supplied.get("effectiveEntryDate") or requested_execution_date,
+        "receiver": receiver,
+        "addenda": supplied.get("addenda"),
+        "traceNumber": None,  # stage 4 assigns it from the persisted sequence
+        "authorizationRef": supplied.get("authorizationRef"),
     }
 
 
@@ -168,6 +222,7 @@ def build_envelopes(
     wire_details: Optional[dict] = None,
     ach_details: Optional[dict] = None,
     internal_details: Optional[dict] = None,
+    requested_execution_date: Optional[str] = None,
 ) -> dict:
     """All three envelopes, exactly one populated. Merge straight into the payment
     document. Rails with no envelope of their own (CARD, RTP) get three null ones —
@@ -186,7 +241,9 @@ def build_envelopes(
             supplied=wire_details,
         )
     elif rail == ACH:
-        envelopes["achDetails"] = build_ach_details(supplied=ach_details)
+        envelopes["achDetails"] = build_ach_details(
+            supplied=ach_details, requested_execution_date=requested_execution_date
+        )
     elif rail == INTERNAL:
         envelopes["internalDetails"] = build_internal_details(
             is_own_account=is_own_account, supplied=internal_details

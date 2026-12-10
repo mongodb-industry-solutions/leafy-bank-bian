@@ -108,6 +108,9 @@ def _majors_to_minors(amount) -> Optional[int]:
     return int(round(float(amount) * 100))
 
 
+LEVEL_ENTRY, LEVEL_FILE, LEVEL_WINDOW = "ENTRY", "FILE", "WINDOW"
+
+
 @dataclass(frozen=True)
 class LegResult:
     leg: str
@@ -905,6 +908,10 @@ def _upsert_reconciliation_item(ri_coll, check: ReconciliationCheck) -> dict:
             "$setOnInsert": {
                 "_id": oid,
                 "reconciliationItemId": derive_ref(PREFIX_RECONCILIATION_ITEM, oid),
+                # ACH-DR-5: items exist at ENTRY, FILE and WINDOW level. This sweep only
+                # writes ENTRY items keyed by paymentId; an item with no `level` reads as ENTRY.
+                "level": LEVEL_ENTRY,
+                "subjectKey": check.payment_id,
             },
         },
         upsert=True,

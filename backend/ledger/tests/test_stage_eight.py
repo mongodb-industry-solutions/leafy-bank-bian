@@ -525,6 +525,7 @@ def test_post_batch_reconciles_an_internal_transfer_one_batch_after_posted():
     assert len(items) == 1
     assert items[0]["overallResult"] == "RECONCILED"
     assert items[0]["paymentId"] == _PAY
+    assert (items[0]["level"], items[0]["subjectKey"]) == ("ENTRY", _PAY)
 
 
 def test_post_batch_reconciles_an_external_wire_after_settlement_journal_posts():
@@ -888,3 +889,9 @@ def test_a_pacs002_record_is_not_read_as_the_last_execution_attempt():
 
     assert check.legs[0].result == LEG_MATCH
     assert "ACCC" in check.legs[0].detail
+
+
+def test_reconciliation_items_are_indexed_by_level_and_subject():
+    from data.ensure_indexes import RECONCILIATION_ITEMS_INDEXES
+    keys = {s["name"]: s["keys"] for s in RECONCILIATION_ITEMS_INDEXES}
+    assert keys["idx_recon_item_level_subject"] == [("level", 1), ("subjectKey", 1)]

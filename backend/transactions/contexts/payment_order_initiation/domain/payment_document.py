@@ -231,6 +231,7 @@ def build(ctx, *, debtor: Optional[dict] = None, creditor: Optional[dict] = None
         wire_details=ctx.wire_details,
         ach_details=ctx.ach_details,
         internal_details=ctx.internal_details,
+        requested_execution_date=_iso_date(ctx.requested_execution_date),
     )
 
     doc = {

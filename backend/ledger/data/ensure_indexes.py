@@ -268,6 +268,11 @@ RECONCILIATION_ITEMS_INDEXES = [
         "name": "idx_recon_item_payment_recent",
         "keys": [("paymentId", ASCENDING), ("checkedAt", DESCENDING)],
     },
+    # ACH-DR-5: file and window items are read by (level, subjectKey). Not unique.
+    {
+        "name": "idx_recon_item_level_subject",
+        "keys": [("level", ASCENDING), ("subjectKey", ASCENDING)],
+    },
 ]
 
 

@@ -43,7 +43,9 @@ AccountTypeLiteral = Literal["Savings", "Current", "Checking", "FixedDeposit"]
 InboundCurrencyLiteral = Literal["USD", "CAD", "EUR", "GBP"]
 ClearingSystemCodeLiteral = Literal["USABA", "USPID", "GBDSC", "CHBCC", "DEBLZ", "CACPA"]
 WireTypeLiteral = Literal["DOMESTIC", "INTERNATIONAL"]
-SecCodeLiteral = Literal["PPD", "CCD", "WEB", "TEL"]
+SecCodeLiteral = Literal["PPD", "CCD"]
+AchReceiverAccountTypeLiteral = Literal["CHECKING", "SAVINGS"]
+AchReceiverTypeLiteral = Literal["CONSUMER", "BUSINESS"]
 AchDirectionLiteral = Literal["CREDIT", "DEBIT"]
 InternalTransferTypeLiteral = Literal["OWN_ACCOUNT", "THIRD_PARTY"]
 
@@ -176,12 +178,31 @@ class WireDetailsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AchReceiverBody(BaseModel):
+    routingNumber: Optional[str] = Field(default=None, pattern=r"^\d{9}$")
+    accountNumber: Optional[str] = Field(default=None, max_length=17)
+    accountType: Optional[AchReceiverAccountTypeLiteral] = None
+    receiverType: Optional[AchReceiverTypeLiteral] = None
+    name: Optional[str] = Field(default=None, max_length=22)
+    individualId: Optional[str] = Field(default=None, max_length=15)
+    model_config = ConfigDict(extra="forbid")
+
+
 class AchDetailsBody(BaseModel):
-    """Placeholder — ACH is Phase 2. The effective entry date is NOT here; it
-    derives from the common-layer `requestedExecutionDate`."""
+    """The ACH instruction. `transactionCode` and `traceNumber` are not accepted: the first is
+    derived from the receiver account type and direction, the second is assigned at stage 4.
+    `effectiveEntryDate` defaults to the common-layer `requestedExecutionDate`."""
 
     secCode: Optional[SecCodeLiteral] = None
     direction: Optional[AchDirectionLiteral] = None
+    companyId: Optional[str] = Field(default=None, max_length=10)
+    companyName: Optional[str] = Field(default=None, max_length=16)
+    entryDescription: Optional[str] = Field(default=None, max_length=10)
+    sameDay: Optional[bool] = None
+    effectiveEntryDate: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    receiver: Optional[AchReceiverBody] = None
+    addenda: Optional[str] = Field(default=None, max_length=80)
+    authorizationRef: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
 
 
