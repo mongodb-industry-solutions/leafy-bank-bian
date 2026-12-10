@@ -179,6 +179,9 @@ sidecarContainers:
       # Bedrock access comes from the pod's IRSA role (serviceAccount.irsa below).
       - name: AWS_REGION
         value: us-east-1
+      # Application inference profile leafy-bank-bian-haiku-5-5 (cross-region, copies us.anthropic.claude-haiku-5-5).
+      - name: BEDROCK_MODEL_ID
+        value: arn:aws:bedrock:us-east-1:275662791714:application-inference-profile/rcl0mhp22vd4
     resources:
       limits:
         cpu: 1000m
