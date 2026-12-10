@@ -28,9 +28,10 @@ enum and `_FORWARD` agree. This is a **gate**: it passes, or it raises `ValueErr
 saga marks the payment REJECTED at INITIATED. Its visibility comes from `checks[]`, not from
 the state machine (doc 15 B5).
 
-The exception (cutoff plan A2, D1): a **tagged** (demo-clock) payment that needs a second
-approver advances to `PENDING_APPROVAL` and stops, so a real signatory can approve it via
-`POST /PaymentOrderProcedure/Approve`. Untagged payments keep the simulated approver.
+The exception (cutoff plan A2, D1): any payment that needs a second approver, tagged or not,
+advances to `PENDING_APPROVAL` and stops, so a real signatory can approve it via
+`POST /PaymentOrderProcedure/Approve`. Only a scenario that sets `simulate_dual_approval`
+keeps the simulated approver.
 
 Reads  ctx: debtor_customer_id, customer_ref, debtor_account_ref, debtor_account,
             debtor_customer, instructed_amount, authentication, payment_oid, collections

@@ -54,9 +54,10 @@ VIABLE_TYPES_BY_RAIL: dict[str, frozenset[str]] = {
 }
 
 # Rails the demo can actually execute today. Phase 1 is wires + internal transfers; ACH and
-# cards are Phase 2 and are `disabled` in the UI with a "Coming soon" label. Kept separate
-# from the matrix above so the two facts do not get confused: a pairing can be *coherent*
-# and still not *implemented*, and those deserve different messages.
+# cards are Phase 2 and are `disabled` in the UI with a "Coming soon" label. Stage 3 does not
+# refuse the others (this only changes the wording of a PASS check); stage 5 does. Kept
+# separate from the matrix above so the two facts do not get confused: a pairing can be
+# *coherent* and still not *implemented*, and those deserve different messages.
 PHASE_1_RAILS = frozenset({"INTERNAL", "WIRE"})
 
 

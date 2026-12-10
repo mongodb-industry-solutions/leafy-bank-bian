@@ -112,7 +112,7 @@ STAGE = "5 execute"
 
 # Rails that address an external network, and therefore run the mapper. Phase 1 is wires. Stage 3
 # does not refuse ACH/CARD/RTP (`rail_viability.is_phase_1` only changes a check's wording), so
-# `run` refuses any rail that is neither INTERNAL nor in this set.
+# `run` refuses any rail that is neither INTERNAL nor in this set (`rail_supported` check).
 RAIL_BOUND = frozenset({"WIRE"})
 INTERNAL_RAIL = "INTERNAL"
 
