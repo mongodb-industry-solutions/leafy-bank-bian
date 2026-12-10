@@ -13,12 +13,21 @@ treating a guard doing its job as a crash.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Optional
 
+logger = logging.getLogger(__name__)
+
+# The cutoff case lease is 120s, so the default must stay well under it.
 _TIMEOUT_SECONDS = 30
+# recheck/reconcile on the ledger run statement matching over the whole collection before
+# the tie-out, so they are far slower than a single-document call. Only the reconciliation
+# agent calls them, and it holds no lease.
+_LEDGER_MATCH_TIMEOUT_SECONDS = 90
 
 
 class ServiceRefused(Exception):
@@ -36,13 +45,17 @@ def _transactions_base() -> str:
     return os.getenv("TRANSACTIONS_BASE_URL", "http://localhost:8002").rstrip("/")
 
 
-def _post(url: str, body: Optional[dict] = None) -> dict:
+def _post(url: str, body: Optional[dict] = None, timeout: int = _TIMEOUT_SECONDS) -> dict:
     data = json.dumps(body or {}).encode()
     req = urllib.request.Request(url, data=data, method="POST",
                                  headers={"Content-Type": "application/json"})
+    started = time.monotonic()
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read()
+    except TimeoutError:
+        logger.warning("POST %s timed out after %.1fs", url, time.monotonic() - started)
+        raise
     except urllib.error.HTTPError as e:
         if 400 <= e.code < 500:
             try:
@@ -55,7 +68,8 @@ def _post(url: str, body: Optional[dict] = None) -> dict:
 
 
 def recheck(exception_id: str, note: Optional[str] = None) -> dict:
-    return _post(f"{_ledger_base()}/pipeline/exceptions/{exception_id}/recheck", {"note": note})
+    return _post(f"{_ledger_base()}/pipeline/exceptions/{exception_id}/recheck", {"note": note},
+                 timeout=_LEDGER_MATCH_TIMEOUT_SECONDS)
 
 
 def link(exception_id: str, *, payment_id: Optional[str] = None,
@@ -67,7 +81,8 @@ def link(exception_id: str, *, payment_id: Optional[str] = None,
 
 
 def reconcile(payment_id: str) -> dict:
-    return _post(f"{_ledger_base()}/pipeline/reconcile/{payment_id}")
+    return _post(f"{_ledger_base()}/pipeline/reconcile/{payment_id}",
+                 timeout=_LEDGER_MATCH_TIMEOUT_SECONDS)
 
 
 def resolve(exception_id: str, action: str, note: Optional[str] = None) -> dict:
