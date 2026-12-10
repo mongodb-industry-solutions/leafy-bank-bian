@@ -17,6 +17,7 @@ import pytest
 from tests.test_payments_service import (  # reuse the fixtures, don't fork them
     joined,
     DEBTOR,
+    CUST_D,
     _initiate,
     _initiate_external,
     CREDITOR,
@@ -304,3 +305,64 @@ def test_an_operator_settlement_credits_the_gpi_trail_synchronously(service, db)
                     key=lambda d: d["seq"])
     assert [e["gpiStatus"] for e in events] == ["ACSP", "ACSP", "ACSP", "ACCC"]
     assert _payment(db)["tracking"]["trackingStatus"] == "CREDITED"
+
+
+# --- settle_payment rebuilds its context from the stored document ------------------
+
+def _held_wire(service, db, **over):
+    _initiate_external(service, settlement_outcome="DELAYED", **over)
+    return _payment(db)
+
+
+def test_the_settlement_context_reads_the_stored_document_not_guessed_fields(service, db):
+    """An FX wire: `amount` is the converted figure, `instructedAmount` what the customer typed.
+    The context must carry the instructed one, the stored `type`, and the top-level customer."""
+    payment = _held_wire(service, db, instructed_amount=100.0, instructed_currency="EUR",
+                         payment_type="CREDIT_TRANSFER")
+    assert payment["amount"] != payment["instructedAmount"], "needs an FX payment to prove it"
+
+    ctx = service._settlement_context(payment, "MATCHED", "IN_PROGRESS")
+
+    assert ctx.payment_type == payment["type"]
+    assert ctx.payment_rail == "WIRE"
+    assert ctx.customer_ref == payment["customerId"] == CUST_D
+    assert ctx.instructed_amount == payment["instructedAmount"] == 100.0
+    assert ctx.instructed_currency == "EUR"
+    assert ctx.wire_details == payment["wireDetails"]
+
+
+def test_an_ach_debit_is_not_rebuilt_as_a_credit_transfer(service, db):
+    """The old rebuild read `paymentType` (stored as `type`), so every payment became a
+    CREDIT_TRANSFER. Stage 7 is still wire-only, so this checks the context and does not settle."""
+    payment = dict(_held_wire(service, db))
+    payment["type"] = "DIRECT_DEBIT"
+    payment["rail"] = "ACH"
+    payment["achDetails"] = {"secCode": "CCD", "direction": "DEBIT"}
+
+    ctx = service._settlement_context(payment, None, "IN_PROGRESS")
+
+    assert ctx.payment_type == "DIRECT_DEBIT"
+    assert ctx.payment_rail == "ACH"
+    assert ctx.ach_details == {"secCode": "CCD", "direction": "DEBIT"}
+
+
+def test_the_settlement_context_keeps_the_demo_clock_and_the_simulated_levers(service, db):
+    payment = dict(_held_wire(service, db))
+    payment["demo"] = {"clockRunId": "CLK-test"}
+    payment["simulatedReturn"] = {"reasonCode": "AC04"}
+
+    ctx = service._settlement_context(payment, "MATCHED", "IN_PROGRESS")
+
+    assert ctx.clock_run_id == "CLK-test"
+    assert ctx.simulated_return == {"reasonCode": "AC04"}
+
+
+def test_the_operators_outcome_replaces_the_stored_lever(service, db):
+    """The stored lever is DELAYED. Settling with no outcome means MATCHED, so a retry cannot
+    settle as DELAYED again."""
+    payment = _held_wire(service, db)
+    assert payment["simulatedSettlementOutcome"] == "DELAYED"
+
+    assert service._settlement_context(payment, None, "IN_PROGRESS").settlement_outcome is None
+    assert service._settlement_context(payment, "UNMATCHED", "IN_PROGRESS").settlement_outcome \
+        == "UNMATCHED"

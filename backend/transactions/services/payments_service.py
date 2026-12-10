@@ -1253,9 +1253,7 @@ class PaymentsService:
         Refuses when the payment is not at IN_PROGRESS — settling an already-settled
         or rejected payment would be a false state transition.
         """
-        from contexts.payment_orchestration.domain.routing import ExecutionStrategy
         from contexts.payment_settlement import settle
-        from process.payment_context import PaymentContext, PaymentCollections
 
         payment = self.payments.find_one({"paymentId": payment_ref})
         if not payment:
@@ -1268,6 +1266,28 @@ class PaymentsService:
                 f"triggered for a payment awaiting settlement."
             )
 
+        ctx = self._settlement_context(payment, outcome, state)
+
+        # defer=False: an operator-triggered settlement (or retry of a DELAYED wire) settles
+        # immediately — the deferred window is for the saga's automatic default-wire path only.
+        settle.run(ctx, defer=False)
+        return ctx.payment_doc
+
+    def _settlement_context(
+        self, payment: dict, outcome: Optional[str], state: str
+    ) -> PaymentContext:
+        """The context `settle.run` needs, rebuilt from the stored payment document.
+
+        Built by `_context_from_doc`, the same reader a resume uses, so every field comes from
+        where `payment_document.build` wrote it (`type`, top-level `customerId`,
+        `instructedAmount`, the envelopes, the demo clock tag, the simulated levers).
+
+        `outcome` is the operator's choice and always replaces the stored
+        `simulatedSettlementOutcome`: an operator settling with no outcome means MATCHED, and a
+        retry of a DELAYED wire must not settle as DELAYED again.
+        """
+        from contexts.payment_orchestration.domain.routing import ExecutionStrategy
+
         # Reconstruct the routing strategy from the routing snapshot, for model selection.
         routing_id = (payment.get("refs") or {}).get("routingSnapshotId")
         correspondent = {}
@@ -1275,7 +1295,10 @@ class PaymentsService:
             snap = self.routing_snapshots.find_one({"routingSnapshotId": routing_id}) or {}
             correspondent = snap.get("correspondent") or {}
 
-        strategy = ExecutionStrategy(
+        ctx = self._context_from_doc(
+            payment, customer_ref=payment["customerId"], authentication=None
+        )
+        ctx.execution_strategy = ExecutionStrategy(
             strategy="RECONSTRUCTED", network=None,
             cost_rank="UNKNOWN",
             requires_correspondent=bool(correspondent.get("required")),
@@ -1283,31 +1306,9 @@ class PaymentsService:
             cutoff_hour_et=None, within_cutoff=True,
             value_date=None, rationale="reconstructed for settlement",
         )
-
-        ctx = PaymentContext(
-            customer_ref=(payment.get("debtor") or {}).get("customerId", ""),
-            debtor_account_ref=(payment.get("debtor") or {}).get("accountId", ""),
-            creditor_account_ref=(payment.get("creditor") or {}).get("accountId"),
-            creditor_party=None,
-            instructed_amount=payment.get("amount", 0),
-            instructed_currency=payment.get("currency", "USD"),
-            payment_type=payment.get("paymentType", "CREDIT_TRANSFER"),
-            payment_rail=payment.get("rail", "WIRE"),
-            collections=self._collections(),
-            payment_limit_usd=self.payment_limit_usd,
-            execution_strategy=strategy,
-            settlement_outcome=outcome,
-        )
-        ctx.payment_oid = payment["_id"]
-        ctx.payment_id = payment_ref
-        ctx.payment_doc = payment
+        ctx.settlement_outcome = outcome
         ctx.current_state = state
-        ctx.is_external_creditor = (payment.get("creditor") or {}).get("accountId") is None
-
-        # defer=False: an operator-triggered settlement (or retry of a DELAYED wire) settles
-        # immediately — the deferred window is for the saga's automatic default-wire path only.
-        settle.run(ctx, defer=False)
-        return ctx.payment_doc
+        return ctx
 
     # --- Stage 9: exceptions resolve (doc 24 B4/B6) --------------------------
 
