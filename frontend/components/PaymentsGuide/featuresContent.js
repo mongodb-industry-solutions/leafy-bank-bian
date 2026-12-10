@@ -1,7 +1,28 @@
-// Content for the guide's "Behind the scenes" tab. Every snippet is lifted from the backend
+// Content for the guide's "Why MongoDB?" tab. Every snippet is lifted from the backend
 // (the file is named in `source`), trimmed for reading. Re-check them when the code moves.
 
 export const FEATURES = [
+  {
+    id: "model",
+    short: "Document model",
+    title: "One document model for every rail",
+    stage: "All stages",
+    why: "Our canonical model carries wires and internal transfers within a single payment document. Only the envelope for the payment's own rail is filled, so a new rail adds a typed branch, not a table or a migration.",
+    source: "transactions/contexts/payment_order_initiation",
+    language: "json",
+    code: `{
+  "paymentId": "PAY-68b88a7f",
+  "rail": "WIRE",
+  "direction": "OUTBOUND",
+  "debtor":   { "accountId": "ACC-acc10004" },
+  "creditor": { "name": "Northwind Traders Ltd", "bic": "BARCGB22" },
+  "chargeBearer": "DEBT",
+  "wireDetails": { "network": "SWIFT", "priority": "NORMAL" },
+  "lifecycle": { "currentState": "SETTLED", "settlementStatus": "SETTLED" },
+  "refs": { "fundsReservationId": "RSV-68b88a7f" }
+}`,
+    tryIt: "Abridged for reading. The Payments page shows the real document at each stage.",
+  },
   {
     id: "acid",
     short: "ACID transactions",
@@ -149,26 +170,5 @@ db.exceptions.aggregate([
 ])`,
     tryIt: "Optional. It needs Atlas, a Voyage API key and the setup step above. The agent works without it.",
     note: "Candidate limits and the closed statuses shown are illustrative. The code reads them from configuration.",
-  },
-  {
-    id: "model",
-    short: "Document model",
-    title: "One document model for every rail",
-    stage: "All stages",
-    why: "A single payments document carries wires and internal transfers. Only the envelope for the payment's own rail is filled, so a new rail adds a typed branch, not a table or a migration.",
-    source: "transactions/contexts/payment_order_initiation",
-    language: "json",
-    code: `{
-  "paymentId": "PAY-68b88a7f",
-  "rail": "WIRE",
-  "direction": "OUTBOUND",
-  "debtor":   { "accountId": "ACC-acc10004" },
-  "creditor": { "name": "Northwind Traders Ltd", "bic": "BARCGB22" },
-  "chargeBearer": "DEBT",
-  "wireDetails": { "network": "SWIFT", "priority": "NORMAL" },
-  "lifecycle": { "currentState": "SETTLED", "settlementStatus": "SETTLED" },
-  "refs": { "fundsReservationId": "RSV-68b88a7f" }
-}`,
-    tryIt: "Abridged for reading. The Payments page shows the real document at each stage.",
   },
 ];

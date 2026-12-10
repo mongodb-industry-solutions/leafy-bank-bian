@@ -17,7 +17,7 @@ const PILLARS = [
   },
   {
     title: "Aligned to BIAN and ISO 20022",
-    body: "BIAN v14 service domains organize the stages: Payment Order Initiation, Payment Orchestration, Payment Rail, Financial Gateway and Payment Settlement. Wires leave as ISO 20022 messages.",
+    body: "Stages are aligned to BIAN v14 service domains: Payment Order Initiation, Payment Orchestration, Payment Rail, Financial Gateway and Payment Settlement. Wires leave as ISO 20022 messages.",
   },
   {
     title: "Real flow, simulated rails",
@@ -66,7 +66,7 @@ const STAGES = [
   },
   {
     title: { out: "Accounting and Posting", in: "Accounting and Posting" },
-    out: "The bank's books record the movement as balanced debits and credits. This happens on its own: the ledger reacts to the settled payment, with no one calling it.",
+    out: "After execution, the ledger automatically posts the balanced debit and credit entries, with no one calling it.",
     in: "The same process runs in mirror image. Only the direction of the debit and credit changes.",
     stored: ["ledgerEvents", "subLedgerEntries", "journalEntries"],
     same: true,
@@ -298,7 +298,7 @@ export default function PaymentsGuide() {
         </div>
       </section>
         </Tab>
-        <Tab name="Behind the scenes">
+        <Tab name="Why MongoDB?">
           <BehindTheScenesTab />
         </Tab>
       </Tabs>
