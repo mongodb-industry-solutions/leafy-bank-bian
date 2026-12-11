@@ -60,10 +60,11 @@ from contexts.payment_order_initiation.adapters.mongo_reference_data import (
 from contexts.fraud_evaluation.domain import fraud_rules, sanctions
 from contexts.payment_rail.adapters.simulated_wire_rail import SimulatedWireRail
 from contexts.payment_order_initiation.application import funds_reservation
-from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycle_history
+from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycle_history, reject_reasons
 from process.payment_context import PaymentCollections, PaymentContext
 from contexts.payment_orchestration.domain import cutoff_policy
 from shared import business_clock, hold_queues
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -141,10 +142,13 @@ class PaymentsService:
     # enough to be worth shaping deliberately.
 
     def list_payment_executions(self, payment_id: str) -> list:
-        """Every execution attempt for a payment, oldest first — append-only, so the order
-        is the history."""
+        """Every pacs.008 execution attempt for a payment, oldest first — append-only, so the
+        order is the history. pacs.002 status-report records and cover-leg messages are not
+        attempts and are left out."""
         return list(
-            self.payment_executions.find({"paymentId": payment_id}, {"_id": 0})
+            self.payment_executions.find(
+                {"paymentId": payment_id, "messageType": {"$ne": "pacs.002"},
+                 "leg": {"$ne": "COVER"}}, {"_id": 0})
             .sort("attempt", 1)
         )
 
@@ -200,6 +204,9 @@ class PaymentsService:
         internal_details: Optional[dict] = None,
         settlement_outcome: Optional[str] = None,
         statement_outcome: Optional[str] = None,
+        simulated_rejection: Optional[dict] = None,
+        simulated_return: Optional[dict] = None,
+        settlement_method: Optional[str] = None,
         clock_run_id: Optional[str] = None,
         simulate_dual_approval: bool = False,
         before_reserve: Optional[Callable] = None,
@@ -249,6 +256,9 @@ class PaymentsService:
             # correspondent statement line — the statement is the only source of the $25.
             statement_outcome=("FEE_DEDUCTED" if settlement_outcome == "UNMATCHED"
                                else statement_outcome),
+            simulated_rejection=simulated_rejection,
+            simulated_return=simulated_return,
+            settlement_method=settlement_method,
             clock_run_id=clock_run_id,
             simulate_dual_approval=simulate_dual_approval,
             before_reserve=before_reserve,
@@ -522,6 +532,25 @@ class PaymentsService:
         ctx.inbound_message_id = (payment.get("refs") or {}).get("canonicalJsonId")
         return ctx
 
+    def return_payment(
+        self, payment_id: str, *, reason_code: str, additional_text: Optional[str] = None,
+    ) -> dict:
+        """Return a settled wire in full (wire returns plan). Returns the RETURN payment.
+
+        Raises `ReturnRefused` (409) when the payment cannot be returned, `ReturnReasonError`
+        (422) for an unusable reason, and `ValueError("... not found")` (404).
+        """
+        from contexts.payment_settlement import returns
+
+        payment = self.payments.find_one({"paymentId": payment_id})
+        if payment is None:
+            raise ValueError(f"Payment {payment_id} not found.")
+        send_back = (returns.return_incoming if payment.get("direction") == "INBOUND"
+                     else returns.return_outgoing)
+        return send_back(
+            self._collections(), payment, reason_code=reason_code, additional_text=additional_text,
+        )
+
     def resolve_uta(
         self,
         exception_id: str,
@@ -529,6 +558,7 @@ class PaymentsService:
         action: str,
         matched_account_id: Optional[str] = None,
         return_reason_code: Optional[str] = None,
+        return_additional_text: Optional[str] = None,
         note: Optional[str] = None,
     ) -> dict:
         """Resolve one Unable-to-Apply exception (FR-9.IN2). Returns the updated exception.
@@ -576,6 +606,7 @@ class PaymentsService:
         else:  # RETURN
             uta.build_return(
                 self, payment, return_reason_code=return_reason_code,
+                additional_text=return_additional_text,
             )
 
         self._mark_exception_resolved(
@@ -676,6 +707,11 @@ class PaymentsService:
             settlement_outcome=payment.get("simulatedSettlementOutcome"),
             # Same B4 rule for the statement lever (plan A1).
             statement_outcome=payment.get("simulatedStatementOutcome"),
+            # Wire rejects D3: same hold-and-resume rule for the rejection lever.
+            simulated_rejection=payment.get("simulatedRejection"),
+            simulated_return=payment.get("simulatedReturn"),
+            # Same rule for the settlement method: a resumed COVER wire stays COVER.
+            settlement_method=payment.get("settlementMethod"),
         )
         ctx.payment_oid = payment["_id"]
         ctx.payment_id = payment["paymentId"]
@@ -776,6 +812,8 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason="Declined by operator manual review.", actor=actor,
+                reason_code="RR04", initiator=reject_reasons.OWN_COMPLIANCE,
+                originating_stage="4 authorize",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",
@@ -856,6 +894,7 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason=f"Rejected by second signatory {approver_id}.", actor=approver_id,
+                initiator=reject_reasons.OWN_COMPLIANCE, originating_stage="2 authenticate",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",
@@ -927,6 +966,8 @@ class PaymentsService:
             updated = lifecycle.reject(
                 self.payments, payment["_id"],
                 reason=f"Sanctions HIT confirmed by analyst {analyst_id}.", actor=analyst_id,
+                reason_code="RR04", initiator=reject_reasons.OWN_COMPLIANCE,
+                originating_stage="4 authorize",
             )
             funds_reservation.release_for_payment(
                 self.db, payment_id, reason="Payment rejected by an operator decision",
@@ -1533,7 +1574,7 @@ class PaymentsService:
                     "already acted. Nothing was posted."
                 )
             self.db["settlementPositions"].update_many(
-                {"paymentId": payment["paymentId"]},
+                {"paymentId": payment["paymentId"], **PRIMARY_LEG_FILTER},
                 {"$set": {"adjustmentPending": True}},
                 session=session,
             )
@@ -1574,7 +1615,8 @@ class PaymentsService:
         waiting = list(self.db["settlementPositions"].find(
             {"settlementAccountCode": ((stmt or {}).get("statement") or {}).get("accountCode"),
              "actualAmount": None,
-             "expectedAmount": {"$gte": amount - 0.005, "$lte": amount + 0.005}},
+             "expectedAmount": {"$gte": amount - 0.005, "$lte": amount + 0.005},
+             **PRIMARY_LEG_FILTER},
             {"_id": 0, "paymentId": 1}))
         for pos in waiting:
             lifecycle = (self.payments.find_one(

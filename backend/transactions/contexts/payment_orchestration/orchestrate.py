@@ -47,6 +47,7 @@ from contexts.payment_order_initiation.domain import bank_identity, checks, life
 from contexts.payment_orchestration.domain import cutoff_policy, documents, routing
 from process.payment_context import PaymentContext
 from shared import business_clock
+from shared import settlement_method as settlement_method_codes
 
 STAGE = "4 orchestrate"
 
@@ -80,18 +81,22 @@ def run(ctx: PaymentContext) -> None:
     wire = payment.get("wireDetails") or {}
 
     # --- 1. execution_strategy_selected (R2, R3) -----------------------------
-    strategy = routing.decide(
-        rail=ctx.payment_rail,
-        wire_type=wire.get("wireType"),
-        priority=payment.get("priority") or ctx.priority,
-        amount=payment.get("amount") or ctx.instructed_amount,
-        currency=payment.get("currency") or ctx.instructed_currency,
-        creditor_country=creditor.get("bankCountry"),
-        creditor_bic=creditor.get("bic"),
-        requested_execution_date=ctx.requested_execution_date,
-        now=now_et.date(),
-        now_hour_et=now_et.hour,
-    )
+    try:
+        strategy = routing.decide(
+            rail=ctx.payment_rail,
+            wire_type=wire.get("wireType"),
+            priority=payment.get("priority") or ctx.priority,
+            amount=payment.get("amount") or ctx.instructed_amount,
+            currency=payment.get("currency") or ctx.instructed_currency,
+            creditor_country=creditor.get("bankCountry"),
+            creditor_bic=creditor.get("bic"),
+            requested_execution_date=ctx.requested_execution_date,
+            now=now_et.date(),
+            now_hour_et=now_et.hour,
+            settlement_method=settlement_method_codes.of(payment),
+        )
+    except routing.CoverUnavailable as exc:
+        refuse("execution_strategy_selected", str(exc))
     ctx.execution_strategy = strategy
 
     if strategy.strategy is None:  # pragma: no cover - `decide` is total by construction
@@ -125,17 +130,21 @@ def run(ctx: PaymentContext) -> None:
 
     # --- 3. correspondent_resolved (R26) — WARN on a miss, never a refusal ---
     resolved_correspondent = _resolve_correspondent(ctx, strategy, record)
+    # A COVER wire's pacs.008 goes direct to the beneficiary bank: no intermediary agent and
+    # no instructed correspondent on it. The correspondents appear on the pacs.009 chain, which
+    # reads the snapshot's COVER_INTERMEDIARY hops.
+    cover = strategy.settlement_method == settlement_method_codes.COVER
     if strategy.correspondent_bic:
         updates["correspondent.correspondentBic"] = strategy.correspondent_bic
         # An intermediary hop exists only when our correspondent is NOT the beneficiary's
         # own bank. When they are the same institution the payment lands in one hop, and
         # stamping an intermediary would describe a hop that does not happen.
-        if (creditor.get("bic") or "").upper() != strategy.correspondent_bic.upper():
+        if not cover and (creditor.get("bic") or "").upper() != strategy.correspondent_bic.upper():
             updates["correspondent.intermediaryBic"] = strategy.correspondent_bic
     # The first hop out of Leafy Bank (GPI plan §1b). A NEW field on purpose:
     # `correspondentBic` keeps meaning the country correspondent, which reconciliation and
     # the chargePolicy fee evidence key on.
-    if strategy.sender_correspondent_bic:
+    if strategy.sender_correspondent_bic and not cover:
         updates["correspondent.instructedAgentBic"] = strategy.sender_correspondent_bic
     route = _resolve_route(ctx, strategy, creditor)
 

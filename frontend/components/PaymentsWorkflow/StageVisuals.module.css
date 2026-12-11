@@ -740,3 +740,10 @@
     max-width: none;
   }
 }
+
+/* A COVER wire draws two chains, one per message; keep them stacked with a small gap. */
+.laneStack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from contexts.payment_rail.domain import pacs008
+from contexts.payment_rail.domain import pacs008, pacs009
 from contexts.payment_rail.ports.rail import RailAck
 
 # `pacs.002` ExternalPaymentTransactionStatus codes.
@@ -64,6 +64,8 @@ class SimulatedWireRail:
         # `CdtTrfTxInf` is 1..n. `pacs008.body` is the one place that knows the wrapper, so a
         # gateway reading the message flat cannot silently reject every well-formed one —
         # which is exactly what happened when the envelope landed and this was not updated.
+        if pacs009.MESSAGE_ROOT in ((message or {}).get(pacs008.ROOT) or {}):
+            return self._submit_cover(message, network=network, payment_id=payment_id)
         body = pacs008.body(message)
         group_header = body.get("GrpHdr") or {}
         transactions = body.get("CdtTrfTxInf") or []
@@ -95,6 +97,33 @@ class SimulatedWireRail:
             # From the GROUP header: that is where the format specification puts it, and a
             # real rail echoes back the settlement date it was instructed with.
             settlement_date=group_header.get("IntrBkSttlmDt"),
+        )
+
+    def _submit_cover(self, message: dict, *, network: Optional[str], payment_id: str) -> RailAck:
+        """A pacs.009 COV needs an amount, the beneficiary bank and the first bank to instruct."""
+        body = pacs009.body(message)
+        group_header = body.get("GrpHdr") or {}
+        transactions = body.get("CdtTrfTxInf") or []
+        txn = transactions[0] if transactions else {}
+        amount = (txn.get("IntrBkSttlmAmt") or {}).get(pacs008.TEXT_KEY)
+        if not amount or not txn.get("CdtrAgt") or not group_header.get("InstdAgt"):
+            return RailAck(
+                accepted=False,
+                status_code=REJECTED,
+                reason=(
+                    "Cover message rejected at the gateway: a pacs.009 requires an interbank "
+                    "settlement amount, a creditor agent and an instructed agent."
+                ),
+                message_ref=f"{self._message_ref(network, payment_id)}-COV",
+            )
+        return RailAck(
+            accepted=True,
+            network_ref=f"{self._network_ref(network, payment_id)}-COV",
+            network_code=_NETWORK_CODE.get((network or "").upper()),
+            status_code=ACCEPTED,
+            reason="Cover accepted for settlement (SIMULATED).",
+            message_ref=f"{self._message_ref(network, payment_id)}-COV",
+            settlement_date=txn.get("IntrBkSttlmDt"),
         )
 
     @staticmethod

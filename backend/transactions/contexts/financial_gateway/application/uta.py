@@ -160,6 +160,11 @@ def repair(service, exc: dict, payment: dict, *, matched_account_id: str,
             "cannot be credited."
         )
 
+    # The funds were held in suspense when this UTA opened; the resume books the credit afresh, so
+    # they are released first (otherwise the nostro would be counted twice).
+    from contexts.financial_gateway.application import suspense
+    suspense.release_for_repair(service._collections(), payment)
+
     # --- persist the correction BEFORE resuming (the whole point) ------------
     customer_id = (account.get("customerSnapshot") or {}).get("customerId")
     customer = service.db["customers"].find_one({"customerId": customer_id}) if customer_id else None
@@ -220,8 +225,24 @@ def repair(service, exc: dict, payment: dict, *, matched_account_id: str,
         raise
 
 
-def build_return(service, payment: dict, *, return_reason_code: str) -> dict:
-    """**Return** — generate a pacs.004 and close the payment as `RETURNED` (FR-9.IN3).
+def build_return(service, payment: dict, *, return_reason_code: str,
+                 additional_text: str = None) -> dict:
+    """**Return** a UTA payment. Funds held in suspense go back as a separate RETURN payment
+    (`returns.return_incoming`); a payment with no hold (opened before suspense existed, or an
+    unseeded deployment) takes the legacy close below.
+    """
+    from contexts.financial_gateway.application import suspense
+    from contexts.payment_settlement import returns
+
+    if suspense.is_held(payment):
+        return returns.return_incoming(
+            service._collections(), payment, reason_code=return_reason_code,
+            additional_text=additional_text)
+    return _legacy_return(service, payment, return_reason_code=return_reason_code)
+
+
+def _legacy_return(service, payment: dict, *, return_reason_code: str) -> dict:
+    """**Return** — generate a pacs.004 and close the payment (FR-9.IN3). The pre-suspense path.
 
     No Leafy Bank customer is credited (her L1337), so there is no money to move: the funds
     never left the clearing account, because an inbound payment that fails at stage 2 or 4
@@ -237,6 +258,14 @@ def build_return(service, payment: dict, *, return_reason_code: str) -> dict:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
 
+    # Refuse an illegal close (return after a rejection or a return) BEFORE the pacs.004 is
+    # stored, so a refused return leaves no stray message behind.
+    state = (payment.get("lifecycle") or {}).get("currentState")
+    if _return_target(state) not in lifecycle.TRANSITIONS.get(state, frozenset()):
+        raise lifecycle.IllegalTransition(
+            f"{payment.get('paymentId')} is {state}; it cannot be returned"
+        )
+
     original_ref = (payment.get("refs") or {}).get("canonicalJsonId")
     message = return_doc(
         oid=oid,
@@ -249,6 +278,14 @@ def build_return(service, payment: dict, *, return_reason_code: str) -> dict:
 
     _close_returned(service, payment, message, return_reason_code, now)
     return message
+
+
+def _return_target(state: str) -> str:
+    """The terminal a return closes the payment in, by where it stood (DR-9.IN2)."""
+    return (
+        lifecycle.RETURNED if state in (lifecycle.ACCEPTED, lifecycle.IN_PROGRESS)
+        else lifecycle.REJECTED
+    )
 
 
 def _close_returned(service, payment: dict, message: dict, reason_code: str,
@@ -265,10 +302,7 @@ def _close_returned(service, payment: dict, message: dict, reason_code: str,
     state machine allows rather than fighting it.
     """
     state = (payment.get("lifecycle") or {}).get("currentState")
-    to_state = (
-        lifecycle.RETURNED if state in (lifecycle.ACCEPTED, lifecycle.IN_PROGRESS)
-        else lifecycle.REJECTED
-    )
+    to_state = _return_target(state)
     returned = lifecycle.advance(
         service.payments,
         payment["_id"],

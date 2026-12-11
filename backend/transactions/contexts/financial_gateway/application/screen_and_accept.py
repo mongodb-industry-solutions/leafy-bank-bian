@@ -289,13 +289,18 @@ def _decide(ctx, screening, now) -> None:
     *"despite a matched beneficiary"* still rejects. So both inputs must be ACCEPT-able,
     not either.
     """
-    beneficiary_ok = ctx.beneficiary_match in name_match.PROCEEDING_OUTCOMES
+    beneficiary_ok = (
+        ctx.beneficiary_match in name_match.PROCEEDING_OUTCOMES and not ctx.inbound_reject_code
+    )
     screening_ok = not screening.refuses
 
     if beneficiary_ok and screening_ok:
         decision, reason_code = ACCEPT, REASON_ACCEPTED
     elif not screening_ok:
         decision, reason_code = REJECT, REASON_SANCTIONS
+    elif ctx.inbound_reject_code:
+        # Stage 2 found the message itself invalid (AC03 / RR03); there was nothing to resolve.
+        decision, reason_code = REJECT, ctx.inbound_reject_code
     else:
         # A resolved-but-not-ACTIVE account is a closed/blocked account (AC04), distinct from
         # an account the sender named that does not exist (AC01).

@@ -33,6 +33,7 @@ from contexts.payment_order_initiation.domain.bank_identity import (
     OUR_BANK_NAME,
     OUR_BIC,
 )
+from shared import settlement_method as settlement_method_codes
 from shared.refs import derive_ref
 
 # The bank's own agent identity lives in `bank_identity.py` — one definition, because
@@ -311,6 +312,16 @@ def build(ctx, *, debtor: Optional[dict] = None, creditor: Optional[dict] = None
         # Reconciliation plan A1: how the correspondent's camt.053 books this wire. Read by
         # the statement generator. Same persistence rule and `_KNOWN_EXTRAS` entry as above.
         "simulatedStatementOutcome": ctx.statement_outcome,
+        # Wire rejects D3: where and why this wire is to be refused. Persisted like the levers
+        # above so a hold and resume keeps it. None = no simulated rejection.
+        "simulatedRejection": ctx.simulated_rejection,
+        # Wire returns D7: the return lever, persisted for the same hold-and-resume reason.
+        "simulatedReturn": ctx.simulated_return,
+        # How a wire's funds reach the beneficiary bank (PDF "SettlementMethod"). Stored on
+        # every WIRE so a reader never has to guess the default; None for any other rail.
+        "settlementMethod": (
+            (ctx.settlement_method or settlement_method_codes.SERIAL)
+            if ctx.payment_rail == "WIRE" else None),
         # R8 — captured at the entry screen for EVERY rail. Single source of truth: the
         # rail mappers project it outward (pain.001 ReqdExctnDt, NACHA effectiveEntryDate)
         # rather than each envelope holding its own copy.

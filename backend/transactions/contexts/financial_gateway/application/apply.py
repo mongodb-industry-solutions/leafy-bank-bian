@@ -49,11 +49,14 @@ from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
 from contexts.financial_gateway.application import screen_and_accept
+from contexts.financial_gateway.domain import pacs002
 from contexts.financial_gateway.domain.inbound_documents import status_response_doc
-from contexts.payment_order_initiation.domain import bank_identity, checks, lifecycle
+from contexts.payment_order_initiation.domain import (
+    bank_identity, checks, lifecycle, reject_reasons,
+)
 from contexts.payment_rail import documents
 from contexts.payment_rail.application import gpi_tracking
-from contexts.payment_rail.domain import gpi
+from contexts.payment_rail.domain import execution_documents, gpi
 from contexts.payment_settlement import settle
 from process.payment_context import PaymentContext
 
@@ -106,11 +109,15 @@ def _acknowledge(ctx: PaymentContext, now: datetime, decision: dict) -> None:
     ACCEPT -> pacs.002 ACCP, state ACCEPTED. REJECT -> pacs.002 RJCT with the decision's
     reason code, state REJECTED (a legal terminal from FINAL_VALIDATED: no money has moved).
 
-    ⚠️ **No `paymentExecutions` document.** Her L944 is explicit: that collection exists
-    specifically for tracking OUTBOUND rail-message generation attempts and stays
-    outbound-only by design. An inbound payment has no execution attempt — nothing was
-    submitted anywhere. The status response lands in `canonicalJsonStorage` instead, tagged
+    ⚠️ **No `paymentExecutions` document on ACCEPT.** Her L944 is explicit: that collection
+    exists specifically for tracking OUTBOUND rail-message generation attempts. An accepted
+    inbound payment has no execution attempt — nothing was submitted anywhere. The status
+    response lands in `canonicalJsonStorage` instead, tagged
     `direction: OUTBOUND, purpose: STATUS_RESPONSE`.
+
+    On REJECT the pacs.002 RJCT is also recorded as a `paymentExecutions` message record
+    (`messageType: pacs.002`, `direction: SENT`) per the wire rejects plan R3 / decision D2.
+    That departs from her L944 for the exception case only; it is awaiting Doina's confirmation.
     """
     accepted = decision["decision"] == screen_and_accept.ACCEPT
     reason_code = decision.get("reasonCode")
@@ -124,6 +131,14 @@ def _acknowledge(ctx: PaymentContext, now: datetime, decision: dict) -> None:
         now=now,
     )
     _messages(ctx).insert_one(message)
+    if not accepted:
+        _executions(ctx).insert_one(execution_documents.status_report_execution(
+            payment=ctx.payment_doc, direction=execution_documents.SENT,
+            message=message["payload"], reason_code=reason_code,
+            reason_text=pacs002.REASON_TEXT.get(reason_code),
+            message_id=pacs002.body(message["payload"])["GrpHdr"]["MsgId"],
+            attempt=0, original_message_ref=ctx.inbound_message_id, now=now,
+        ))
 
     status = message["statusCode"]
     checks.append_checks(ctx.collections.payments, ctx.payment_oid, [
@@ -143,6 +158,13 @@ def _acknowledge(ctx: PaymentContext, now: datetime, decision: dict) -> None:
     ])
 
     to_state = lifecycle.ACCEPTED if accepted else lifecycle.REJECTED
+    rejection = None if accepted else lifecycle.build_rejection(
+        reason=f"pacs.002 RJCT, {reason_code}",
+        reason_code=reason_code,
+        initiator=_incoming_initiator(reason_code, ctx.payment_doc),
+        originating_stage=screen_and_accept.STAGE_ACCEPT,
+        message_ref=message["paymentMessageId"],
+    )
     lifecycle.advance_ctx(
         ctx, to_state,
         actor="financial-gateway",
@@ -157,7 +179,16 @@ def _acknowledge(ctx: PaymentContext, now: datetime, decision: dict) -> None:
             "clearing.statusCode": status,
             "refs.statusResponseMessageId": message["paymentMessageId"],
         },
+        rejection=rejection,
     )
+    if not accepted:
+        # GPI: our one report on the received wire is the refusal, with the same reason code
+        # as the pacs.002 (the tracker reads REJECTED, never credited).
+        gpi_tracking.track_inbound(
+            ctx.collections.payments, ctx.payment_doc, now=now, outcome=gpi.REJECTED,
+            reason_code=reason_code,
+            our_bic=bank_identity.OUR_BIC, our_country=bank_identity.OUR_BANK_COUNTRY,
+        )
 
 
 # --- stage 6: the credit ------------------------------------------------------
@@ -245,6 +276,8 @@ def _credit(ctx: PaymentContext, now: datetime) -> None:
             now=now,
             direction="INBOUND",
         )
+        if ctx.return_of:
+            txn_doc["description"] = f"Return of funds — {ctx.return_of.get('paymentId')}"
         c.transactions.insert_one(txn_doc, session=session)
 
         # The BENEFICIARY is notified on an inbound payment — they received money. The
@@ -347,6 +380,10 @@ def _settle_on_arrival(ctx: PaymentContext, now: datetime) -> None:
         },
     )
     ctx.result = ctx.collections.payments.find_one({"_id": ctx.payment_oid})
+    if ctx.return_of:
+        # The return's own movement is not a credit report on the original's UETR: the
+        # original's tracker is closed with RETURNED by the return service.
+        return
     # GPI (decision 3): our one report on a received wire — credited.
     gpi_tracking.track_inbound(
         ctx.collections.payments, ctx.result, now=now, outcome=gpi.CREDITED,
@@ -406,8 +443,56 @@ def _write_position(ctx: PaymentContext, now: datetime) -> str:
         "createdAt": now,
         "sourceSystem": "leafy-bank-payments-service",
     }
-    ctx.collections.db["settlementPositions"].insert_one(doc)
-    return position_id
+    if ctx.return_of:
+        return _store_return_position(ctx, doc)
+    # Same store as the outbound writer: one PRIMARY position per payment, keyed (paymentId, leg).
+    return settle._store_primary_position(
+        ctx.collections.db["settlementPositions"], doc, "CORRESPONDENT", settle.MATCHED,
+    )
+
+
+def _store_return_position(ctx: PaymentContext, doc: dict) -> str:
+    """The reverse position of a return: leg RETURN, on the RETURN payment, tied to the original.
+
+    `(paymentId, leg)` is unique, so a resumed return finds its own row instead of adding one.
+    """
+    from shared import settlement_legs as leg_codes
+
+    positions = ctx.collections.db["settlementPositions"]
+    existing = positions.find_one({"paymentId": ctx.payment_id, "leg": leg_codes.RETURN})
+    if existing is not None:
+        return existing["settlementPositionId"]
+    doc = {
+        **doc,
+        "leg": leg_codes.RETURN,
+        "runCount": 1,
+        "originalPaymentId": ctx.return_of.get("paymentId"),
+        "modelLabel": ("Return from suspense" if ctx.return_of.get("suspenseRelease")
+                       else "Return via correspondent"),
+        "clearingAccountCode": (None if ctx.return_of.get("suspenseRelease")
+                                else doc.get("clearingAccountCode")),
+        "batchRef": f"RETURN-{doc['createdAt'].date().isoformat()}",
+    }
+    positions.insert_one(doc)
+    return doc["settlementPositionId"]
+
+
+def _incoming_initiator(reason_code: str, payment: dict) -> str:
+    """Who raised an incoming reject, from the catalog. Falls back to bank validation."""
+    category = (payment.get("validation") or {}).get("determinedCategory")
+    wire_type = "INTERNATIONAL" if category == "CROSS_BORDER" else "DOMESTIC"
+    try:
+        return reject_reasons.resolve(reason_code, reject_reasons.INCOMING, wire_type).initiator
+    except reject_reasons.RejectReasonError:
+        return reject_reasons.BANK_VALIDATION
+
+
+def _executions(ctx: PaymentContext):
+    collections = ctx.collections
+    handle = getattr(collections, "payment_executions", None)
+    if handle is not None:
+        return handle
+    return collections.db["paymentExecutions"]
 
 
 def _messages(ctx: PaymentContext):

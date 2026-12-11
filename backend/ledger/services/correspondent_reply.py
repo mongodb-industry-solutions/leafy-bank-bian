@@ -40,6 +40,7 @@ from services.exceptions_service import (
     STATUS_OPEN,
 )
 from shared.refs import derive_ref
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 _EXCEPTION_OUT = {"_id": 0, **READ_PROJECTION}
 
@@ -200,7 +201,7 @@ def reply(connection: MongoDBConnection, db_name: str, exception_id: str) -> dic
                 "exception": exc_coll.find_one({"exceptionId": exception_id}, _EXCEPTION_OUT)}
 
     position = connection.get_collection(db_name, "settlementPositions").find_one(
-        {"paymentId": exc["paymentId"]}, sort=[("createdAt", -1)])
+        {"paymentId": exc["paymentId"], **PRIMARY_LEG_FILTER}, sort=[("createdAt", -1)])
     if position is None:
         raise resolution_service.NotLegal(
             f"Payment {exc['paymentId']} has no settlement position to investigate.")

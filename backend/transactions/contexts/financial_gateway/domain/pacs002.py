@@ -62,6 +62,10 @@ REASON_TEXT = {
     "AC04": "Beneficiary account is closed",
     "AM05": "Duplicate payment",
     "RR04": "Sanctions screening hit on originator",
+    "AC03": "Invalid beneficiary account number",
+    "RC01": "Incorrect bank identifier",
+    "RR03": "Missing creditor name or address",
+    "FF01": "Invalid file format or message refused by the rail",
 }
 
 
@@ -132,6 +136,56 @@ def build(
     }
 
 
+def build_received(
+    *,
+    payment: dict,
+    original_message: dict,
+    reason_code: str,
+    rejecting_bic: Optional[str] = None,
+    rejecting_name: Optional[str] = None,
+    additional_info: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> dict:
+    """The pacs.002 RJCT we RECEIVE about our own outgoing pacs.008. Pure.
+
+    The mirror of `build`: there the report is ours, answering a sender; here it comes from
+    the network, an intermediary or the receiving bank and answers us. So the instructing
+    agent is the rejecting agent, the instructed agent is us, and `OrgnlMsgId` and the
+    original references are our pacs.008's own, which is what we match on.
+    """
+    original = pacs008.body(original_message)
+    group = original.get("GrpHdr") or {}
+    pmt_id = ((original.get("CdtTrfTxInf") or [{}])[0].get("PmtId")) or {}
+
+    group_header = {
+        "MsgId": _message_id(payment.get("paymentId"), now, prefix="STSRPT-RCVD"),
+        "CreDtTm": now,
+        "InstgAgt": _agent(rejecting_bic, rejecting_name),
+        "InstdAgt": _agent(bank_identity.OUR_BIC, bank_identity.OUR_BANK_NAME),
+    }
+    original_group = {
+        "OrgnlMsgId": group.get("MsgId"),
+        "OrgnlMsgNmId": pacs008.MESSAGE_FORMAT,
+    }
+    transaction_status = {
+        "OrgnlInstrId": pmt_id.get("InstrId"),
+        "OrgnlEndToEndId": pmt_id.get("EndToEndId"),
+        "OrgnlTxId": pmt_id.get("TxId"),
+        "OrgnlUETR": pmt_id.get("UETR"),
+        "TxSts": REJECTED,
+        "StsRsnInf": _status_reason(reason_code, additional_info),
+    }
+    return {
+        ROOT: {
+            MESSAGE_ROOT: {
+                "GrpHdr": group_header,
+                "OrgnlGrpInfAndSts": original_group,
+                "TxInfAndSts": [transaction_status],
+            }
+        }
+    }
+
+
 def _agent(bic: Optional[str], name: Optional[str] = None) -> Optional[dict]:
     """`BranchAndFinancialInstitutionIdentification6` — same shape as `pacs008._agent`.
 
@@ -148,11 +202,12 @@ def _agent(bic: Optional[str], name: Optional[str] = None) -> Optional[dict]:
     return {"FinInstnId": fin}
 
 
-def _message_id(payment_id: Optional[str], now: Optional[datetime]) -> str:
+def _message_id(payment_id: Optional[str], now: Optional[datetime],
+                prefix: str = "STSRPT") -> str:
     """`STSRPT-{date}-{payment suffix}` — ours, unique per payment, readable at a glance."""
     day = now.strftime("%Y%m%d") if now else "00000000"
     suffix = str(payment_id or "").removeprefix("PAY-").upper() or "UNKNOWN"
-    return f"STSRPT-{day}-{suffix}"
+    return f"{prefix}-{day}-{suffix}"
 
 
 def _status_reason(reason_code: Optional[str], additional_info: Optional[str]) -> Optional[dict]:

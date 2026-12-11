@@ -156,8 +156,18 @@ export function buildLifecycleStages(payment, trace) {
   // Stage 7 — settlement event and position (doc 21 step 8).
   const se = trace?.settlementEvent ?? null;
   const positions = payment?.settlementPositions ?? [];
-  const position = positions.length ? positions[0] : null;
+  // The API lists the PRIMARY position first; a record without `leg` predates it and is PRIMARY.
+  const position = positions.find((p) => !p.leg || p.leg === "PRIMARY") ?? null;
   const clearing = payment?.clearing ?? {};
+  // A COVER wire's funds settle on their own position before the beneficiary credit.
+  const coverPosition = positions.find((p) => p.leg === "COVER") ?? null;
+  // A COVER wire's pacs.009 COV: the same attempt as the pacs.008, listed apart so "the last
+  // attempt" stays the customer message. null for a SERIAL wire.
+  const coverExecution = (payment?.coverExecutions ?? [])[0] ?? null;
+  const coverMessage = coverExecution
+    ? (payment?.messages ?? []).find((m) => m.paymentMessageId === coverExecution.paymentMessageId) ?? null
+    : null;
+  const coverChain = (payment?.routingSnapshot?.route ?? []).filter((h) => h.role === "COVER_INTERMEDIARY");
 
   const reached = (...states) => events.some((e) => states.includes(e.state));
   const bookTransfer = payment?.rail === "INTERNAL";
@@ -434,7 +444,7 @@ export function buildLifecycleStages(payment, trace) {
       status: inbound ? undefined : (execution?.status ?? tx?.transactionStatus),
       meta: inbound
         ? (payment?.refs?.statusResponseMessageId
-            ? `pacs.002 ${rejectedAtStage4 ? "RJCT" : "ACCP"}`
+            ? `pacs.002 ${rejectedAtStage4 ? "RJCT sent" : "ACCP"}`
             : "stage 5")
         : stageFiveMeta(payment, reached, execution, tx),
       // Her L938: outbound "executes" by transforming the canonical payment into an
@@ -452,7 +462,9 @@ export function buildLifecycleStages(payment, trace) {
           "stage 6; an RJCT closes the payment as rejected and nothing is posted."
         : "Transforms the canonical payment into a rail-specific message at the rail boundary — a " +
           "pacs.008 for a wire — submits it to the network, and records the execution and its " +
-          "acknowledgement. A book transfer reaches no rail and is recorded as exactly that.",
+          "acknowledgement. A cover wire also sends a linked pacs.009 COV through the " +
+          "correspondents with the same UETR. A book transfer reaches no rail and is recorded " +
+          "as exactly that.",
       kind: "railExecution",
       // The stage did its job: the RJCT status report went out. The stepper must not paint it
       // as a failure (it would read "Payment stopped at Execution") — the payment's own
@@ -462,6 +474,14 @@ export function buildLifecycleStages(payment, trace) {
         events: inbound ? eventsFor("ACCEPTED", "REJECTED") : eventsFor("SUBMITTED", "IN_PROGRESS"),
         execution,
         attempts: executions,
+        // pacs.002 status reports (received from the rail, or sent about an incoming payment),
+        // kept apart from the attempts so "the last attempt" stays an attempt.
+        statusReports: payment?.statusReports ?? [],
+        // The pacs.009 COV of a COVER wire, with the correspondents that carry its funds.
+        cover: coverExecution
+          ? { execution: coverExecution, message: coverMessage, chain: coverChain }
+          : null,
+        settlementMethod: payment?.settlementMethod ?? null,
         // BUSINESS VIEW (her L550-553) and ISO VIEW (L555-563) — the two tabs. Outbound's
         // business view is the pacs.008 payload (`message.payload`, shaped by
         // `execution_documents.canonical_payload`). Inbound's `message` is the pacs.002
@@ -676,7 +696,7 @@ export function buildLifecycleStages(payment, trace) {
         "of the GL batch: once external settlement is confirmed, the second accounting event " +
         "posts.",
       kind: "legs",
-      data: { position, clearing, event: se },
+      data: { position, clearing, event: se, coverPosition },
     },
     {
       // Sub-step 7b: the settlement accounting event (Dr Wire Clearing / Cr Nostro or Central
@@ -739,7 +759,9 @@ export function buildLifecycleStages(payment, trace) {
         : trace?.reconciliation
           ? (trace.reconciliation.overallResult === "RECONCILED"
               ? "reconciled"
-              : trace.reconciliation.overallResult === "DISCREPANT"
+              : trace.reconciliation.overallResult === "CLOSED_REJECTED"
+                ? "closed as rejected"
+                : trace.reconciliation.overallResult === "DISCREPANT"
                 ? "discrepancy"
                 : (payment?.exceptions || []).some(
                       (e) => e.category === "RECONCILIATION_MISSING" && e.status === "OPEN")

@@ -27,6 +27,8 @@ AMOUNT = 500.0
 
 @pytest.fixture(scope="module")
 def accounts_coll():
+    if os.getenv("RUN_LIVE_TESTS") != "1":
+        pytest.skip("live test: set RUN_LIVE_TESTS=1 to run")
     if not MONGODB_URI:
         pytest.skip("MONGODB_URI not set")
     conn = MongoDBConnection(MONGODB_URI)

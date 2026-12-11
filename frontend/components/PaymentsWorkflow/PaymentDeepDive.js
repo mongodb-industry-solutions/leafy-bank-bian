@@ -28,7 +28,7 @@ import KeyFacts from "./KeyFacts";
 import {
   PostingChain, FundsFlow, CategoryTable, FxProvenance, CutoffClock, PartyFlow, EnvelopeChips,
   StatePath, IntakeOrder, BianStrip, Card, StageStates, GateCards, DualApprovalCallout, LimitGauge, ResolutionOutcome,
-  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, SettlementOutcomes, PostingDirection,
+  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, CoverSettlement, SettlementOutcomes, PostingDirection,
   InboundResolutionChecks, InboundValidationChecks,
 } from "./StageVisuals";
 import { stageBian, stageCapabilities, stageCopy, stageFacts, stageQueries, stageWrites, settlementDelta } from "./stageContent";
@@ -46,8 +46,6 @@ const FAILED_STATES = new Set([
   "REJECTED", "FAILED", "RETURNED", "REVERSED", "REFUNDED", "CANCELLED",
 ]);
 const SUCCESS_TERMINAL = new Set(["SETTLED", "RECONCILED", "POSTED", "COMPLETED"]);
-// Stages that write SWIFT gpi reports: 5 (rail execution, sent) and 7 (settlement, final).
-const GPI_STAGES = new Set([5, 7]);
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -57,7 +55,7 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // settles or reconciles early shows a ✓ while the neighbouring axis is still in flight, which
 // reads as "this axis is done" — not as a sequencing claim about the stage beside it.
 const nodeGlyph = (state) =>
-  state === "failed" ? "×" : state === "completed" ? "✓" : "";
+  state === "failed" ? "×" : state === "completed" ? "✓" : state === "closed" ? "–" : "";
 
 /**
  * Per-stage node state for the stage stepper.
@@ -77,7 +75,7 @@ const nodeGlyph = (state) =>
  * The independent axis stages carry their own `status` (le.postingStatus, jn.status,
  * lifecycle.settlementStatus, reconciliation.overallResult, …). We key off that directly.
  */
-function nodeStates(stages, paymentStatus) {
+function nodeStates(stages, paymentStatus, rejection) {
   if (!stages?.length) return [];
   let lastReached = -1;
   for (let i = stages.length - 1; i >= 0; i--) {
@@ -89,20 +87,30 @@ function nodeStates(stages, paymentStatus) {
   const status = (paymentStatus || "").toUpperCase();
   const failed = FAILED_STATES.has(status);
   const done = SUCCESS_TERMINAL.has(status);
+  // A rejection raised after posting (stage 6+) fails the stage that raised it, which the
+  // linear rule below cannot see: the saga had already moved past stage 5.
+  const rejectedAt = parseInt(rejection?.originatingStage, 10);
   return stages.map((s, i) => {
     // Independent axis (stage ≥ 6): completion is the stage's own terminal fact.
     if (s.stage >= 6) {
       const ownStatus = (s.status || "").toUpperCase();
+      if (failed && rejectedAt >= 6 && s.stage === rejectedAt) return "failed";
       if (FAILED_STATES.has(ownStatus)) return "failed";
       if (SUCCESS_TERMINAL.has(ownStatus)) return "completed";
+      // A rejected payment's reconciliation closes with nothing settled: finished, but not a success.
+      if (ownStatus === "CLOSED_REJECTED" || ownStatus === "CLOSED_RETURNED") return "closed";
       // Reached but not terminal (PENDING, etc.): in flight. Never reached: not started.
       return s.reached ? "current" : "pending";
     }
     // Linear saga (stages 1-5): order is the fact.
+    // The stage that raised the rejection is the failed one, even when a later stage still ran:
+    // an inbound refusal is decided at stage 4, and stage 5 then sends the pacs.002 RJCT.
+    if (failed && rejectedAt === s.stage) return "failed";
     if (i < lastReached) return "completed";
     if (i === lastReached) {
-      // An inbound RJCT status report that went out is a completed stage, not a failure.
-      if (failed && s.rejectionCommunicated) return "completed";
+      // An inbound RJCT status report that went out finished the stage, but the payment was
+      // refused: a neutral "closed" marker, not a tick (a tick means success).
+      if (failed && s.rejectionCommunicated) return "closed";
       return failed ? "failed" : done ? "completed" : "current";
     }
     return "pending";
@@ -157,7 +165,7 @@ function MiniStepper({ stages, states, selectedKey, onSelect }) {
       <div className={styles.miniStepperTrack} onKeyDown={onKeyDown}>
         {stages.map((s, i) => {
           const issue = attentionLabel(stageAttention(s));
-          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6;
+          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6 && !s.rejectionCommunicated;
           return (
             <Fragment key={s.key}>
               {i > 0 && (
@@ -334,7 +342,9 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
   const actions = { onApprove, onResolve, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent };
   const panelSource = grouped ? stage.children.find((c) => (c.exceptions || []).length) : stage;
   const copy = stageCopy(stage, payment?.direction);
-  const outcome = lens === "technical" ? copy?.technical : copy?.business;
+  const outcome = payment?.rejection && stage.key === "reconciliation"
+    ? "The payment was rejected before settlement. The bank checks that it closed with nothing settled and the posting reversed."
+    : lens === "technical" ? copy?.technical : copy?.business;
   const writes = stageWrites(stage, payment?.direction);
   const sources = { payment, trace };
   const bian = stageBian(stage, payment?.direction);
@@ -367,6 +377,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       {state === "failed" && (
         <div className={styles.failedBanner}>
           Payment stopped at {stage.label} — status {payment?.status || "unknown"}.
+          {rejectionSummary(payment) && <> {rejectionSummary(payment)}</>}
         </div>
       )}
 
@@ -377,7 +388,11 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       )}
 
       {!stage.reached ? (
-        <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
+        <Body className={styles.muted}>
+          {state === "failed"
+            ? `${stage.label}: the payment was rejected here, before settlement, so no settlement position was written.`
+            : `${stage.label} — not reached yet.`}
+        </Body>
       ) : (
         <>
         {/* Full width, straight under the stage header: the agent's analysis and the resolve
@@ -413,6 +428,10 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
           )}
           {stage.key === "g:Clearing & Settlement" && (
             <>
+              <CoverSettlement
+                payment={payment}
+                position={stage.children?.find((c) => c.key === "settlementConfirm")?.data?.coverPosition}
+              />
               <FundsFlow payment={payment} position={settlementPosition} />
               <SettlementOutcomes position={settlementPosition} direction={payment?.direction} />
             </>
@@ -718,24 +737,28 @@ function ReconciliationTieOut({ data, payment }) {
 
   // The five rows Doina drew (L648-652). Each carries the amount that row represents and the
   // verdict for the leg that proves it.
+  const na = payment?.rail === "INTERNAL"
+    ? "N/A — book transfer"
+    : check.overallResult === "CLOSED_REJECTED" ? "N/A — rejected, nothing settled"
+    : check.overallResult === "CLOSED_RETURNED" ? "N/A — returned" : "N/A";
   const rows = [
     {
       label: "Payment order",
       amount: payment?.amount,
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Rail confirmation",
       amount: payment?.amount, // leg1 compares instruction == execution; the rail amount equals the instruction when MATCH
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Subledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Settlement account",
@@ -745,13 +768,13 @@ function ReconciliationTieOut({ data, payment }) {
       // same figure as the ticked rows.
       amount: position?.actualAmount ?? position?.grossAmount,
       leg: leg2,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "General ledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
   ];
 
@@ -797,9 +820,13 @@ function ReconciliationTieOut({ data, payment }) {
         })}
       </div>
       <div className={styles.reconVerdict}>
-        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "DISCREPANT" ? "red" : "blue"}>
+        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" || overall === "CLOSED_RETURNED" ? "purple" : overall === "DISCREPANT" ? "orange" : "blue"}>
           {overall === "RECONCILED"
             ? "=> RECONCILED"
+            : overall === "CLOSED_REJECTED"
+              ? "=> CLOSED — rejected, nothing settled"
+            : overall === "CLOSED_RETURNED"
+              ? "=> CLOSED — returned, original and return net to zero"
             : overall === "DISCREPANT"
               ? "DISCREPANT — discrepancy flagged"
               : (check.legs || []).some((l) => l.reason === "AWAITING_STATEMENT")
@@ -829,6 +856,130 @@ function ReconciliationTieOut({ data, payment }) {
   );
 }
 
+const INITIATOR_LABEL = {
+  RECEIVING_BANK: "Receiving bank",
+  NETWORK_OR_INTERMEDIARY: "Network or intermediary",
+  OWN_COMPLIANCE: "Leafy Bank compliance",
+  BANK_VALIDATION: "Leafy Bank validation",
+};
+
+/** One line of the structured reject record (`payments.rejection`) for the failed-stage banner:
+ *  the reason code and text, who refused it, and what happened to the money. */
+function rejectionSummary(payment) {
+  const r = payment?.rejection;
+  if (!r) return null;
+  const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
+  const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
+  const stage = parseInt(r.originatingStage, 10);
+  const inbound = payment?.direction === "INBOUND";
+  const money =
+    stage === 7 ? "The posted debit was reversed."
+    : stage <= 5 ? (inbound ? "Nothing was posted." : "Nothing was debited.")
+    : null;
+  return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
+}
+
+/** Wire returns: the original/return link, and the "return this settled payment" action.
+ *  A settled outgoing wire can be sent back once, in full (simulated pacs.004 from the beneficiary
+ *  bank); the customer is credited when the funds arrive. Incoming returns come from the UTA queue. */
+function ReturnPanel({ payment, onReturn }) {
+  const [reason, setReason] = useState("AC04");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  if (!payment) return null;
+  const link = payment.linkedReturn;
+  const state = payment.lifecycle?.currentState || payment.status;
+  const returnable =
+    payment.rail === "WIRE" && payment.direction !== "INBOUND" && !payment.returnOf &&
+    ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
+  if (!link && !returnable) return null;
+  const r = payment.return || payment.returnReason;
+  return (
+    <div className={styles.stageIntro} data-testid="return-panel">
+      {link && (
+        <>
+          <div className={styles.stageIntroLabel}>
+            {link.role === "RETURN" ? "Returned" : "Return of an earlier payment"}
+          </div>
+          <div className={styles.stageIntroText}>
+            {link.role === "RETURN"
+              ? `This payment was returned by ${link.paymentId} (${link.status}).`
+              : `This payment returns ${link.paymentId} (${link.status}).`}
+            {r?.reasonCode && ` Reason ${r.reasonCode}${r.reasonText ? `: ${r.reasonText}` : ""}.`}
+            {r?.additionalText && ` ${r.additionalText}`}
+          </div>
+        </>
+      )}
+      {returnable && !link && (
+        <>
+          <div className={styles.stageIntroLabel}>Return this settled payment</div>
+          <div className={styles.resolveField}>
+            <label className={styles.resolveFieldLabel} htmlFor="wire-return-reason">
+              Return reason (pacs.004 from the beneficiary bank)
+            </label>
+            <Select id="wire-return-reason" size="small" value={reason} onChange={setReason} allowDeselect={false}>
+              {OUTGOING_RETURN_REASONS.map(([code, label]) => (
+                <Option key={code} value={code}>{label}</Option>
+              ))}
+            </Select>
+          </div>
+          {reason === "MS03" && (
+            <TextInput label="Additional text" value={text} onChange={(e) => setText(e.target.value)} />
+          )}
+          <Button
+            size="small"
+            variant="primary"
+            disabled={busy || (reason === "MS03" && !text.trim())}
+            onClick={async () => {
+              setBusy(true);
+              setErr(null);
+              const e = await onReturn(reason, text.trim() || undefined);
+              setErr(e || null);
+              setBusy(false);
+            }}
+          >
+            Return payment
+          </Button>
+          {err && <div className={styles.muted}>{String(err)}</div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The pacs.002 status reports on a payment (`statusReports[]`): received from the rail about
+ *  our pacs.008, or sent by us about an incoming payment. Not execution attempts. */
+function StatusReports({ reports }) {
+  if (!reports?.length) return null;
+  return (
+    <>
+      {reports.map((r) => (
+        <div key={r.paymentExecutionId}>
+          <div className={styles.detailBlockTitle}>
+            pacs.002 {r.railStatus?.code ?? "status report"} —{" "}
+            {r.direction === "RECEIVED" ? "received from the rail" : "sent to the sending bank"}
+          </div>
+          <KeyValues
+            rows={filled([
+              ["Reason code", r.reasonCode],
+              ["Reason", r.railStatus?.reason],
+              ["Message ID", r.railStatus?.messageRef],
+              ["Answers message", r.originalMessageRef],
+              ["Answers attempt", r.originalPaymentExecutionId],
+            ])}
+          />
+          {r.messageXml && (
+            <div className={styles.codeScroll}>
+              <Code language="xml" copyButtonAppearance="hover">{r.messageXml}</Code>
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function StateEvents({ events }) {
   if (!events?.length) return <Body className={styles.muted}>No transitions recorded.</Body>;
   return (
@@ -842,6 +993,15 @@ function StateEvents({ events }) {
               {e.actor ? ` · ${e.actor}` : ""}
               {e.actorType ? ` (${e.actorType})` : ""}
             </span>
+            {e.rejection && (
+              <span className={styles.eventReason}>
+                {" "}
+                {[e.rejection.reasonCode, e.rejection.reasonText].filter(Boolean).join(" — ")}
+                {e.rejection.initiator
+                  ? ` · ${INITIATOR_LABEL[e.rejection.initiator] ?? e.rejection.initiator}`
+                  : ""}
+              </span>
+            )}
           </div>
           <div className={styles.eventWhen}>{fmtWhen(e.at)}</div>
         </div>
@@ -1057,6 +1217,29 @@ const RJCT_EXAMPLE = {
   },
 };
 
+// One row per produced element of an ISO message, relative to its message root: pacs.008
+// (FIToFICstmrCdtTrf), pacs.009 (FICdtTrf) or pacs.002 (FIToFIPmtStsRpt).
+function isoRowsOf(iso) {
+  const body =
+    iso?.Document?.FIToFICstmrCdtTrf ??
+    iso?.Document?.FICdtTrf ??
+    iso?.Document?.FIToFIPmtStsRpt ??
+    iso;
+  const rows = [];
+  Object.entries(body || {}).forEach(([group, children]) => {
+    (Array.isArray(children) ? children : [children]).forEach((child) => {
+      Object.entries(child || {}).forEach(([name, value]) => {
+        if (value == null) return;
+        rows.push({
+          element: `${group}/${name}`,
+          value: typeof value === "object" ? JSON.stringify(value) : String(value),
+        });
+      });
+    });
+  });
+  return rows;
+}
+
 function RailViews({ data, inbound }) {
   const business = data?.business;
   const iso = data?.iso;
@@ -1099,22 +1282,13 @@ function RailViews({ data, inbound }) {
   // TxInfAndSts}` (pacs002.py MESSAGE_ROOT) — a different message root, same envelope
   // shape. Paths are shown relative to whichever message root is present — repeating the
   // wrapper on every row would be noise.
-  const isoBody =
-    iso?.Document?.FIToFICstmrCdtTrf ?? iso?.Document?.FIToFIPmtStsRpt ?? iso;
-  const isoRows = [];
-  Object.entries(isoBody).forEach(([group, children]) => {
-    (Array.isArray(children) ? children : [children]).forEach((child) => {
-      Object.entries(child || {}).forEach(([name, value]) => {
-        if (value == null) return;
-        isoRows.push({
-          element: `${group}/${name}`,
-          value: typeof value === "object" ? JSON.stringify(value) : String(value),
-        });
-      });
-    });
-  });
+  const isoRows = isoRowsOf(iso);
+  const cover = data?.cover;
+  const coverIso = cover?.execution?.message ?? null;
+  const coverRows = coverIso ? isoRowsOf(coverIso) : [];
 
   return (
+    <>
     <Tabs aria-label="Payment views" setSelected={() => {}}>
       <Tab name="BUSINESS VIEW">
         <div className={styles.tabBody}>
@@ -1168,6 +1342,47 @@ function RailViews({ data, inbound }) {
           schema exists in this workspace. Do not claim conformance in front of an audience
           that would know the difference — claim the mapping, which is what her L565 asks
           for. */}
+      {coverIso && (
+        <Tab name="COVER ISO VIEW">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              pacs.009 COV &rarr; {cover.execution.messageFormat}
+              {cover.message?.mappingVersion ? ` (mapping ${cover.message.mappingVersion})` : ""}
+              {cover.execution.simulated ? " \u00b7 SIMULATED rail" : ""}. Same UETR as the pacs.008;
+              the customer transfer rides in UndrlygCstmrCdtTrf.
+            </Body>
+            <div className={styles.isoRows}>
+              {coverRows.map((row) => (
+                <div key={row.element} className={styles.isoRow}>
+                  <span className={styles.isoElement}>{row.element}</span>
+                  <span className={styles.isoValue}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+            <div className={styles.detailBlockTitle}>Cover message as sent</div>
+            <div className={styles.codeScroll}>
+              <Code language="json" copyButtonAppearance="hover">
+                {JSON.stringify(coverIso, null, 2)}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
+      {cover?.execution?.messageXml && (
+        <Tab name="COVER XML">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              ISO 20022 {cover.execution.messageFormat} COV through the correspondents (SIMULATED).
+              Well-formed and namespaced; not schema-validated.
+            </Body>
+            <div className={styles.codeScroll}>
+              <Code language="xml" copyButtonAppearance="hover">
+                {cover.execution.messageXml}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
       {xml && (
         <Tab name="XML">
           <div className={styles.tabBody}>
@@ -1185,6 +1400,8 @@ function RailViews({ data, inbound }) {
         </Tab>
       )}
     </Tabs>
+    <StatusReports reports={data?.statusReports} />
+    </>
   );
 }
 
@@ -1325,6 +1542,9 @@ function summaryRows(stage, payment) {
       // The rest (message, network, status, attempt, ref, simulated) is in the key facts.
       const e = d?.execution;
       return [
+        ["Settlement method", d?.settlementMethod],
+        ["Cover execution", d?.cover?.execution?.paymentExecutionId],
+        ["Cover message", d?.cover?.execution?.paymentMessageId],
         ["Rail status", d?.railStatus?.code ? `${d.railStatus.code} — ${d.railStatus.reason || ""}` : null],
         ["Network code", d?.clearing?.networkCode],
         ["Settlement date", d?.clearing?.settlementDate],
@@ -1412,6 +1632,8 @@ function summaryRows(stage, payment) {
       const clr = d?.clearing;
       const outcome = pos?.outcome;
       const rows = [
+        ["Settlement method", payment?.settlementMethod],
+        ["Cover settled", d?.coverPosition ? `${d.coverPosition.batchRef} · ${fmtWhen(d.coverPosition.settledAt)}` : null],
         ["Settlement model", pos?.modelLabel],
         // FR-7.1 (Doina Sep 18) — the event is named to read as the external-settlement posting
         // (eventType: SETTLEMENT, distinct from the stage-6 PAYMENT_PRINCIPAL event).
@@ -1829,13 +2051,17 @@ function withUnclaimedStatementLines(twins, open, payment) {
 // the panel routes by data rather than by a hardcoded category check at the call site.
 const UTA_ACTIONS = new Set(["REPAIR", "RETURN"]);
 
-// ISO 20022 ExternalReturnReason1Code — the subset the backend's pacs.004 builder accepts.
-// Mirrors `pacs004.RETURN_REASON_CODES`; an operator picks the reason the sender will see.
+// ISO 20022 ExternalReturnReason1Code. Mirrors `return_reasons` (backend): the three PDF reasons for a
+// return of either direction, plus AC01 and RR04 which only an incoming (unable-to-apply) return uses.
+const OUTGOING_RETURN_REASONS = [
+  ["AC04", "AC04 — Closed beneficiary account"],
+  ["AC03", "AC03 — Invalid beneficiary account number"],
+  ["MS03", "MS03 — Unable to apply (needs text)"],
+];
 const RETURN_REASONS = [
+  ...OUTGOING_RETURN_REASONS,
   ["AC01", "AC01 — Incorrect account number"],
-  ["AC04", "AC04 — Closed account number"],
   ["RR04", "RR04 — Regulatory reason"],
-  ["MS03", "MS03 — No reason specified"],
 ];
 const SEVERITY_LABEL = {
   ACTION_REQUIRED: "Action required",
@@ -1929,6 +2155,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // is one click, which is exactly what her demo panel shows.
   const [repairAccount, setRepairAccount] = useState("");
   const [returnReason, setReturnReason] = useState("AC01");
+  const [returnText, setReturnText] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
   const twinCandidates = useLinkCandidates(baseOpen?.category, refreshKey);
   const linkCandidates = withUnclaimedStatementLines(twinCandidates, baseOpen, payment);
@@ -1982,6 +2209,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
           matchedAccountId:
             action === "REPAIR" ? repairAccount || suggestedAccount : undefined,
           returnReasonCode: action === "RETURN" ? returnReason : undefined,
+          returnAdditionalText: action === "RETURN" && returnReason === "MS03" ? returnText.trim() || undefined : undefined,
           note: note || undefined,
         });
       }
@@ -2055,6 +2283,9 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                   ))}
                 </Select>
               </div>
+              {returnReason === "MS03" && (
+                <TextInput label="Additional text (required for MS03)" value={returnText} onChange={(e) => setReturnText(e.target.value)} />
+              )}
             </>
           )}
           {canLink && (
@@ -2096,7 +2327,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                 <Option value="UNMATCHED">Unmatched — fail again</Option>
                 {/* DELAYED disabled — no external rail to wait on; re-enable with a re-query hook. */}
                 {/* <Option value="DELAYED">Delayed — hold again</Option> */}
-                <Option value="EXCEPTION">Exception — return</Option>
+                <Option value="EXCEPTION">Exception — return (domestic) or reject (cross-border)</Option>
               </Select>
             </div>
           )}
@@ -2422,11 +2653,22 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
   // because REPAIR and RETURN carry fields none of the outbound actions has — see
   // `UTA_ACTIONS`. Same refresh discipline (defect 2026-09-28 B6): bump BOTH the detail's
   // nudge and the list's shared key, or hitting Back shows the stale OPEN row.
-  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, note } = {}) {
+  // Wire returns: send a settled outgoing wire back in full. Returns the error text, or undefined.
+  async function returnPayment(reasonCode, additionalText) {
+    const { error: err } = await coreApi(
+      `workflow/payments/${paymentId}/return`,
+      { method: "POST", body: { reasonCode, additionalText } }
+    );
+    if (err) return err;
+    setNudge((n) => n + 1);
+    if (onDataChanged) onDataChanged();
+  }
+
+  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, returnAdditionalText, note } = {}) {
     if (!excId) return;
     const { error: err } = await coreApi(
       `workflow/exceptions/${excId}/uta`,
-      { method: "POST", body: { action, matchedAccountId, returnReasonCode, note } }
+      { method: "POST", body: { action, matchedAccountId, returnReasonCode, returnAdditionalText, note } }
     );
     if (err) return err;
     setNudge((n) => n + 1);
@@ -2477,13 +2719,20 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
 
   // Group first so the stepper reads as Doina's 8 stages — stage 6 as one
   // "Accounting & Posting" node with the four panels nested — rather than ~12 nodes.
-  const stages = useMemo(
-    () => (payment ? groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction) : null),
-    [payment, trace]
-  );
+  const stages = useMemo(() => {
+    if (!payment) return null;
+    const grouped = groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction);
+    // An inbound payment refused at stage 4 never posts or settles: say so instead of leaving
+    // those two stages as unexplained empty circles.
+    if (payment.direction === "INBOUND" && payment.status === "REJECTED") {
+      return grouped.map((s) =>
+        (s.stage === 6 || s.stage === 7) && !s.meta ? { ...s, meta: "not applicable" } : s);
+    }
+    return grouped;
+  }, [payment, trace]);
   const states = useMemo(
-    () => nodeStates(stages, payment?.status),
-    [stages, payment?.status]
+    () => nodeStates(stages, payment?.status, payment?.rejection),
+    [stages, payment?.status, payment?.rejection]
   );
 
   // Research §3.4: a terminal failure auto-expands the failing stage so the red banner and
@@ -2551,6 +2800,9 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.status && (
             <StatusPill status={payment.status} />
           )}
+          {payment?.settlementMethod && (
+            <StatusPill family="gray" label={`${payment.settlementMethod === "COVER" ? "Cover" : "Serial"} method`} />
+          )}
           <TrackingPill tracking={payment?.tracking} />
           <LensToggle lens={lens} onChange={setLens} />
         </div>
@@ -2585,11 +2837,10 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               selectedKey={selectedKey}
               onSelect={setSelectedKey}
             />
-            {/* gpi reports are written at stage 5 (sent) and stage 7 (credited / rejected),
-                so the strip lives there; every other stage keeps the header pill only. */}
-            {GPI_STAGES.has((stages.find((s) => s.key === selectedKey) ?? stages[0])?.stage) && (
-              <GpiTracker payment={payment} lens={lens} />
-            )}
+            {/* gpi reports start at stage 5 and the final one lands at stage 7, but the
+                strip shows at every stage: it renders nothing until a report exists. */}
+            <GpiTracker payment={payment} lens={lens} />
+            <ReturnPanel payment={payment} onReturn={returnPayment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

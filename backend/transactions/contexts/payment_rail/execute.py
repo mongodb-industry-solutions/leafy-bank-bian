@@ -55,10 +55,10 @@ settlement response arrives. An internal book transfer still settles inside the 
 because for a book transfer settlement genuinely *is* simultaneous with the money move.
 
 `IN_PROGRESS`, not a rejection: the rail has accepted the message and settlement is pending,
-which is a real wire's actual state between submission and confirmation. It is also inside
-`_POST_EXECUTION_TERMINALS` (`lifecycle.py:75`), so from here the payment can only be
-RETURNED / REVERSED / FAILED / REFUNDED — never REJECTED, which is correct once a message has
-left the bank.
+which is a real wire's actual state between submission and confirmation. From here the payment
+can still be REJECTED until it settles (a rejection reported by the network, an intermediary or
+a bank-side hold, `lifecycle._REJECTABLE_IN_FLIGHT`), and once SETTLED it can only be RETURNED
+/ REVERSED / FAILED / REFUNDED.
 
 ## Gated on stage 4 (R9)
 
@@ -73,7 +73,8 @@ Writes ctx: current_state -> SUBMITTED -> IN_PROGRESS [-> SETTLED]; result,
             `canonicalJsonStorage`; `payments.clearing.*`, `payments.refs.canonicalJsonId`,
             `payments.refs.paymentExecutionIds[]`; five `payments.checks[]` entries
 
-TODO (Phase 2, and unreachable until then — `rail_viability.PHASE_1_RAILS`):
+TODO (Phase 2): only INTERNAL and WIRE execute here. Any other rail is refused explicitly in
+`run` (`rail_supported`), so a payment never falls through to the book-transfer path.
   - `adapters/ach_nacha.py` (US corridors; IAT cross-border) and `adapters/card_iso8583.py`,
     as further implementations of `ports/rail.RailGateway`. Three implementations of one port
     is the structural form of the canonical-envelope premise (doc 09 §3) — if ACH ends up
@@ -93,12 +94,15 @@ from typing import Optional
 from bson import ObjectId
 from pymongo.client_session import ClientSession
 
+from contexts.financial_gateway.domain import pacs002
 from contexts.payment_order_initiation.application import funds_reservation
-from contexts.payment_order_initiation.domain import checks, lifecycle
+from contexts.payment_order_initiation.domain import checks, lifecycle, reject_reasons
 from contexts.payment_rail import documents
 from contexts.payment_rail.application import gpi_tracking
-from contexts.payment_rail.domain import execution_documents, gpi, pacs008
+from contexts.payment_rail.domain import execution_documents, gpi, pacs008, pacs009
+from contexts.payment_rail.ports.rail import RailAck
 from shared import business_clock
+from shared import settlement_method as settlement_method_codes
 from shared.refs import derive_ref
 from process.payment_context import PaymentContext
 
@@ -106,10 +110,11 @@ logger = logging.getLogger(__name__)
 
 STAGE = "5 execute"
 
-# Rails that address an external network, and therefore run the mapper. Phase 1 is wires;
-# `rail_viability.PHASE_1_RAILS` refuses ACH/CARD/RTP in stage 3, so this set is deliberately
-# narrower than the `rail` enum rather than pretending to cover it.
+# Rails that address an external network, and therefore run the mapper. Phase 1 is wires. Stage 3
+# does not refuse ACH/CARD/RTP (`rail_viability.is_phase_1` only changes a check's wording), so
+# `run` refuses any rail that is neither INTERNAL nor in this set.
 RAIL_BOUND = frozenset({"WIRE"})
+INTERNAL_RAIL = "INTERNAL"
 
 # The spec's own values for a book transfer, from the `internal_transfer` sampleDocument.
 # Copied rather than invented so that sample stays reproducible end to end (doc 19 B4).
@@ -161,9 +166,18 @@ def run(ctx: PaymentContext) -> None:
         f"(payment order {(payment.get('refs') or {}).get('paymentOrderId')}).",
     )
 
-    if ctx.payment_rail not in RAIL_BOUND:
+    if ctx.payment_rail == INTERNAL_RAIL:
         _execute_internal(ctx, record, recorded, now)
         return
+
+    if ctx.payment_rail not in RAIL_BOUND:
+        # ACH, CARD and RTP have no execution path yet. Refuse before any state change
+        # rather than letting the payment run as a book transfer and fail in `_money_move`.
+        refuse(
+            "rail_supported",
+            f"Rail {ctx.payment_rail} has no execution path yet; only "
+            f"{INTERNAL_RAIL} and {', '.join(sorted(RAIL_BOUND))} payments can be executed.",
+        )
 
     _execute_rail_bound(ctx, record, recorded, now)
 
@@ -312,11 +326,21 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
 
     # --- 5. rail_submission_acknowledged (R10, R13) --------------------------
-    ack = ctx.rail_gateway.submit(
-        message,
-        network=getattr(strategy, "network", None),
-        payment_id=payment.get("paymentId"),
-    )
+    lever = ctx.simulated_rejection or {}
+    if lever.get("point") == reject_reasons.RAIL:
+        # Wire rejects D3: the demo asked the rail to refuse this message with a given code.
+        reject_code = lever["reasonCode"]
+        ack = RailAck(
+            accepted=False, status_code="RJCT", reason=reject_reasons.text_for(reject_code),
+            message_ref=f"RJCT-{payment.get('paymentId')}", simulated=True,
+        )
+    else:
+        reject_code = gpi.REASON_INVALID_FORMAT
+        ack = ctx.rail_gateway.submit(
+            message,
+            network=getattr(strategy, "network", None),
+            payment_id=payment.get("paymentId"),
+        )
     _acknowledge(ctx, execution_oid, ack, now)
 
     # DR-8.2 — the rail's status response is a message too: stored as an INBOUND
@@ -331,10 +355,11 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
 
     if not ack.accepted:
-        # The rail refused the message. Not the caller's error and not a fraud decision, so
-        # it terminates the payment as FAILED rather than REJECTED — and the attempt survives
-        # on `paymentExecutions` with the rail's own reason, which is what stage 9 repairs
-        # from. The check is recorded before the raise, per `refuse`.
+        # The rail refused the message (a pacs.002 RJCT before settlement). Not the caller's
+        # error and not a fraud decision. The saga terminates the payment as REJECTED, legal
+        # from SUBMITTED (`lifecycle._REJECTABLE_IN_FLIGHT`), and the attempt survives on
+        # `paymentExecutions` with the rail's own reason. The check is recorded before the
+        # raise, per `refuse`.
         recorded.append(
             checks.check(
                 STAGE, "rail_submission_acknowledged", checks.FAIL,
@@ -343,15 +368,40 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
             )
         )
         _flush(ctx, recorded)
+        # The refusal as a pacs.002 RJCT we RECEIVED about our pacs.008 (R3). It is a message
+        # record beside the attempt, not a new attempt: `attempt` is the one it answers.
+        route = _route(snapshot)
+        rejecting = route[1] if len(route) > 1 else {}
+        received = pacs002.build_received(
+            payment=payment, original_message=message,
+            reason_code=reject_code,
+            rejecting_bic=rejecting.get("bic"), rejecting_name=rejecting.get("name"),
+            additional_info=ack.reason, now=now,
+        )
+        _insert(
+            ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS,
+            execution_documents.status_report_execution(
+                payment=payment, direction=execution_documents.RECEIVED, message=received,
+                reason_code=reject_code, reason_text=ack.reason,
+                message_id=pacs002.body(received)["GrpHdr"]["MsgId"],
+                attempt=execution["attempt"], original_execution=execution,
+                original_message_ref=execution.get("paymentMessageId"), now=now,
+            ),
+        )
         # GPI: the message left us (hop 1) and the first agent it reached refused it.
         # reject_at=2 is that agent's hop seq — the sender correspondent, or the creditor
         # agent on a route without one; the rail NACK is the first hop to see the message.
         gpi_tracking.track(
             ctx.collections.payments, ctx.payment_doc, now=business_clock.ctx_now(ctx),
-            route=_route(snapshot), outcome=gpi.REJECTED, reject_at=2,
-            reason_code=gpi.REASON_INVALID_FORMAT,
+            route=_route(snapshot), outcome=gpi.REJECTED,
+            reject_at=reject_reasons.GPI_REJECT_AT.get(reject_code, 2),
+            reason_code=reject_code,
         )
-        raise ValueError(f"Rail rejected the payment message — {ack.status_code}: {ack.reason}")
+        raise reject_reasons.PaymentRejected(
+            f"Rail rejected the payment message — {ack.status_code}: {ack.reason}",
+            reason_code=reject_code,
+            initiator=reject_reasons.NETWORK_OR_INTERMEDIARY,
+        )
 
     recorded.append(
         checks.check(
@@ -365,6 +415,10 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
         )
     )
     _flush(ctx, recorded)
+
+    if settlement_method_codes.of(payment) == settlement_method_codes.COVER:
+        _execute_cover(ctx, record, recorded, payment, snapshot, execution, now)
+        _flush(ctx, recorded)
 
     payment_doc = lifecycle.advance_ctx(
         ctx, lifecycle.IN_PROGRESS,
@@ -427,7 +481,83 @@ def _next_attempt(ctx: PaymentContext) -> int:
     handle = _collection(ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS)
     if handle is None:
         return 1
-    return handle.count_documents({"paymentId": ctx.payment_id}) + 1
+    return handle.count_documents({
+        "paymentId": ctx.payment_id,
+        "messageType": {"$ne": execution_documents.PACS002},
+        "leg": {"$ne": execution_documents.COVER_LEG},
+    }) + 1
+
+
+def _execute_cover(ctx: PaymentContext, record, recorded: list, payment: dict,
+                   snapshot: Optional[dict], primary: dict, now: datetime) -> None:
+    """The pacs.009 COV of a COVER wire: message, execution, ack, status message.
+
+    Runs only after the pacs.008 was acknowledged, so a refused pacs.008 never leaves a cover
+    message behind. It is the same attempt as the pacs.008 (`leg` COVER), carries the same UETR,
+    and settles later, in stage 7. `refs.canonicalJsonId` and `ctx.payment_execution_id` stay the
+    pacs.008's: the money move and the `transactions` document key off the customer message.
+    """
+    strategy = ctx.execution_strategy
+    message_oid, execution_oid = ObjectId(), ObjectId()
+    message_id = derive_ref("PM", message_oid)
+    execution_id = derive_ref("PE", execution_oid)
+
+    cover = pacs009.build(payment, snapshot=snapshot)
+    chain = [h["bic"] for h in pacs009.chain(snapshot)]
+    record(
+        "cover_message_generated", checks.PASS,
+        f"{pacs009.MESSAGE_FORMAT} COV built from the same payment ({len(pacs009.elements(cover))} "
+        f"elements, mapping {pacs009.MAPPING_VERSION}), UETR shared with the pacs.008, "
+        f"through {' > '.join(chain) or 'no intermediary'} (SIMULATED cover chain).",
+    )
+    _insert(
+        ctx, "payment_messages", execution_documents.PAYMENT_MESSAGES,
+        execution_documents.payment_message(
+            payment=payment, message=cover, payment_execution_id=execution_id,
+            settlement_mtd=pacs009.SETTLEMENT_INSTRUCTED_AGENT, now=now, oid=message_oid,
+            message_type=execution_documents.PACS009,
+        ),
+    )
+    cover_execution = execution_documents.payment_execution(
+        payment=payment, strategy=strategy, message=cover, payment_message_id=message_id,
+        attempt=primary["attempt"], now=now, oid=execution_oid,
+        leg=execution_documents.COVER_LEG, message_type=execution_documents.PACS009,
+    )
+    _insert(ctx, "payment_executions", execution_documents.PAYMENT_EXECUTIONS, cover_execution)
+    ctx.collections.payments.update_one(
+        {"_id": ctx.payment_oid},
+        {"$push": {"refs.paymentExecutionIds": execution_id}},
+    )
+
+    ack = ctx.rail_gateway.submit(
+        cover, network=getattr(strategy, "network", None), payment_id=payment.get("paymentId"),
+    )
+    _acknowledge(ctx, execution_oid, ack, now)
+    _insert(
+        ctx, "payment_messages", execution_documents.PAYMENT_MESSAGES,
+        execution_documents.status_message(
+            payment=payment, execution=cover_execution, ack=ack, now=now,
+        ),
+    )
+    if not ack.accepted:
+        recorded.append(
+            checks.check(
+                STAGE, "cover_submission_acknowledged", checks.FAIL,
+                detail=f"{ack.status_code}: {ack.reason}",
+                actor="payment-rail-service", at=now,
+            )
+        )
+        _flush(ctx, recorded)
+        raise reject_reasons.PaymentRejected(
+            f"Rail rejected the cover message — {ack.status_code}: {ack.reason}",
+            reason_code=gpi.REASON_INVALID_FORMAT,
+            initiator=reject_reasons.NETWORK_OR_INTERMEDIARY,
+        )
+    record(
+        "cover_submission_acknowledged", checks.PASS,
+        f"{ack.status_code} for the pacs.009 COV (SIMULATED) — {cover_execution['paymentExecutionId']}, "
+        f"status message {ack.message_ref}. The cover settles in stage 7, before the beneficiary credit.",
+    )
 
 
 def _acknowledge(ctx: PaymentContext, execution_oid: ObjectId, ack, now: datetime) -> None:
@@ -489,7 +619,8 @@ def _load_routing_snapshot(ctx: PaymentContext, payment: dict):
 
 def _route(snapshot) -> list:
     """The snapshot's GPI route; [] for a legacy snapshot or none, which is never tracked."""
-    return list((snapshot or {}).get("route") or [])
+    snapshot = snapshot or {}
+    return gpi.path_of(snapshot.get("route"), snapshot.get("clearingNetwork"))
 
 
 def _flush(ctx: PaymentContext, recorded: list) -> None:

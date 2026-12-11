@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 
 from database.connection import MongoDBConnection
 from services import payment_events
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +182,7 @@ def _write_back(
             bare_payment_id = payment_id[: -len(_SETTLEMENT_SUFFIX)]
             sp_coll = connection.get_collection(db_name, "settlementPositions")
             sp_coll.update_one(
-                {"paymentId": bare_payment_id},
+                {"paymentId": bare_payment_id, **PRIMARY_LEG_FILTER},
                 {"$set": {"journalEntryId": journal_id, "updatedAt": now}},
             )
 

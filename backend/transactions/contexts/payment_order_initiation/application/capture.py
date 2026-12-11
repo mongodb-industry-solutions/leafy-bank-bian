@@ -33,7 +33,9 @@ from datetime import datetime, timedelta, timezone
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
-from contexts.payment_order_initiation.domain import checks, lifecycle, payment_document
+from contexts.payment_order_initiation.domain import (
+    checks, lifecycle, payment_document, reject_reasons, return_reasons,
+)
 from process.payment_context import PaymentContext
 from shared import business_clock
 from shared.refs import derive_ref
@@ -128,6 +130,22 @@ def run(ctx: PaymentContext) -> None:
     # (2026-06-18 decision), and it must survive a later validation failure so the
     # rejection is traceable.
     ctx.payment_doc = payment_document.build(ctx)
+    if ctx.simulated_rejection:
+        # The wire type is derived while the document is built, so this is the first point it is
+        # known. A refusal here stores nothing: the lever was asked for something impossible.
+        try:
+            reject_reasons.validate_lever(
+                ctx.simulated_rejection.get("point"), ctx.simulated_rejection.get("reasonCode"),
+                (ctx.payment_doc.get("wireDetails") or {}).get("wireType"))
+        except reject_reasons.RejectReasonError as exc:
+            raise ValueError(f"simulatedRejection: {exc}") from exc
+    if ctx.simulated_return:
+        try:
+            return_reasons.resolve(
+                ctx.simulated_return.get("reasonCode"), return_reasons.OUTGOING,
+                ctx.simulated_return.get("additionalText"))
+        except return_reasons.ReturnReasonError as exc:
+            raise ValueError(f"simulatedReturn: {exc}") from exc
     try:
         lifecycle.insert_payment(c.payments, ctx.payment_doc)
     except DuplicateKeyError:

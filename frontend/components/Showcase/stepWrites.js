@@ -48,7 +48,8 @@ export const nonEmpty = (docs) => {
 
 export const pacsMessages = ({ payment }) =>
   nonEmpty((payment?.messages || []).filter((m) => !m.purpose));
-export const position = ({ payment }) => nonEmpty((payment?.settlementPositions || []).slice(-1));
+export const position = ({ payment }) =>
+  nonEmpty((payment?.settlementPositions || []).filter((p) => !p.leg || p.leg === "PRIMARY").slice(-1));
 export const statements = ({ payment }) => nonEmpty(payment?.statements);
 export const ledgerEvents = (suffixes) => ({ payment, trace }) => {
   const pid = payment?.paymentId;

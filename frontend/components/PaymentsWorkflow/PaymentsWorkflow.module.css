@@ -584,6 +584,13 @@
   border-color: var(--pw-border);
 }
 
+/* Reconciliation of a rejected payment: finished, but not a success, so no green tick. */
+.miniClosed {
+  background: #e9d7fd;   /* purple.light2 */
+  color: #5b2a86;        /* purple.dark2 */
+  border-color: #5b2a86;
+}
+
 .miniLabel {
   font-size: 12px;
   line-height: 14px;
@@ -1684,6 +1691,12 @@
   border-color: #5b2a86;   /* purple.dark2 */
   background: #e9d7fd;     /* purple.light2 */
   color: #5b2a86;          /* purple.dark2 */
+}
+
+.pillOrange {
+  border-color: #a13d00;
+  background: #ffe1cc;
+  color: #a13d00;
 }
 
 /* Muted subline under the list's status pill — the posting + settlement axes (Doina
