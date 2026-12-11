@@ -108,15 +108,26 @@ def hold(ctx) -> Optional[dict]:
     amount, currency = ctx.instructed_amount, ctx.instructed_currency
     ref = hold_ref(ctx.payment_id)
 
+    record = {"status": HELD, "amount": amount, "currency": currency, "heldAt": now, "holdRef": ref}
+
     def work(session):
+        # The marker is the claim and commits with the movement: a crash leaves neither, so a
+        # retry cannot move the funds twice. Matching nothing means another caller already held.
+        claimed = c.payments.update_one(
+            {"_id": ctx.payment_oid, "suspense": {"$exists": False}},
+            {"$set": {"suspense": record}}, session=session)
+        if claimed.matched_count == 0:
+            raise _AlreadyMoved()
         move(c, payer=nostro, payee=suspense, amount=amount, currency=currency,
              payment_oid=ObjectId(), payment_id=ref, kind=HOLD,
              description=f"Unapplied incoming funds held in suspense — {ctx.payment_id}",
              now=now, session=session)
 
-    _in_transaction(c, work)
-    record = {"status": HELD, "amount": amount, "currency": currency, "heldAt": now, "holdRef": ref}
-    c.payments.update_one({"_id": ctx.payment_oid}, {"$set": {"suspense": record}})
+    try:
+        _in_transaction(c, work)
+    except _AlreadyMoved:
+        stored = c.payments.find_one({"_id": ctx.payment_oid}) or {}
+        return stored.get("suspense")
     checks.append_checks(c.payments, ctx.payment_oid, [checks.check(
         STAGE, "funds_held_in_suspense", checks.PASS, mode=checks.SYNC,
         detail=(f"{currency} {amount:,.2f} could not be applied and is held in suspense "
@@ -139,15 +150,26 @@ def release_for_repair(c: Any, payment: dict) -> bool:
     ref = release_ref(payment["paymentId"])
 
     def work(session):
+        claimed = c.payments.update_one(
+            {"_id": payment["_id"], "suspense.status": HELD},
+            {"$set": {"suspense.status": RELEASED, "suspense.releasedAt": now,
+                      "suspense.releaseRef": ref}}, session=session)
+        if claimed.matched_count == 0:
+            raise _AlreadyMoved()
         move(c, payer=suspense, payee=nostro, amount=held["amount"], currency=held["currency"],
              payment_oid=ObjectId(), payment_id=ref, kind=RELEASE,
              description=f"Suspense released for repair — {payment['paymentId']}",
              now=now, session=session)
 
-    _in_transaction(c, work)
-    c.payments.update_one({"_id": payment["_id"]}, {"$set": {
-        "suspense.status": RELEASED, "suspense.releasedAt": now, "suspense.releaseRef": ref}})
+    try:
+        _in_transaction(c, work)
+    except _AlreadyMoved:
+        return False
     return True
+
+
+class _AlreadyMoved(Exception):
+    """The suspense marker was already claimed by another caller; nothing was moved."""
 
 
 def _in_transaction(c: Any, work) -> None:

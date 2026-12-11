@@ -215,3 +215,21 @@ def test_the_read_model_links_the_original_and_its_return_both_ways(service, db)
     assert to_original["role"] == "ORIGINAL" and to_original["paymentId"] == original["paymentId"]
     pacs004 = [e for e in db["paymentExecutions"].docs if e["messageType"] == "pacs.004"][0]
     assert "PmtRtr" in workflow_read_service._with_xml(dict(pacs004))["messageXml"]
+
+
+def test_the_resume_sweep_records_a_pacs004_a_crash_never_wrote(service, db):  # noqa: F811
+    original = _settled_wire(service, db)
+    ret = _return(db, original)
+    pid = ret["paymentId"]
+    for name in ("paymentExecutions", "canonicalJsonStorage"):
+        db[name].docs[:] = [d for d in db[name].docs if d.get("paymentId") != pid]
+    db["payments"].update_one({"_id": ret["_id"]}, {
+        "$set": {"refs.returnMessageId": None, "lifecycle.currentState": "DRAFT"}})
+
+    assert returns.resume_unfinished(FakeConnection(db), "leafy_bank_bian", older_than_seconds=0) == 1
+
+    stored = db["payments"].find_one({"_id": ret["_id"]})
+    assert stored["refs"]["returnMessageId"]
+    assert len([e for e in db["paymentExecutions"].docs
+                if e["paymentId"] == pid and e.get("messageType") == "pacs.004"]) == 1
+    assert len([m for m in db["canonicalJsonStorage"].docs if m["paymentId"] == pid]) == 1

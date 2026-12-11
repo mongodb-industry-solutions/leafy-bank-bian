@@ -138,6 +138,8 @@ def test_backfill_run_writes_nothing_on_a_dry_run_and_is_idempotent_when_applied
 
     class Reader:
         def find(self, flt):
+            if flt.get("leg") == "PRIMARY":
+                return [d for d in positions.docs if d.get("leg") == "PRIMARY"]
             return legacy()
 
         def update_one(self, flt, update):
@@ -149,6 +151,16 @@ def test_backfill_run_writes_nothing_on_a_dry_run_and_is_idempotent_when_applied
     assert backfill.run(Reader(), apply=True) == 2
     assert sorted(d["leg"] for d in positions.docs) == ["PRIMARY", "SUPERSEDED-1"]
     assert backfill.run(Reader(), apply=True) == 0
+
+
+def test_backfill_retires_every_legacy_row_when_the_payment_already_has_a_primary():
+    primary = _position(leg=legs.PRIMARY, createdAt=_LATER)
+    legacy = _position(createdAt=_NOW)
+
+    updates = dict(backfill.plan([legacy], {"PAY-1": primary}))
+
+    assert updates == {legacy["_id"]: {
+        "leg": "SUPERSEDED-1", "supersededBy": primary["settlementPositionId"]}}
 
 
 # --- execution records ------------------------------------------------------------

@@ -34,12 +34,16 @@ def _age(row: dict):
     return (row.get("createdAt") is not None, row.get("createdAt"), str(row["_id"]))
 
 
-def plan(rows: list[dict]) -> list[tuple[object, dict]]:
+def plan(rows: list[dict], existing_primaries: Optional[dict[str, dict]] = None
+         ) -> list[tuple[object, dict]]:
     """The `$set` for each legacy row, as `(_id, fields)`. Pure.
 
     `rows` are the positions with no `leg`. Newest per payment is PRIMARY, the rest are retired
-    oldest first (`SUPERSEDED-1` is the oldest).
+    oldest first (`SUPERSEDED-1` is the oldest). `existing_primaries` maps a paymentId to a row
+    that already has `leg` PRIMARY (written after a partial rollout): that row stays the winner
+    and every legacy row of the payment is retired, so the unique index never sees two.
     """
+    existing_primaries = existing_primaries or {}
     by_payment: dict[str, list[dict]] = {}
     for row in rows:
         if isinstance(row.get("paymentId"), str):
@@ -48,9 +52,13 @@ def plan(rows: list[dict]) -> list[tuple[object, dict]]:
     updates: list[tuple[object, dict]] = []
     for group in by_payment.values():
         group.sort(key=_age)
-        primary = group[-1]
-        updates.append((primary["_id"], {"leg": legs.PRIMARY, "runCount": len(group)}))
-        for n, older in enumerate(group[:-1], start=1):
+        existing = existing_primaries.get(group[0]["paymentId"])
+        if existing is not None:
+            primary, retire = existing, group
+        else:
+            primary, retire = group[-1], group[:-1]
+            updates.append((primary["_id"], {"leg": legs.PRIMARY, "runCount": len(group)}))
+        for n, older in enumerate(retire, start=1):
             updates.append((older["_id"], {
                 "leg": f"{legs.SUPERSEDED_PREFIX}{n}",
                 "supersededBy": primary.get("settlementPositionId"),
@@ -60,8 +68,13 @@ def plan(rows: list[dict]) -> list[tuple[object, dict]]:
 
 def run(positions, *, apply: bool) -> int:
     """Returns how many rows were (or would be) updated."""
-    legacy = list(positions.find({"leg": {"$exists": False}, "paymentId": {"$type": "string"}}))
-    updates = plan(legacy)
+    legacy = list(positions.find({"leg": None, "paymentId": {"$type": "string"}}))
+    payment_ids = sorted({r["paymentId"] for r in legacy})
+    existing = {
+        r["paymentId"]: r for r in positions.find(
+            {"paymentId": {"$in": payment_ids}, "leg": legs.PRIMARY})
+    } if payment_ids else {}
+    updates = plan(legacy, existing)
     retired = sum(1 for _, fields in updates if fields["leg"].startswith(legs.SUPERSEDED_PREFIX))
     print(f"{len(legacy)} legacy positions: {len(updates) - retired} become PRIMARY, "
           f"{retired} retired as superseded.")
@@ -69,7 +82,7 @@ def run(positions, *, apply: bool) -> int:
         print("Dry run. Re-run with --apply to write.")
         return len(updates)
     for _id, fields in updates:
-        positions.update_one({"_id": _id, "leg": {"$exists": False}}, {"$set": fields})
+        positions.update_one({"_id": _id, "leg": None}, {"$set": fields})
     print(f"Updated {len(updates)} positions.")
     return len(updates)
 

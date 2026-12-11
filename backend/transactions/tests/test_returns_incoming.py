@@ -127,3 +127,18 @@ def test_an_applied_or_unheld_payment_cannot_be_returned_from_suspense(service, 
     service.resolve_uta(exception["exceptionId"], action="REPAIR", matched_account_id=CREDITOR)
     with pytest.raises(returns.ReturnRefused):
         service.return_payment(payment["paymentId"], reason_code="AC04")
+
+
+def test_a_hold_retried_after_a_crash_does_not_move_the_funds_twice(service, seeded):  # noqa: F811
+    from types import SimpleNamespace
+
+    payment, _ = _held(service, seeded)
+    stale = SimpleNamespace(
+        collections=service._collections(), payment_doc={"stale": True}, payment_oid=payment["_id"],
+        payment_id=payment["paymentId"], instructed_amount=payment["suspense"]["amount"],
+        instructed_currency=payment["suspense"]["currency"])
+
+    assert suspense.hold(stale)["holdRef"] == payment["suspense"]["holdRef"]
+
+    assert len(_susp_txns(seeded)) == 1
+    assert _balance(seeded, suspense.SUSPENSE_ACCOUNT_ID) == payment["suspense"]["amount"]

@@ -302,19 +302,23 @@ def _record_message(c, original: dict, doc: dict, reason, now: datetime, *,
         direction="OUTBOUND" if incoming else "INBOUND",
         original_message_ref=original_message_ref, reason_code=reason.code, now=now,
     )
-    c.db["canonicalJsonStorage"].insert_one(stored)
-    c.db["paymentExecutions"].insert_one(execution_documents.return_execution(
+    execution = execution_documents.return_execution(
         payment=doc,
         direction=execution_documents.SENT if incoming else execution_documents.RECEIVED,
         message=message,
         reason_code=reason.code, reason_text=reason.text,
         message_id=pacs004.body(message)["GrpHdr"]["MsgId"],
         original_execution=original_execution, original_message_ref=original_message_ref, now=now,
-    ))
-    c.payments.update_one(
-        {"_id": doc["_id"]},
-        {"$set": {"refs.returnMessageId": stored["paymentMessageId"]}},
     )
+
+    def write(session):
+        c.db["canonicalJsonStorage"].insert_one(stored, session=session)
+        c.db["paymentExecutions"].insert_one(execution, session=session)
+        c.payments.update_one(
+            {"_id": doc["_id"]},
+            {"$set": {"refs.returnMessageId": stored["paymentMessageId"]}}, session=session)
+
+    _in_transaction(c, write)
 
 
 def _original_execution(c, payment_id: str) -> Optional[dict]:
@@ -484,6 +488,16 @@ def resume_unfinished(connection: Any, db_name: str, *, older_than_seconds: floa
         ctx.payment_doc = doc
         ctx.current_state = doc["lifecycle"]["currentState"]
         try:
+            if not (doc.get("refs") or {}).get("returnMessageId"):
+                # The claim committed but the pacs.004 was never recorded; the three writes of
+                # `_record_message` are one transaction, so none of them exists yet.
+                returned = doc.get("returnReason") or {}
+                reason = return_reasons.resolve(
+                    returned.get("reasonCode"),
+                    return_reasons.INCOMING if incoming else return_reasons.OUTGOING,
+                    returned.get("additionalText"))
+                _record_message(c, original, doc, reason, doc.get("createdAt") or now,
+                                incoming=incoming)
             _drive(ctx, now)
             done += 1
         except Exception:  # noqa: BLE001 - one stuck return must not stop the others

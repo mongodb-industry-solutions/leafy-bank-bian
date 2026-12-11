@@ -13,8 +13,10 @@ every trace poll.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from pymongo import ASCENDING, DESCENDING
@@ -186,8 +188,9 @@ PAYMENT_EXECUTIONS_INDEXES = [
 # `settlementPositions` — one position per payment per leg (PRIMARY, COVER, RETURN). Partial on
 # `paymentId` being a string so a later position with no payment (ACH's net position per
 # window, direction and value date) is outside this key and gets its own index. Legacy rows
-# without `leg` are indexed as null: run `data.backfill_settlement_position_leg` first, or the
-# build fails on the duplicates a DELAYED retry left behind.
+# without `leg` are indexed as null, so `ensure_transactions_indexes` runs
+# `data.backfill_settlement_position_leg` first: the build fails on the duplicates a DELAYED
+# retry left behind.
 SETTLEMENT_POSITIONS_INDEXES = [
     {
         "name": "idx_settlement_position_payment_leg_unique",
@@ -434,8 +437,22 @@ def _ensure(connection: MongoDBConnection, db_name: str, collection: str, specs:
     return ensured
 
 
+def _backfill_position_legs(connection: MongoDBConnection, db_name: str) -> None:
+    """Give legacy `settlementPositions` a `leg` so the `(paymentId, leg)` unique index can build.
+
+    Loaded by file path, not `from data import ...`: `populate_leafy_bank_bian.py` loads this
+    module by path too, and `data` can then resolve to a different package.
+    """
+    path = Path(__file__).with_name("backfill_settlement_position_leg.py")
+    spec = importlib.util.spec_from_file_location("transactions_backfill_position_leg", path)
+    backfill = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backfill)
+    backfill.run(connection.get_collection(db_name, "settlementPositions"), apply=True)
+
+
 def ensure_transactions_indexes(connection: MongoDBConnection, db_name: str) -> dict[str, list[str]]:
     """Ensure indexes for the transactions service's collections. Returns a collection→names map."""
+    _backfill_position_legs(connection, db_name)
     return {
         "payments": _ensure(connection, db_name, "payments", PAYMENTS_INDEXES),
         PAYMENT_EVENTS_COLLECTION: _ensure_payment_events(connection, db_name),
