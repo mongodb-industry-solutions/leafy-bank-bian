@@ -16,8 +16,6 @@ from datetime import datetime
 from typing import Optional
 
 from bson import ObjectId
-from pymongo.errors import DuplicateKeyError
-
 from shared.refs import derive_ref
 
 PROFILES = "achReceiverProfiles"
@@ -39,9 +37,12 @@ def corrected_receiver(profile: dict, receiver: dict) -> dict:
 
 
 def record_change(db, *, payment: dict, receiver: dict, change_code: str, corrected: dict,
-                  noc_id: str, original_trace_number: str, now: datetime) -> dict:
+                  noc_id: str, original_trace_number: str, now: datetime, session=None) -> dict:
     """Create or update the profile for `receiver` (the entry's receiver details). `corrected` is
-    the parsed corrected data (`accountNumber`, `routingNumber` and or `transactionCode`)."""
+    the parsed corrected data (`accountNumber`, `routingNumber` and or `transactionCode`).
+
+    Runs in the caller's `session`. A lost race on the unique key propagates as `DuplicateKeyError`:
+    inside a transaction it cannot be retried here, so the caller runs the whole unit again."""
     customer_id = payment["customerId"]
     values = _as_receiver_values(corrected)
     existing = db[PROFILES].find_one({"customerId": customer_id, "$or": [
@@ -55,7 +56,7 @@ def record_change(db, *, payment: dict, receiver: dict, change_code: str, correc
             {"_id": existing["_id"]},
             {"$set": {"corrected": merged, "changeCode": change_code, "nocId": noc_id,
                       "originalTraceNumber": original_trace_number, "updatedAt": now},
-             "$inc": {"version": 1}})
+             "$inc": {"version": 1}}, session=session)
         return {**existing, "corrected": merged, "version": existing["version"] + 1}
     oid = ObjectId()
     base = {"routingNumber": receiver.get("routingNumber"),
@@ -68,12 +69,7 @@ def record_change(db, *, payment: dict, receiver: dict, change_code: str, correc
         "originalTraceNumber": original_trace_number, "version": 1, "createdAt": now,
         "updatedAt": now,
     }
-    try:
-        db[PROFILES].insert_one(profile)
-    except DuplicateKeyError:
-        return record_change(db, payment=payment, receiver=receiver, change_code=change_code,
-                             corrected=corrected, noc_id=noc_id,
-                             original_trace_number=original_trace_number, now=now)
+    db[PROFILES].insert_one(profile, session=session)
     return profile
 
 

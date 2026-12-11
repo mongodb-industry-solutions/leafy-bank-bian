@@ -183,17 +183,23 @@ def run(ctx: PaymentContext) -> None:
     # --- 4b. ach_debit_authorized (Dec 3, Q2) --------------------------------
     if is_ach_debit:
         ref = ach.get("authorizationRef")
+        record_doc = ctx.collections.db["achAuthorizations"].find_one({"authorizationId": ref}) if ref else None
+        receiver = ach.get("receiver") or {}
+        original = (ach.get("receiverCorrection") or {}).get("original")
         issue = ach_authorization.check(
-            ctx.collections.db["achAuthorizations"].find_one({"authorizationId": ref}) if ref else None,
-            ref=ref, customer_id=ctx.customer_ref, receiver=ach.get("receiver") or {},
+            record_doc, ref=ref, customer_id=ctx.customer_ref, receiver=receiver,
             sec_code=ach.get("secCode"), amount_cents=int(round(amount * 100)),
-            today=business_clock.ctx_now(ctx).date())
+            today=business_clock.ctx_now(ctx).date(), original_receiver=original)
         if issue is not None:
             refuse("ach_debit_authorized", issue.message, field="achDetails.authorizationRef",
                    code=issue.code)
+        on_original = bool(original) and not ach_authorization.receiver_matches(
+            record_doc.get("receiver") or {}, receiver)
         record("ach_debit_authorized", checks.PASS,
                f"Authorization {ref} is ACTIVE and covers this receiver, SEC code and amount "
-               "(internal control; not verified with the payer's bank).")
+               + ("(matched on the receiver as originally supplied; a NOC corrected the account) "
+                  if on_original else "")
+               + "(internal control; not verified with the payer's bank).")
 
     # --- 5. payment_limit_available (R7) ------------------------------------
     limits = policy.policy_for(segment)

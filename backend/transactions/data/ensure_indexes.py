@@ -147,6 +147,16 @@ TRANSACTIONS_INDEXES = [
         "unique": True,
         "partialFilterExpression": {"reversalOf": {"$type": "string"}},
     },
+    # An outgoing ACH debit credits the customer once, when it settles. The settlement credit
+    # carries `settlementCreditOf: <paymentId>`; this holds that to one doc per payment even if two
+    # workers race past the in-transaction check. A partial index on `reversalOf` being absent
+    # is not expressible (`$exists: false` is unsupported), hence the dedicated field.
+    {
+        "name": "idx_txn_settlement_credit_of_unique",
+        "keys": [("settlementCreditOf", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"settlementCreditOf": {"$type": "string"}},
+    },
 ]
 
 

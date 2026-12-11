@@ -2,8 +2,9 @@
 demo (returns and NOCs).
 
 `receive` is the one entry point for an inbound file's text: store it once (`ach_inbound_files`),
-then apply its returns (`ach_returns`) and NOCs (`ach_noc`), then mark it PROCESSED. A duplicate
-delivery and a refused file apply nothing. The simulation helpers build the operator's file from
+then apply its returns (`ach_returns`) and NOCs (`ach_noc`), then mark it PROCESSED once no item
+failed. A duplicate of a finished file and a refused file apply nothing; a duplicate of a file still
+RECEIVED (a run that crashed or had a failed item) applies what is left, each item being idempotent. The simulation helpers build the operator's file from
 the original entries the caller names (by payment id, or by a trace number Leafy never issued, the
 orphan) and feed it through `receive`, so the demo exercises the same path a real file would.
 """
@@ -34,10 +35,12 @@ def receive(service, text: str, *, now: Optional[datetime] = None) -> dict:
     file_doc = stored["file"]
     base = {"achFileId": file_doc["achFileId"], "duplicate": stored["duplicate"],
             "status": file_doc["status"], "problems": stored["problems"]}
-    if stored["duplicate"] or file_doc["status"] == files.REJECTED:
+    if stored["parsed"] is None or file_doc["status"] == files.REJECTED:
         return {**base, "returns": None, "nocs": None}
     returns = ach_returns.process_returns(service, file_doc, stored["parsed"], now=now)
     nocs = ach_noc.process_nocs(service, file_doc, stored["parsed"], now=now)
+    if returns["failed"] or nocs["failed"]:
+        return {**base, "status": files.RECEIVED, "returns": returns, "nocs": nocs}
     _mark_processed(service.db, file_doc, now)
     return {**base, "status": files.PROCESSED, "returns": returns, "nocs": nocs}
 

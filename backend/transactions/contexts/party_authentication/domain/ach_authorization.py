@@ -32,8 +32,22 @@ class Issue(NamedTuple):
     message: str
 
 
+def receiver_matches(held: dict, receiver: dict) -> bool:
+    """The record's routing and account number (and account type, when both name one) are this
+    receiver's."""
+    for field in ("routingNumber", "accountNumber"):
+        if str(held.get(field) or "") != str(receiver.get(field) or ""):
+            return False
+    held_type, given_type = held.get("accountType"), receiver.get("accountType")
+    return not (held_type and given_type and held_type != given_type)
+
+
 def check(record: Optional[dict], *, ref: Optional[str], customer_id: str, receiver: dict,
-          sec_code: str, amount_cents: int, today: date) -> Optional[Issue]:
+          sec_code: str, amount_cents: int, today: date,
+          original_receiver: Optional[dict] = None) -> Optional[Issue]:
+    """`original_receiver` is the receiver as the customer supplied it, when a NOC correction
+    replaced it (`achDetails.receiverCorrection.original`). The authorization binds to the account
+    the payer authorized, so it covers the entry when either the corrected or the original matches."""
     if not ref:
         return Issue("AUTHORIZATION_MISSING",
                      "An ACH debit needs an authorization reference (achDetails.authorizationRef).")
@@ -46,10 +60,14 @@ def check(record: Optional[dict], *, ref: Optional[str], customer_id: str, recei
         return Issue("AUTHORIZATION_REVOKED",
                      f"Authorization {ref} is {record.get('status')}, not ACTIVE.")
     held = record.get("receiver") or {}
-    for field, label in (("routingNumber", "routing number"), ("accountNumber", "account number")):
-        if str(held.get(field) or "") != str(receiver.get(field) or ""):
-            return Issue("AUTHORIZATION_OUT_OF_SCOPE",
-                         f"Authorization {ref} does not cover this receiver's {label}.")
+    if not any(receiver_matches(held, r) for r in (receiver, original_receiver) if r):
+        for field, label in (("routingNumber", "routing number"), ("accountNumber", "account number")):
+            if str(held.get(field) or "") != str(receiver.get(field) or ""):
+                return Issue("AUTHORIZATION_OUT_OF_SCOPE",
+                             f"Authorization {ref} does not cover this receiver's {label}.")
+        return Issue("AUTHORIZATION_OUT_OF_SCOPE",
+                     f"Authorization {ref} covers a {held.get('accountType')} account, not "
+                     f"{receiver.get('accountType')}.")
     if record.get("secCode") != sec_code:
         return Issue("AUTHORIZATION_OUT_OF_SCOPE",
                      f"Authorization {ref} covers {record.get('secCode')} entries, not {sec_code}.")

@@ -49,7 +49,7 @@ def store_inbound_file(service, text: str, *, now: Optional[datetime] = None) ->
         raise InboundFileError("The file is not ASCII text.") from exc
     existing = _stored(db, digest)
     if existing is not None:
-        return {"file": existing, "parsed": None, "duplicate": True, "problems": []}
+        return _duplicate(db, existing)
 
     parsed = parse(text)
     if parsed["fileHeader"] is None or parsed["fileControl"] is None:
@@ -77,11 +77,22 @@ def store_inbound_file(service, text: str, *, now: Optional[datetime] = None) ->
             session.with_transaction(callback)
     except DuplicateKeyError:
         # Two deliveries raced; the unique `fileHash` index decided which one stored the file.
-        return {"file": _stored(db, digest), "parsed": None, "duplicate": True, "problems": []}
+        return _duplicate(db, _stored(db, digest))
 
     if problems:
         _file_exception(service, doc, problems)
-    return {"file": doc, "parsed": parsed, "duplicate": False, "problems": problems}
+    return {"file": doc, "parsed": parsed, "duplicate": False, "resume": False, "problems": problems}
+
+
+def _duplicate(db, file_doc: dict) -> dict:
+    stored = {"file": file_doc, "parsed": None, "duplicate": True, "resume": False, "problems": []}
+    if file_doc["status"] != files.RECEIVED:
+        return stored
+    raw = db[CANONICAL_STORAGE].find_one({"achFileId": file_doc["achFileId"],
+                                          "direction": files.INBOUND})
+    if raw is None or not raw.get("rawText"):
+        return stored
+    return {**stored, "parsed": parse(raw["rawText"]), "resume": True}
 
 
 def _stored(db, digest: str) -> Optional[dict]:

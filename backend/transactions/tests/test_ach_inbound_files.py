@@ -36,9 +36,14 @@ def test_the_same_bytes_delivered_twice_are_stored_once(service, db):
     first = inbound.store_inbound_file(service, _text(_return()), now=NOW_UTC)
     second = inbound.store_inbound_file(service, _text(_return()), now=NOW_UTC)
 
-    assert second["duplicate"] is True and second["parsed"] is None
-    assert second["file"]["achFileId"] == first["file"]["achFileId"]
+    assert second["duplicate"] is True and second["file"]["achFileId"] == first["file"]["achFileId"]
     assert len(db["achFiles"].docs) == 1 and len(db["canonicalJsonStorage"].docs) == 1
+    # still RECEIVED (never finished): handed back parsed so the caller can apply what is left
+    assert second["resume"] is True and second["parsed"]["fileControl"] == first["parsed"]["fileControl"]
+
+    db["achFiles"].docs[0]["status"] = "PROCESSED"
+    third = inbound.store_inbound_file(service, _text(_return()), now=NOW_UTC)
+    assert third["duplicate"] is True and third["resume"] is False and third["parsed"] is None
 
 
 def test_a_noc_file_is_counted_as_nocs(service):

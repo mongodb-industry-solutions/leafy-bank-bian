@@ -169,6 +169,8 @@ def record_exception(
     detail: Optional[dict],
     source: dict,
     subject_ref: Optional[dict] = None,
+    *,
+    session=None,
 ) -> dict:
     """Write one `exceptions` occurrence for `payment`, deduping on the open pair.
 
@@ -184,6 +186,9 @@ def record_exception(
 
     Idempotent: if an OPEN exception already exists for this (paymentId, category), it is
     returned untouched and no insert is made. Returns the exception doc (new or existing).
+
+    `session` joins the caller's transaction. A lost race on the unique index then propagates as
+    `DuplicateKeyError` (the transaction is already aborted and cannot re-read).
     """
     if category not in OUTGOING_CATEGORIES:
         # UTA (incoming) or a typo — neither is this stage's to write.
@@ -196,7 +201,7 @@ def record_exception(
     coll = collections.db["exceptions"]
 
     existing = coll.find_one(
-        {"paymentId": payment_id, "category": category, "status": STATUS_OPEN}
+        {"paymentId": payment_id, "category": category, "status": STATUS_OPEN}, session=session
     )
     if existing is not None:
         return existing
@@ -220,8 +225,10 @@ def record_exception(
         "sourceSystem": source["service"],
     }
     try:
-        coll.insert_one(doc)
+        coll.insert_one(doc, session=session)
     except DuplicateKeyError:
+        if session is not None:
+            raise
         # The unique partial index on (paymentId, category, status=OPEN) caught a concurrent
         # writer (two reconciliation workers, or a duplicate-content race). The find_one above
         # missed it because the other insert committed between the check and this insert. The
@@ -238,4 +245,43 @@ def record_exception(
         "exceptions: recorded %s for %s (%s)",
         category, payment_id, doc["exceptionId"],
     )
+    return doc
+
+
+_ITEM_KEYS = ("achFileId", "originalTraceNumber", "returnCode", "cause", "discrepancyReason")
+
+
+def _item_key(item: dict) -> tuple:
+    return (item.get("achFileId"), item.get("originalTraceNumber"), item.get("returnCode"))
+
+
+def record_or_append_item(
+    collections: Any,
+    payment: dict,
+    category: str,
+    detail: dict,
+    source: dict,
+    subject_ref: Optional[dict] = None,
+    *,
+    session=None,
+) -> dict:
+    """`record_exception` for a category whose open row can see more than one occurrence (an ACH
+    held return or NOC): a second item for a payment that already has an OPEN exception is
+    appended to `detail.items[]` instead of being swallowed by the open-pair dedupe.
+
+    The first item is written to `items[]` too, so the list is complete. An item is identified by
+    `(achFileId, originalTraceNumber, returnCode)` and appended once, so a re-delivered file adds
+    nothing."""
+    now = datetime.now(timezone.utc)
+    item = {**{key: detail.get(key) for key in _ITEM_KEYS}, "at": now}
+    doc = record_exception(
+        collections, payment, category, {**detail, "items": [item]}, source, subject_ref,
+        session=session)
+    items = (doc.get("detail") or {}).get("items") or []
+    if any(_item_key(existing) == _item_key(item) for existing in items):
+        return doc
+    collections.db["exceptions"].update_one(
+        {"_id": doc["_id"]},
+        {"$push": {"detail.items": item}, "$set": {"updatedAt": now}}, session=session)
+    doc.setdefault("detail", {}).setdefault("items", []).append(item)
     return doc

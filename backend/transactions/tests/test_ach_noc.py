@@ -150,3 +150,15 @@ def test_a_late_noc_is_recorded_with_a_warning(service, db, settled):
     check = next(c for c in joined(db, _state(db, settled))["checks"] if c["name"] == "ach_noc_received")
     assert check["result"] == "WARN" and "pass-to-originator deadline 2026-12-14" in check["detail"]
     assert len(_noc_docs(db)) == 1
+
+
+def test_a_held_noc_and_a_held_return_for_one_payment_share_one_exception_with_two_items(service, db, settled):
+    from tests.test_ach_returns import _deliver as deliver_return, _item
+    _deliver(service, [_noc_item(db, settled)])
+    _deliver(service, [_noc_item(db, settled)], at=datetime(2026, 12, 11, 7, 0))     # a later file: DUPLICATE
+    deliver_return(service, [_item(db, settled, cents=100)])                           # AMOUNT_MISMATCH
+
+    (exc,) = _exceptions(db, "ACH_RETURN_EXCEPTION")
+    assert [i["cause"] for i in exc["detail"]["items"]] == ["DUPLICATE", "AMOUNT_MISMATCH"]
+    names = [c["name"] for c in joined(db, _state(db, settled))["checks"]]
+    assert "ach_noc_held" in names and "ach_return_held" in names

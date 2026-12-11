@@ -9,7 +9,8 @@ Each cycle, in order:
 1. every (window, settlement date) with queued entries whose Leafy cutoff has passed is run;
 2. every acknowledged file whose reject notices are due is asked for them (safe to repeat);
 3. every PENDING position whose settlement time has passed is settled MATCHED, a DELAYED one only
-   once its `adviceDueAt` has passed.
+   once its `adviceDueAt` has passed;
+4. every SETTLED position still flagged `paymentsPending` is re-run, so one failed payment is retried.
 
 The loop always sleeps one interval, so an empty cycle cannot busy-loop (the 2026-07-08 lesson).
 """
@@ -94,6 +95,15 @@ def run_cycle(service, now: Optional[datetime] = None) -> dict:
                 service, window=position["window"],
                 settlement_date=date.fromisoformat(position["valueDate"]),
                 direction=position["direction"], now=now))
+
+    # A position settled whose payments did not all settle (one failed, or the process died):
+    # re-running settles the remainder. Legacy positions have no flag and are never selected.
+    for position in service.db["settlementPositions"].find(
+            {"rail": "ACH", "settlementStatus": "SETTLED", "paymentsPending": True}):
+        settled.append(ach_settlement.run_settlement(
+            service, window=position["window"],
+            settlement_date=date.fromisoformat(position["valueDate"]),
+            direction=position["direction"], now=now))
     return {"windows": ran, "rejectNotices": noticed, "settlements": settled}
 
 

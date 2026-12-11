@@ -143,6 +143,10 @@ def test_a_cutoff_demo_wire_is_swept_like_any_other():
 # --- enum parity: the ledger's constants equal the authored stub (B3 mirror) --
 
 
+def test_the_detail_declares_the_held_items_array():
+    assert "items" in _stub_schema()["properties"]["detail"]["properties"]
+
+
 def test_the_ledger_code_enum_constants_match_the_authored_stub():
     p = _stub_schema()["properties"]
     assert {

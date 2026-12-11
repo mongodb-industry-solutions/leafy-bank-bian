@@ -117,6 +117,10 @@ def test_the_category_status_severity_action_enums_are_the_authored_set():
     assert {"REPAIR", "RETURN"} <= set(p["resolution"]["properties"]["action"]["enum"])
 
 
+def test_the_detail_declares_the_held_items_array():
+    assert "items" in _stub_schema()["properties"]["detail"]["properties"]
+
+
 def test_an_open_exception_doc_validates_and_out_of_enum_values_reject():
     schema = _stub_schema()
     props = schema["properties"]

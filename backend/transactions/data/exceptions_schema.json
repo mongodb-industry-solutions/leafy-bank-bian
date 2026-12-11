@@ -63,6 +63,7 @@
             "traceNumber": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_REJECTED: the entry's 15-digit trace number."},
             "originalTraceNumber": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_RETURNED / ACH_RETURN_EXCEPTION: the trace number of the original entry the return names."},
             "cause": {"bsonType": ["string", "null"], "enum": ["ORPHAN", "DUPLICATE", "OUTSIDE_WINDOW", "NOT_SETTLED", "INVALID_REASON", "AMOUNT_MISMATCH", null], "description": "ACH_RETURN_EXCEPTION: why the return was not applied."},
+            "items": {"bsonType": ["array", "null"], "description": "ACH_RETURN_EXCEPTION: every held item for this payment, so a second hold while one is OPEN is recorded rather than swallowed. Each item is {achFileId, originalTraceNumber, returnCode, cause, discrepancyReason, at}; a retried item is appended once."},
             "currency": {"bsonType": ["string", "null"]},
             "bookingDate": {"bsonType": ["string", "date", "null"], "description": "ORPHANED_SETTLEMENT: the line's booking date."}
           }

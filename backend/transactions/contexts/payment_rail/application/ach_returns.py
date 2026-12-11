@@ -38,7 +38,7 @@ from contexts.payment_rail.domain.nacha_format import NachaFormatError, parse_yy
 
 from process.exceptions import (
     CATEGORY_ACH_ENTRY_RETURNED, CATEGORY_ACH_RETURN_EXCEPTION, SERVICE_TRANSACTIONS,
-    SOURCE_STAGE_EXECUTE, SUBJECT_ACH_RETURN_ITEM, record_exception,
+    SOURCE_STAGE_EXECUTE, SUBJECT_ACH_RETURN_ITEM, record_exception, record_or_append_item,
 )
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,8 @@ def process_returns(service, file_doc: dict, parsed: dict, *,
     """Apply every return in a stored inbound file. Safe to run twice on the same file: a return
     this file already recorded is reported under `alreadyApplied` and nothing else happens."""
     now = now or datetime.now(timezone.utc)
-    summary = {"achFileId": file_doc["achFileId"], "returns": 0, "applied": [], "held": []}
+    summary = {"achFileId": file_doc["achFileId"], "returns": 0, "applied": [], "held": [],
+               "failed": []}
     arrival = _arrival_date(file_doc)
     for batch in parsed["batches"]:
         for record in batch["entries"]:
@@ -65,7 +66,14 @@ def process_returns(service, file_doc: dict, parsed: dict, *,
             if addenda is None:
                 continue
             summary["returns"] += 1
-            outcome, ref = _apply(service, file_doc, record, addenda, arrival, now)
+            try:
+                outcome, ref = _apply(service, file_doc, record, addenda, arrival, now)
+            except Exception:
+                # One bad item must not abort the file; it stays RECEIVED and a re-delivery retries.
+                ref = addenda["originalTraceNumber"]
+                logger.exception("ach return for trace %s failed", ref)
+                summary["failed"].append({"cause": "ERROR", "ref": ref})
+                continue
             if outcome == "applied":
                 summary["applied"].append(ref)
             elif outcome == "alreadyApplied":
@@ -89,6 +97,10 @@ def _apply(service, file_doc, record, addenda, arrival: date, now) -> tuple[str,
     if original is None:
         return _hold_orphan(service, file_doc, addenda, record, now)
     payment = service.payments.find_one({"paymentId": original["paymentId"]})
+    if payment is None:
+        return _hold_orphan(service, file_doc, addenda, record, now,
+                            why=f"Return {code} names trace number {trace}, whose payment "
+                                f"{original['paymentId']} no longer exists. Nothing was posted.")
     held = lambda cause, why: _hold(service, file_doc, payment, addenda, cause, why, record, now)  # noqa: E731
 
     direction = reasons.CREDIT if rec.is_credit(original["transactionCode"]) else reasons.DEBIT
@@ -122,10 +134,12 @@ def _apply(service, file_doc, record, addenda, arrival: date, now) -> tuple[str,
 
     def callback(session):
         db[ex.PAYMENT_EXECUTIONS].insert_one(exec_doc, session=session)
-        return lifecycle.advance(
+        lifecycle.advance(
             service.payments, payment["_id"], lifecycle.RETURNED, actor=ACTOR,
             reason=f"Returned by the receiving bank, {reason.code} {reason.text}",
             allowed_from=RETURNABLE, session=session, returned=return_record, at=now)
+        # The exception and checks join the transaction: no RETURNED payment without them.
+        _open_returned(service, file_doc, payment, addenda, reason, record, now, session)
 
     try:
         with db.client.start_session() as session:
@@ -135,7 +149,6 @@ def _apply(service, file_doc, record, addenda, arrival: date, now) -> tuple[str,
     except lifecycle.IllegalTransition:
         return held(NOT_SETTLED, f"Entry {trace} left a returnable state before the return applied.")
 
-    _open_returned(service, file_doc, payment, addenda, reason, record, now)
     return "applied", payment["paymentId"]
 
 
@@ -153,7 +166,7 @@ def _deadline(payment: dict, code: str) -> Optional[date]:
     return ach_windows.return_deadline(date.fromisoformat(str(settled)[:10]), code, same_day)
 
 
-def _open_returned(service, file_doc, payment, addenda, reason, record, now) -> None:
+def _open_returned(service, file_doc, payment, addenda, reason, record, now, session) -> None:
     amount = payment.get("amount")
     record_exception(
         service._collections(), payment, CATEGORY_ACH_ENTRY_RETURNED,
@@ -161,7 +174,7 @@ def _open_returned(service, file_doc, payment, addenda, reason, record, now) -> 
                 "discrepancyReason": f"{reason.code} {reason.text}", "discrepancyAmount": amount,
                 "returnCode": reason.code, "duplicateOf": None, "expectedAmount": None,
                 "actualAmount": None},
-        source={"stage": SOURCE_STAGE_EXECUTE, "service": SERVICE_TRANSACTIONS})
+        source={"stage": SOURCE_STAGE_EXECUTE, "service": SERVICE_TRANSACTIONS}, session=session)
     checks.append_checks(service.payments, payment["_id"], [
         checks.check(STAGE, "ach_return_recorded", checks.PASS, mode=checks.SYNC, actor=ACTOR, at=now,
                      detail=f"Entry {addenda['originalTraceNumber']} returned by the receiving bank: "
@@ -170,27 +183,30 @@ def _open_returned(service, file_doc, payment, addenda, reason, record, now) -> 
         checks.check(STAGE, "customer_notified", checks.PASS, mode=checks.SYNC, actor=ACTOR, at=now,
                      detail=f"Informational customer notice recorded for return {reason.code} "
                             "(no funds move, so no approval)."),
-    ])
+    ], session=session)
 
 
 def _hold(service, file_doc, payment, addenda, cause: str, why: str, record, now) -> tuple[str, str]:
     code = addenda["returnReasonCode"]
-    record_exception(
+    record_or_append_item(
         service._collections(), payment, CATEGORY_ACH_RETURN_EXCEPTION,
         detail=_held_detail(file_doc, addenda, cause, why, record),
         source={"stage": SOURCE_STAGE_EXECUTE, "service": SERVICE_TRANSACTIONS})
+    checks.append_checks(service.payments, payment["_id"], [checks.check(
+        STAGE, "ach_return_held", checks.WARN, mode=checks.SYNC, actor=ACTOR, at=now,
+        detail=f"Return {code} for entry {addenda['originalTraceNumber']} held ({cause}): {why}")])
     logger.info("ach return %s for %s held: %s", code, payment["paymentId"], cause)
     return cause, payment["paymentId"]
 
 
-def _hold_orphan(service, file_doc, addenda, record, now) -> tuple[str, str]:
+def _hold_orphan(service, file_doc, addenda, record, now, why: Optional[str] = None) -> tuple[str, str]:
     trace, code = addenda["originalTraceNumber"], addenda["returnReasonCode"]
     pseudo_id = f"ACHRET-{trace}-{code}"
     record_exception(
         service._collections(), {"paymentId": pseudo_id}, CATEGORY_ACH_RETURN_EXCEPTION,
         detail=_held_detail(file_doc, addenda, ORPHAN,
-                            f"Return {code} names trace number {trace}, which matches no entry "
-                            "Leafy originated. Nothing was posted.", record),
+                            why or f"Return {code} names trace number {trace}, which matches no entry "
+                                   "Leafy originated. Nothing was posted.", record),
         source={"stage": SOURCE_STAGE_EXECUTE, "service": SERVICE_TRANSACTIONS},
         subject_ref={"kind": SUBJECT_ACH_RETURN_ITEM, "achFileId": file_doc["achFileId"],
                      "traceNumber": trace, "returnCode": code})

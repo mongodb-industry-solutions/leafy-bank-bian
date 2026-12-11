@@ -228,3 +228,57 @@ def test_an_exception_that_holds_an_unappliable_return_can_only_be_dismissed(ser
         service.resolve_exception(exception_id, action="REVERSE_POSTING")
     resolved = service.resolve_exception(exception_id, action="DISMISS", note="no such entry")
     assert resolved["status"] == "DISMISSED" and resolved["resolution"]["action"] == "DISMISS"
+
+
+# --- review B2: a second held item for one payment is recorded, not swallowed ----------
+
+def _held_exceptions(db):
+    return _exceptions(db, "ACH_RETURN_EXCEPTION")
+
+
+def _hold_checks(db, payment):
+    return [c for c in joined(db, _state(db, payment))["checks"] if c["name"] == "ach_return_held"]
+
+
+def test_two_different_held_returns_for_one_payment_are_both_recorded(service, db, settled):
+    first_file, _ = _deliver(service, [_item(db, settled, cents=100)])
+    second_file, _ = _deliver(service, [_item(db, settled, cents=200)], at=datetime(2026, 12, 11, 7, 0))
+
+    (exc,) = _held_exceptions(db)
+    items = exc["detail"]["items"]
+    assert [i["achFileId"] for i in items] == [first_file["file"]["achFileId"], second_file["file"]["achFileId"]]
+    assert {i["cause"] for i in items} == {"AMOUNT_MISMATCH"}
+    assert all(i["returnCode"] == "R03" and i["at"] for i in items)
+    assert len(_hold_checks(db, settled)) == 2
+
+
+def test_the_same_held_item_delivered_again_is_appended_once(service, db, settled):
+    stored, _ = _deliver(service, [_item(db, settled, cents=100)])
+    ach_returns.process_returns(service, stored["file"], stored["parsed"], now=RECEIVED_AT)
+
+    (exc,) = _held_exceptions(db)
+    assert len(exc["detail"]["items"]) == 1
+
+
+def test_a_first_hold_still_carries_the_existing_top_level_detail(service, db, settled):
+    _deliver(service, [_item(db, settled, cents=100)])
+    (exc,) = _held_exceptions(db)
+    assert exc["detail"]["cause"] == "AMOUNT_MISMATCH" and exc["detail"]["returnCode"] == "R03"
+    assert len(exc["detail"]["items"]) == 1
+
+
+def test_each_orphan_is_still_its_own_exception(service, db, settled):
+    _deliver(service, [_item(db, settled, original_trace_number="999999990000042", cents=140_000)])
+    _deliver(service, [_item(db, settled, original_trace_number="999999990000043", cents=140_000)],
+             at=datetime(2026, 12, 11, 7, 0))
+    assert len(_held_exceptions(db)) == 2
+
+
+def test_the_two_exception_schema_twins_are_identical_and_declare_items():
+    import json
+    import pathlib
+    base = pathlib.Path(__file__).resolve().parents[2]
+    transactions = (base / "transactions/data/exceptions_schema.json").read_bytes()
+    assert transactions == (base / "ledger/data/exceptions_schema.json").read_bytes()
+    detail = json.loads(transactions)["validator"]["$jsonSchema"]["properties"]["detail"]
+    assert "items" in detail["properties"]

@@ -282,3 +282,201 @@ def test_a_rejected_debit_moved_no_money_so_it_can_only_be_dismissed(service, db
     resolved = service.resolve_exception(exception_id, action="DISMISS", note="no money moved")
     assert resolved["status"] == "DISMISSED"
     assert db["transactions"].docs == []
+
+
+# --- review A1: the credit and the SETTLED claim are one transaction -------------------
+
+from pymongo.errors import DuplicateKeyError  # noqa: E402
+
+from workers import ach_window_worker  # noqa: E402
+
+
+def _debit_position(db):
+    return next(p for p in db["settlementPositions"].docs if p["direction"] == "DEBIT")
+
+
+@pytest.fixture
+def queued_debit(service, db):
+    _authorization(db)
+    payment = _debit(service, amount=500.0)
+    _run(service)
+    stored = db["payments"].find_one({"paymentId": payment["paymentId"]})
+    return payment, stored
+
+
+def _settle_one(service, db, payment_doc):
+    return settle._settle_one(service, _debit_position(db), payment_doc, AS_OF, "ADV-1")
+
+
+def test_a_stale_read_of_an_already_settled_debit_credits_nobody_twice(service, db, queued_debit):
+    payment, stale = queued_debit
+    before = _balance(db, DEBTOR)
+    _settle_debit(service)
+
+    assert _settle_one(service, db, stale) is False
+
+    assert _balance(db, DEBTOR) == before + 500.0 and len(db["transactions"].docs) == 1
+
+
+def test_a_debit_rejected_between_the_read_and_the_claim_is_never_credited(service, db, queued_debit):
+    payment, stale = queued_debit
+    before = _balance(db, DEBTOR)
+    db["payments"].update_one({"paymentId": payment["paymentId"]},
+                              {"$set": {"lifecycle.currentState": "REJECTED", "status": "REJECTED"}})
+
+    assert _settle_one(service, db, stale) is False
+
+    assert _balance(db, DEBTOR) == before and db["transactions"].docs == []
+    assert _state(db, payment)["status"] == "REJECTED"
+
+
+def test_a_credit_that_fails_rolls_the_settled_claim_back(service, db, queued_debit, monkeypatch):
+    payment, stale = queued_debit
+    before = _balance(db, DEBTOR)
+    monkeypatch.setattr(db["accounts"], "find_one_and_update", lambda *a, **k: None)
+
+    with pytest.raises(ValueError):
+        _settle_one(service, db, stale)
+
+    assert _state(db, payment)["status"] == "IN_PROGRESS"
+    assert _balance(db, DEBTOR) == before and _balance(db, "ACC-CLEARING-ACH") == 0.0
+    assert db["transactions"].docs == []
+
+
+def test_a_duplicate_credit_at_the_server_is_a_quiet_skip_that_leaves_one_credit(service, db, queued_debit, monkeypatch):
+    payment, stale = queued_debit
+    before = _balance(db, DEBTOR)
+
+    def lost_race(*a, **k):
+        raise DuplicateKeyError("dup settlementCreditOf")
+    monkeypatch.setattr(db["transactions"], "insert_one", lost_race)
+
+    assert _settle_one(service, db, stale) is False
+
+    assert _state(db, payment)["status"] == "IN_PROGRESS" and _balance(db, DEBTOR) == before
+
+
+def test_a_half_finished_credit_is_completed_without_crediting_again(service, db, queued_debit):
+    payment, stale = queued_debit
+    before = _balance(db, DEBTOR)
+    db["transactions"].docs.append({"txnId": "TXN-OLD", "paymentId": payment["paymentId"],
+                                    "settlementCreditOf": payment["paymentId"]})
+
+    assert _settle_one(service, db, stale) is True
+
+    assert _state(db, payment)["status"] == "SETTLED"
+    assert _balance(db, DEBTOR) == before and len(db["transactions"].docs) == 1
+
+
+def test_the_credit_stamps_the_payment_it_belongs_to(service, db, queued_debit):
+    payment, _ = queued_debit
+    _settle_debit(service)
+    assert db["transactions"].docs[0]["settlementCreditOf"] == payment["paymentId"]
+
+
+def test_the_settlement_credit_index_is_declared_unique_and_partial():
+    from data.ensure_indexes import TRANSACTIONS_INDEXES
+    index = next(i for i in TRANSACTIONS_INDEXES if i["name"] == "idx_txn_settlement_credit_of_unique")
+    assert index["unique"] is True
+    assert index["partialFilterExpression"] == {"settlementCreditOf": {"$type": "string"}}
+
+
+# --- review A2: one bad payment must not strand the window -----------------------------
+
+def _three_debits(service, db):
+    _authorization(db)
+    payments = [_debit(service, amount=a) for a in (100.0, 200.0, 300.0)]
+    _run(service)
+    return payments
+
+
+def _fail_for(monkeypatch, payment_id):
+    real = settle._apply_debit_credit
+
+    def flaky(db, payment, *a, **k):
+        if payment["paymentId"] == payment_id:
+            raise ValueError("The ACH clearing account is missing")
+        return real(db, payment, *a, **k)
+    monkeypatch.setattr(settle, "_apply_debit_credit", flaky)
+    return real
+
+
+def test_one_failing_debit_does_not_strand_the_others_and_is_reported(service, db, monkeypatch):
+    first, second, third = _three_debits(service, db)
+    before = _balance(db, DEBTOR)
+    _fail_for(monkeypatch, second["paymentId"])
+
+    result = _settle_debit(service)
+
+    assert result["settled"] == [first["paymentId"], third["paymentId"]]
+    assert [f["paymentId"] for f in result["failed"]] == [second["paymentId"]]
+    assert _state(db, second)["status"] == "IN_PROGRESS"
+    assert _balance(db, DEBTOR) == before + 400.0
+    assert _debit_position(db)["paymentsPending"] is True
+
+
+def test_the_worker_retries_a_position_whose_payments_are_pending(service, db, monkeypatch):
+    first, second, third = _three_debits(service, db)
+    before = _balance(db, DEBTOR)
+    with monkeypatch.context() as patch:
+        _fail_for(patch, second["paymentId"])
+        _settle_debit(service)
+
+    cycle = ach_window_worker.run_cycle(service, now=AS_OF)
+
+    assert [s["settled"] for s in cycle["settlements"]] == [[second["paymentId"]]]
+    assert _state(db, second)["status"] == "SETTLED"
+    assert _balance(db, DEBTOR) == before + 600.0 and len(db["transactions"].docs) == 3
+    assert _debit_position(db)["paymentsPending"] is False
+
+
+def test_a_complete_window_clears_the_pending_flag_and_the_worker_leaves_it_alone(service, db):
+    _three_debits(service, db)
+    _settle_debit(service)
+    assert _debit_position(db)["paymentsPending"] is False
+    assert ach_window_worker.run_cycle(service, now=AS_OF)["settlements"] == []
+
+
+# --- review C1: a NOC-corrected receiver keeps its debit authorization -----------------
+
+def _correct_receiver(db, account="9990101"):
+    from contexts.payment_rail.application import ach_receiver_profiles as profiles
+    db["achReceiverProfiles"].docs.append({
+        "_id": "p1", "receiverProfileId": "RCV-1", "customerId": _customer(db),
+        "key": profiles.key_for(_customer(db), "111222337", "5550101"),
+        "original": {"routingNumber": "111222337", "accountNumber": "5550101", "accountType": "CHECKING"},
+        "corrected": {"routingNumber": "111222337", "accountNumber": account},
+        "changeCode": "C01", "nocId": "NOC-1", "version": 1})
+
+
+def test_a_debit_to_a_noc_corrected_receiver_passes_with_the_original_authorization(service, db):
+    _authorization(db)                                          # written for account 5550101
+    _correct_receiver(db)
+
+    payment = _debit(service)                                   # supplied as entered: 5550101
+
+    stored = db["payments"].find_one({"paymentId": payment["paymentId"]})
+    assert stored["status"] == "APPROVED"
+    assert stored["achDetails"]["receiver"]["accountNumber"] == "9990101"       # goes out corrected
+    check = {c["name"]: c for c in joined(db, stored)["checks"]}["ach_debit_authorized"]
+    assert check["result"] == "PASS" and "original" in check["detail"]
+
+
+def test_a_corrected_receiver_does_not_widen_an_authorization_for_another_account(service, db):
+    _authorization(db, receiver={"routingNumber": "111222337", "accountNumber": "0000",
+                                 "accountType": "CHECKING"})
+    _correct_receiver(db)
+    with pytest.raises(ValueError):
+        _debit(service)
+    assert db["payments"].docs[0]["status"] == "REJECTED"
+
+
+def test_the_pure_check_accepts_the_original_receiver_and_still_compares_account_type():
+    held = {"routingNumber": "111222337", "accountNumber": "55", "accountType": "CHECKING"}
+    corrected = {"routingNumber": "111222337", "accountNumber": "99", "accountType": "CHECKING"}
+    assert _check(receiver=corrected, original_receiver=held) is None
+    assert _check(receiver=corrected).code == "AUTHORIZATION_OUT_OF_SCOPE"
+    savings = {**held, "accountType": "SAVINGS"}
+    record = {"authorizationId": "A", "customerId": "C1", "status": "ACTIVE", "secCode": "PPD",
+              "receiver": held, "scope": {"maxAmountCents": 1000}, "evidence": {"type": "WRITTEN"}}
+    assert _check(record=record, receiver=savings).code == "AUTHORIZATION_OUT_OF_SCOPE"
