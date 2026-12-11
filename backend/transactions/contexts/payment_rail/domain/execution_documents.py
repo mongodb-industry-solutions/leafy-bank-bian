@@ -422,6 +422,103 @@ def ach_return_execution(*, payment: dict, entry: dict, ach_file_id: str, entry_
     }
 
 
+def rdfi_return_key(original_trace_number: str) -> str:
+    """The idempotency key of a return Leafy sends as the RDFI: one per original trace number,
+    whatever the R-code (an entry is returned once). It rides `inboundKey`, so the same unique
+    partial index that guards received returns refuses a second one."""
+    return f"RDFI-RET-{original_trace_number}"
+
+
+def ach_rdfi_return_execution(*, payment: dict, entry_execution: Optional[dict], ach_file_id: str,
+                              trace_number: str, code: str, reason_text: str, return_date: str,
+                              file_ref: Optional[str], now: datetime,
+                              oid: Optional[ObjectId] = None) -> dict:
+    """The record of a return Leafy SENT for an entry it received as RDFI: a further document, the
+    inbound entry execution it names is never touched. `traceNumber` is the return entry's own
+    trace, Leafy-prefixed, so the global unique index and the trace sequence both see it."""
+    oid = oid or ObjectId()
+    ach = payment.get("achDetails") or {}
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "rail": payment.get("rail"),
+        "messageType": ACH_RETURN,
+        "direction": OUTBOUND,
+        "messageStandard": ACH_MESSAGE_STANDARD,
+        "messageFormat": ACH_MESSAGE_FORMAT,
+        "status": ACKNOWLEDGED,
+        "originalPaymentExecutionId": (entry_execution or {}).get("paymentExecutionId"),
+        "originalTraceNumber": ach.get("traceNumber"),
+        "traceNumber": trace_number,
+        "inboundKey": rdfi_return_key(ach.get("traceNumber")),
+        "returnReasonCode": code,
+        "returnReasonText": reason_text,
+        "secCode": ach.get("secCode"),
+        "transactionCode": ach.get("transactionCode"),
+        "amountCents": _cents(payment.get("amount")),
+        "achFileId": ach_file_id,
+        "returnDate": return_date,
+        "initiator": "RDFI",
+        "railStatus": {"code": "ACK", "fileRef": file_ref,
+                       "message": "Return file acknowledged by the operator."},
+        "submittedAt": now,
+        "acknowledgedAt": now,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def rdfi_noc_key(original_trace_number: str) -> str:
+    """The idempotency key of a NOC Leafy sends as the RDFI: one per original trace number (C05 is
+    the only code sent). It rides `inboundKey`, so the same unique partial index that guards
+    received NOCs refuses a second one."""
+    return f"RDFI-NOC-{original_trace_number}"
+
+
+def ach_rdfi_noc_execution(*, payment: dict, entry_execution: Optional[dict], ach_file_id: str,
+                           trace_number: str, change_code: str, change_text: str, corrected: dict,
+                           notice_by: Optional[str], update_by: Optional[str],
+                           file_ref: Optional[str], now: datetime,
+                           oid: Optional[ObjectId] = None) -> dict:
+    """The record of a NOC Leafy SENT for an entry it received as RDFI: informational, zero dollars.
+    `traceNumber` is the NOC entry's own trace, Leafy-prefixed, so the global unique index and the
+    trace sequence both see it. The inbound entry execution it names is never touched."""
+    oid = oid or ObjectId()
+    ach = payment.get("achDetails") or {}
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "rail": payment.get("rail"),
+        "messageType": ACH_NOC,
+        "direction": OUTBOUND,
+        "messageStandard": ACH_MESSAGE_STANDARD,
+        "messageFormat": ACH_MESSAGE_FORMAT,
+        "status": ACKNOWLEDGED,
+        "originalPaymentExecutionId": (entry_execution or {}).get("paymentExecutionId"),
+        "originalTraceNumber": ach.get("traceNumber"),
+        "traceNumber": trace_number,
+        "inboundKey": rdfi_noc_key(ach.get("traceNumber")),
+        "changeCode": change_code,
+        "changeText": change_text,
+        "correctedData": corrected,
+        "secCode": ach.get("secCode"),
+        "amountCents": 0,
+        "achFileId": ach_file_id,
+        "noticeToOriginatorBy": notice_by,
+        "originatorUpdateBy": update_by,
+        "railStatus": {"code": "ACK", "fileRef": file_ref,
+                       "message": "NOC file acknowledged by the operator."},
+        "submittedAt": now,
+        "acknowledgedAt": now,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
 def ach_noc_execution(*, payment: dict, entry: dict, ach_file_id: str, addenda: dict,
                       corrected: dict, change_text: str, notice_by: str, update_by: str,
                       now: datetime, oid: Optional[ObjectId] = None) -> dict:

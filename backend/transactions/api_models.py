@@ -284,6 +284,16 @@ class AchReturnsRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AchRdfiReturnRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Inbound/Entries/{paymentId}/Return` — the operator approves returning an
+    entry Leafy received as RDFI. `asOf` stands in for the clock the return deadline is checked at."""
+
+    code: str = Field(pattern=r"^R\d{2}$")
+    reason: Optional[str] = Field(default=None, max_length=500)
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
 class AchNocItemBody(BaseModel):
     paymentId: Optional[str] = None
     traceNumber: Optional[str] = Field(default=None, pattern=r"^\d{15}$")

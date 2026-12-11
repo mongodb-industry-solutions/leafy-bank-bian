@@ -131,6 +131,12 @@ class AchGateway(Protocol):
 
     def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str: ...
 
+    def rdfi_return_file(self, items: list[AchReturnItem], *, now_et: datetime,
+                         first_sequence: int = 1) -> dict: ...
+
+    def rdfi_noc_file(self, items: list[AchNocItem], *, now_et: datetime,
+                      first_sequence: int = 1) -> dict: ...
+
     def inbound_file(self, entries: list[AchInboundEntry], *, window: str, settlement_date: str,
                      now_et: datetime, file_id_modifier: str = "A",
                      scenario: Optional[str] = None) -> AchInboundFile: ...
@@ -159,6 +165,12 @@ class NullAchGateway:
         raise AchGatewayUnavailable("No ACH operator gateway is configured.")
 
     def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")
+
+    def rdfi_return_file(self, items: list[AchReturnItem], **_: object) -> dict:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")
+
+    def rdfi_noc_file(self, items: list[AchNocItem], **_: object) -> dict:
         raise AchGatewayUnavailable("No ACH operator gateway is configured.")
 
     def inbound_file(self, entries: list[AchInboundEntry], **_: object) -> AchInboundFile:

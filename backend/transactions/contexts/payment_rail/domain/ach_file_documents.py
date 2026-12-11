@@ -39,6 +39,12 @@ _TRANSITIONS = {
 }
 
 ACH_FILE_PURPOSE = "ACH_FILE"
+# A return file Leafy sends as the RDFI (`achFiles.kind` RETURN); its raw text sits under its own purpose.
+KIND_RETURN = "RETURN"
+ACH_RETURN_FILE_OUT_PURPOSE = "ACH_RETURN_FILE_OUT"
+# A NOC file Leafy sends as the RDFI (`achFiles.kind` NOC), likewise.
+KIND_NOC = "NOC"
+ACH_NOC_FILE_OUT_PURPOSE = "ACH_NOC_FILE_OUT"
 MESSAGE_STANDARD = "NACHA"
 MESSAGE_FORMAT = "NACHA-94"
 SOURCE_SYSTEM = "leafy-bank-payments-service"
@@ -51,7 +57,7 @@ def file_hash(text: str) -> str:
 def ach_file(*, parsed: dict, text: str, direction: str, window: Optional[str],
              settlement_date: Optional[date],
              payment_ids_by_trace: dict[str, str], raw_file_ref: Optional[str],
-             now: datetime, oid: Optional[ObjectId] = None) -> dict:
+             now: datetime, oid: Optional[ObjectId] = None, kind: Optional[str] = None) -> dict:
     """An `achFiles` document from a parsed file (the writer's `parsed` or the parser's result).
 
     `payment_ids_by_trace` maps a trace number to its paymentId; an entry with no mapping (an
@@ -65,6 +71,7 @@ def ach_file(*, parsed: dict, text: str, direction: str, window: Optional[str],
         "_id": oid,
         "achFileId": derive_ref("ACHF", oid),
         "direction": direction,
+        **({"kind": kind} if kind else {}),
         "status": BUILT if direction == OUTBOUND else RECEIVED,
         "window": window,
         "settlementDate": settlement_date.isoformat() if settlement_date else None,
@@ -111,7 +118,8 @@ def advance_file(current_status: str, new_status: str, *, now: datetime) -> dict
 
 
 def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: datetime,
-                     parsed: Optional[dict] = None, oid: Optional[ObjectId] = None) -> dict:
+                     parsed: Optional[dict] = None, oid: Optional[ObjectId] = None,
+                     purpose: str = ACH_FILE_PURPOSE) -> dict:
     """The raw NACHA text as a `canonicalJsonStorage` message, with its parsed JSON (the PDF:
     "stored with their parsed JSON"). No `paymentId`: a file carries many payments.
     Insert-only, like every message record."""
@@ -121,7 +129,7 @@ def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: dateti
         "paymentMessageId": derive_ref("PM", oid),
         "achFileId": ach_file_id,
         "direction": direction,
-        "purpose": ACH_FILE_PURPOSE,
+        "purpose": purpose,
         "messageStandard": MESSAGE_STANDARD,
         "messageFormat": MESSAGE_FORMAT,
         "rawText": text,

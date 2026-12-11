@@ -91,6 +91,16 @@ class SimulatedFedAch:
     def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str:
         return _build_return_file(items, now_et, _noc_addenda, lambda _: 0, "NOC")["text"]
 
+    def rdfi_return_file(self, items: list[AchReturnItem], *, now_et: datetime,
+                         first_sequence: int = 1) -> dict:
+        """The return file Leafy sends as the RDFI (writer result: text, parsed, truncations)."""
+        return rdfi_return_file(items, now_et=now_et, first_sequence=first_sequence)
+
+    def rdfi_noc_file(self, items: list[AchNocItem], *, now_et: datetime,
+                      first_sequence: int = 1) -> dict:
+        """The NOC file Leafy sends as the RDFI (writer result: text, parsed, truncations)."""
+        return rdfi_noc_file(items, now_et=now_et, first_sequence=first_sequence)
+
     def inbound_file(self, entries: list[AchInboundEntry], *, window: str, settlement_date: str,
                      now_et: datetime, file_id_modifier: str = "A",
                      scenario: Optional[str] = None) -> AchInboundFile:

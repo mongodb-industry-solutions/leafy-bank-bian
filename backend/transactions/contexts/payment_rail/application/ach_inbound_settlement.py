@@ -32,8 +32,9 @@ whichever direction the customer's money goes (the name is the outgoing side's; 
 index). The payment's `SETTLED` update, stamped with `clearing.settlementAccountCode`, is what the
 ledger's settlement worker consumes; the ledger is not touched.
 
-An entry that decided APPLY_WITH_NOC posts like any other; its `nocPending` stays on the execution
-for the NOC to be sent later.
+An entry that decided APPLY_WITH_NOC posts like any other; once the posting transaction has
+committed, `ach_rdfi_noc.send_noc` sends the C05 (its own transaction, so a NOC failure never undoes or
+blocks the posting; it is recorded and a re-run of the settlement retries it, see that module).
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from pymongo.errors import DuplicateKeyError
 from contexts.payment_order_initiation.domain import checks, lifecycle
 from contexts.payment_rail import documents
 from contexts.payment_rail.application import (
-    ach_entry_store, ach_inbound_entries as entries, ach_rdfi_decision as rdfi,
+    ach_entry_store, ach_inbound_entries as entries, ach_rdfi_decision as rdfi, ach_rdfi_noc as noc,
 )
 from contexts.payment_rail.application.ach_inbound_accounts import resolve_receiver
 from contexts.payment_rail.domain import (
@@ -128,8 +129,11 @@ def _settle_entries(service, position: dict, summary: dict, now: datetime,
     db = service.db
     for payment_id in position["paymentIds"]:
         execution = ach_entry_store.find(db, payment_id)
+        if execution is not None and execution["status"] == ex.SETTLED:
+            _send_pending_noc(service, payment_id, execution, now)   # retries a NOC that failed
+            continue
         if execution is None or execution["status"] != ex.QUEUED:
-            continue                                  # held, already settled, or never queued
+            continue                                  # held or never queued
         payment = service.payments.find_one({"paymentId": payment_id})
         if payment is None or payment["lifecycle"]["currentState"] != lifecycle.FINAL_VALIDATED:
             continue
@@ -150,6 +154,15 @@ def _settle_entries(service, position: dict, summary: dict, now: datetime,
                                  "heldAmountCents": _held_cents(db, position)})
 
 
+def _send_pending_noc(service, payment_id: str, execution: dict, now: datetime) -> None:
+    if not noc.pending_noc(service.db, execution):
+        return
+    payment = service.payments.find_one({"paymentId": payment_id})
+    if payment is not None and payment["lifecycle"]["currentState"] in (
+            lifecycle.SETTLED, lifecycle.RECONCILED):
+        noc.send_noc(service, payment, execution, now=now)
+
+
 def _held_cents(db, position: dict) -> int:
     total = 0
     for payment_id in position["paymentIds"]:
@@ -167,7 +180,10 @@ def _settle_one(service, position: dict, payment: dict, now: datetime,
     if decision["outcome"] not in rdfi.POSTS:
         return _hold(service, position, payment, decision, now)
     try:
-        return _post(service, position, payment, now, advice_ref)
+        result = _post(service, position, payment, now, advice_ref)
+        _send_pending_noc(service, payment["paymentId"],
+                          ach_entry_store.find(service.db, payment["paymentId"]), now)
+        return result
     except FundsGone:
         decision = _recheck(service, position, payment, now)
         if decision["outcome"] in rdfi.POSTS:

@@ -13,10 +13,12 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from api_models import (
-    AchNocRunRequest, AchRejectNoticesRequest, AchReturnsRunRequest, AchSettlementRunRequest,
+    AchNocRunRequest, AchRdfiReturnRequest, AchRejectNoticesRequest, AchReturnsRunRequest, AchSettlementRunRequest,
     AchWindowRunRequest,
 )
-from contexts.payment_rail.application import ach_inbound_processing, ach_origination, ach_rejects
+from contexts.payment_rail.application import (
+    ach_inbound_processing, ach_origination, ach_rdfi_returns, ach_rejects,
+)
 from contexts.payment_rail.domain import ach_file_documents as files
 from contexts.payment_settlement import ach_settlement
 from routers._util import to_json_response
@@ -24,6 +26,7 @@ from routers._util import to_json_response
 router = APIRouter(prefix="/PaymentRail/Ach", tags=["ach"])
 
 _FILE_LIST_LIMIT = 50
+_OPERATOR = "payments-operations"
 
 
 def _service(request: Request):
@@ -94,6 +97,26 @@ def run_noc(request: Request, body: AchNocRunRequest) -> JSONResponse:
     return to_json_response(summary)
 
 
+@router.post("/Inbound/Entries/{payment_id}/Return")
+def return_inbound_entry(request: Request, payment_id: str,
+                         body: AchRdfiReturnRequest) -> JSONResponse:
+    """The operator approves returning an entry Leafy received as RDFI: held before posting, or
+    posted (the posting is reversed in the same transaction)."""
+    try:
+        summary = ach_rdfi_returns.send_return(
+            _service(request), payment_id, body.code, actor=_OPERATOR, now=_utc(body.asOf),
+            reason=body.reason)
+    except ach_rdfi_returns.ReturnNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ach_rdfi_returns.ReturnNotAllowed as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except ach_rdfi_returns.PastDeadline as exc:
+        raise HTTPException(status_code=409, detail={"message": str(exc), "deadline": exc.deadline})
+    except ach_rdfi_returns.ReturnConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return to_json_response(summary)
+
+
 @router.get("/Files")
 def list_files(request: Request) -> JSONResponse:
     docs = _service(request).db[files.ACH_FILES].find({}, {"_id": 0})
@@ -108,6 +131,9 @@ def get_file(request: Request, ach_file_id: str) -> JSONResponse:
     if doc is None:
         raise HTTPException(status_code=404, detail=f"ACH file {ach_file_id} not found")
     raw = db["canonicalJsonStorage"].find_one(
-        {"achFileId": ach_file_id, "purpose": files.ACH_FILE_PURPOSE}, {"_id": 0})
+        {"achFileId": ach_file_id,
+         "purpose": {"$in": [files.ACH_FILE_PURPOSE, files.ACH_RETURN_FILE_OUT_PURPOSE,
+                             files.ACH_NOC_FILE_OUT_PURPOSE]}},
+        {"_id": 0})
     return to_json_response({**doc, "rawText": (raw or {}).get("rawText"),
                              "parsed": (raw or {}).get("parsed")})

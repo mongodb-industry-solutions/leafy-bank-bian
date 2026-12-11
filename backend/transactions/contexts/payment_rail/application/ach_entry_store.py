@@ -26,6 +26,11 @@ def insert(db, execution: dict, *, session=None) -> None:
     db[ex.PAYMENT_EXECUTIONS].insert_one(execution, session=session)
 
 
+def find_by_inbound_key(db, key: str) -> Optional[dict]:
+    """The return or NOC execution carrying this unique `inboundKey` (read only)."""
+    return db[ex.PAYMENT_EXECUTIONS].find_one({"inboundKey": key})
+
+
 def find_by_trace(db, trace_number: str, ach_file_id: Optional[str] = None, *,
                   direction: str = ex.OUTBOUND) -> Optional[dict]:
     """The entry with this trace number. Trace numbers are unique across entries (a unique
