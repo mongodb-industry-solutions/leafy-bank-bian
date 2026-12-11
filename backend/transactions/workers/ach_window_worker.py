@@ -10,7 +10,10 @@ Each cycle, in order:
 2. every acknowledged file whose reject notices are due is asked for them (safe to repeat);
 3. every PENDING position whose settlement time has passed is settled MATCHED, a DELAYED one only
    once its `adviceDueAt` has passed;
-4. every SETTLED position still flagged `paymentsPending` is re-run, so one failed payment is retried.
+4. every SETTLED position still flagged `paymentsPending` is re-run, so one failed payment is retried;
+5. the same two passes for the INBOUND positions (Leafy as RDFI): a PENDING one whose settlement time
+   has passed is settled MATCHED, which posts the entries it queued, and a SETTLED one with
+   `paymentsPending` is re-run.
 
 The loop always sleeps one interval, so an empty cycle cannot busy-loop (the 2026-07-08 lesson).
 """
@@ -24,7 +27,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from contexts.payment_orchestration.domain import ach_windows
-from contexts.payment_rail.application import ach_origination, ach_rejects
+from contexts.payment_rail.application import ach_inbound_settlement, ach_origination, ach_rejects
 from contexts.payment_rail.domain import ach_config, ach_file_documents as files
 from contexts.payment_settlement import ach_position, ach_settlement
 from shared import banking_calendar, business_clock
@@ -69,7 +72,7 @@ def settlement_due(position: dict, now_et: datetime,
 def run_cycle(service, now: Optional[datetime] = None) -> dict:
     now = now or datetime.now(timezone.utc)
     now_et = business_clock.to_et(now)
-    ran, noticed, settled = [], [], []
+    ran, noticed, settled, inbound = [], [], [], []
 
     queued = {(p["achDetails"]["window"], p["achDetails"]["settlementDate"])
               for p in service.payments.find(
@@ -106,7 +109,23 @@ def run_cycle(service, now: Optional[datetime] = None) -> dict:
             service, window=position["window"],
             settlement_date=date.fromisoformat(position["valueDate"]),
             direction=position["direction"], now=now))
-    return {"windows": ran, "rejectNotices": noticed, "settlements": settled}
+
+    # Inbound side. A DELAYED position is settled once its `adviceDueAt` passes, as above.
+    for position in service.db["settlementPositions"].find(
+            {"rail": "ACH", "flow": ach_position.INBOUND,
+             "$or": [{"settlementStatus": "PENDING"},
+                     {"settlementStatus": "SETTLED", "paymentsPending": True}]}):
+        if position["settlementStatus"] == "PENDING" and not settlement_due(position, now_et):
+            continue
+        inbound.append(_settle_inbound(service, position, now))
+    return {"windows": ran, "rejectNotices": noticed, "settlements": settled,
+            "inboundSettlements": inbound}
+
+
+def _settle_inbound(service, position: dict, now: datetime) -> dict:
+    return ach_inbound_settlement.run_settlement(
+        service, window=position["window"], settlement_date=date.fromisoformat(position["valueDate"]),
+        direction=position["direction"], now=now)
 
 
 def _position_pending(service, ach_file_id: str) -> bool:
@@ -120,9 +139,10 @@ def run(service, interval: int = DEFAULT_INTERVAL_SECONDS) -> None:
         try:
             result = run_cycle(service)
             if any(result.values()):
-                logger.info("ach_window_worker: %d window(s), %d notice run(s), %d settlement(s)",
-                            len(result["windows"]), len(result["rejectNotices"]),
-                            len(result["settlements"]))
+                logger.info("ach_window_worker: %d window(s), %d notice run(s), %d settlement(s), "
+                            "%d inbound settlement(s)", len(result["windows"]),
+                            len(result["rejectNotices"]), len(result["settlements"]),
+                            len(result["inboundSettlements"]))
         except Exception:
             logger.exception("ach_window_worker error")
         time.sleep(interval)

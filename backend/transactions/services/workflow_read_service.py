@@ -328,6 +328,7 @@ def _ach_view(connection: MongoDBConnection, db_name: str, payment: dict,
     position = connection.get_collection(db_name, "settlementPositions").find_one(
         {"rail": "ACH", "paymentIds": payment["paymentId"]}, {"_id": 0})
     return {"entry": entry, "file": file_doc, "position": position,
+            **_rdfi_view(connection, db_name, payment, entry, all_executions),
             "window": (payment.get("achDetails") or {}).get("window"),
             # Returns and NOCs are further documents on the same payment; the entry is unchanged.
             "returns": [e for e in all_executions
@@ -335,6 +336,43 @@ def _ach_view(connection: MongoDBConnection, db_name: str, payment: dict,
             "nocs": [e for e in all_executions
                      if e.get("messageType") == execution_documents.ACH_NOC],
             "receiverCorrection": (payment.get("achDetails") or {}).get("receiverCorrection")}
+
+
+def _rdfi_view(connection: MongoDBConnection, db_name: str, payment: dict,
+               entry: Optional[dict], all_executions: list) -> dict:
+    """The incoming side of an ACH payment Leafy received as RDFI: what was decided, why, and by
+    when it can still be returned (`inbound`), and the return and NOC Leafy sent (`rdfiReturn`,
+    `rdfiNoc`). Empty for a payment Leafy originated."""
+    if payment.get("direction") != "INBOUND":
+        return {}
+    ach, entry = payment.get("achDetails") or {}, entry or {}
+    decision = entry.get("decision") or {}
+    # A hold's evidence lives on its exception (the open one, else the latest), not on the entry.
+    held = list(connection.get_collection(db_name, "exceptions").find(
+        {"paymentId": payment["paymentId"], "category": {"$in": ["ACH_INBOUND_HELD", "UTA"]}},
+        {"_id": 0, **_EXCEPTION_PROJECTION}))
+    held_exc = _pick_exception(held) or {}
+    detail = held_exc.get("detail") or {}
+
+    def sent(message_type: str) -> Optional[dict]:
+        return next((e for e in all_executions if e.get("messageType") == message_type
+                     and e.get("direction") == execution_documents.OUTBOUND), None)
+
+    return {
+        "inbound": {
+            "direction": ach.get("direction"), "achFileId": ach.get("achFileId"),
+            "window": ach.get("window"), "settlementDate": ach.get("settlementDate"),
+            "returnDeadline": decision.get("returnDeadline") or detail.get("returnDeadline"),
+            "decision": decision.get("outcome"),
+            "heldCause": entry.get("heldCause") or detail.get("cause"),
+            "proposedReturnCode": (decision.get("proposedReturnCode")
+                                   or detail.get("proposedReturnCode")),
+            "evidence": detail.get("evidence"),
+            "queueStatus": entry.get("status"),
+        },
+        "rdfiReturn": sent(execution_documents.ACH_RETURN),
+        "rdfiNoc": sent(execution_documents.ACH_NOC),
+    }
 
 
 def get_tracking(connection: MongoDBConnection, db_name: str, uetr: str) -> Optional[dict]:

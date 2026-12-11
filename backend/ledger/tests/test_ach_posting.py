@@ -185,3 +185,66 @@ def test_the_ingest_worker_posts_a_returned_debit_with_the_clearing_account_as_p
            "returnedDebit": True, "settlementAccountCode": "1121"}
     event = build_ledger_event(txn, _CLEARING, _CUSTOMER, _COA)       # payer = clearing, payee = customer
     assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("2111", "1121")
+
+
+# --- ACH phase 6: entries Leafy receives as RDFI -----------------------------------------------
+# No new rule: the four shapes below come from the existing derivations, driven by the same
+# `transactions` documents 6.7 (posting) and 6.8 (reversal) write.
+
+def _events(*, credit: bool, returned: bool):
+    """The ledger events for one received entry of $500: principal, settlement and, if returned, `-REV`.
+    A credit's `transactions` doc has payer clearing / payee customer; a debit's is the reverse."""
+    from workers.ingest_worker import build_ledger_event
+    payer, payee = (_CLEARING, _CUSTOMER) if credit else (_CUSTOMER, _CLEARING)
+    txn = {**_TXN, "amount": 500.0, "direction": "INBOUND"}
+    payment = {**_PAYMENT, "direction": "INBOUND",
+               "achDetails": {"direction": "CREDIT" if credit else "DEBIT"}}
+    events = [build_ledger_event(txn, payer, payee, _COA),
+              build_settlement_event(payment, txn, _CLEARING, _COA)]
+    if returned:
+        # What `compensating_transaction_doc` writes for a posted inbound entry: it inherits
+        # `direction INBOUND` and payer/payee; a credit carries `returnedDebit` (the customer was
+        # credited), a debit does not.
+        events.append(build_ledger_event(
+            {**txn, "reversalOf": "TXN-ach0001", "settlementReversed": True,
+             "settlementAccountCode": "1121", **({"returnedDebit": True} if credit else {})},
+            payer, payee, _COA))
+    return events
+
+
+def _pair(event):
+    return event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]
+
+
+def _net_events(code, events):
+    return sum((e["debitLeg"]["amount"] if e["debitLeg"]["glAccountCode"] == code else 0)
+               - (e["creditLeg"]["amount"] if e["creditLeg"]["glAccountCode"] == code else 0)
+               for e in events)
+
+
+def test_an_incoming_credit_posts_clearing_to_the_customer_then_the_central_bank_to_clearing():
+    principal, settlement = _events(credit=True, returned=False)
+    assert _pair(principal) == ("1132", "2111")
+    assert _pair(settlement) == ("1121", "1132")
+    assert _net_events("1132", [principal, settlement]) == 0
+
+
+def test_an_incoming_debit_posts_the_customer_to_clearing_then_clearing_to_the_central_bank():
+    principal, settlement = _events(credit=False, returned=False)
+    assert _pair(principal) == ("2111", "1132")
+    assert _pair(settlement) == ("1132", "1121")
+    assert _net_events("1132", [principal, settlement]) == 0
+
+
+def test_a_returned_posted_incoming_credit_takes_the_credit_back_and_nets_everything_to_zero():
+    events = _events(credit=True, returned=True)
+    assert _pair(events[2]) == ("2111", "1121") and events[2]["idempotencyKey"].endswith("-REV")
+    for code in ("1121", "1132", "2111"):
+        assert _net_events(code, events) == 0, code
+
+
+def test_a_returned_posted_incoming_debit_credits_the_customer_back_and_nets_everything_to_zero():
+    events = _events(credit=False, returned=True)
+    assert _pair(events[2]) == ("1121", "2111") and events[2]["idempotencyKey"].endswith("-REV")
+    for code in ("1121", "1132", "2111"):
+        assert _net_events(code, events) == 0, code

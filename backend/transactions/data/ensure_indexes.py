@@ -209,6 +209,13 @@ PAYMENT_EXECUTIONS_INDEXES = [
         "unique": True,
         "partialFilterExpression": {"inboundKey": {"$type": "string"}},
     },
+    # The ledger's FILE reconciliation sweep sums the entries a file delivered by `achFileId`
+    # (every cycle, for each file whose item is not yet RECONCILED).
+    {
+        "name": "idx_payment_execution_ach_file",
+        "keys": [("achFileId", ASCENDING)],
+        "partialFilterExpression": {"achFileId": {"$type": "string"}},
+    },
 ]
 
 # `settlementPositions` — one position per payment per leg (PRIMARY, COVER, RETURN). Partial on

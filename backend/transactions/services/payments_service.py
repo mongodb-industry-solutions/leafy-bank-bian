@@ -36,13 +36,18 @@ from process.exceptions import (
     ACTION_LINK_STATEMENT_ENTRY,
     ACTION_POST_ADJUSTMENT,
     ACTION_RECHECK,
+    ACTION_REQUEST_RETRANSMISSION,
+    ACTION_RETRY_POSTING,
     ACTION_RETRY_SETTLEMENT,
+    ACTION_RETURN,
     ACTION_RETURN_FUNDS,
     ACTION_REVERSE_POSTING,
     CATEGORY_ACH_ENTRY_REJECTED,
     CATEGORY_ACH_FILE_REJECTED,
     CATEGORY_ACH_ENTRY_RETURNED,
     CATEGORY_ACH_RETURN_EXCEPTION,
+    CATEGORY_ACH_FILE_INCOMPLETE,
+    CATEGORY_ACH_INBOUND_HELD,
     PAYMENTLESS_SUBJECTS,
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_ORPHANED_SETTLEMENT,
@@ -607,6 +612,14 @@ class PaymentsService:
             raise ValueError(
                 f"Payment {exc['paymentId']} for exception {exception_id} not found."
             )
+
+        if payment.get("rail") == "ACH":
+            # An incoming ACH entry with no account: the wire path below (suspense, pacs.004,
+            # saga resume) does not apply. Both ACH actions close the exception themselves.
+            self._resolve_inbound_ach(
+                exc, payment, action=action, matched_account_id=matched_account_id,
+                return_code=return_reason_code, note=note)
+            return self.db["exceptions"].find_one({"exceptionId": exception_id}, EXCEPTION_READ_PROJECTION)
 
         if action == "REPAIR":
             uta.repair(
@@ -1337,6 +1350,7 @@ class PaymentsService:
         action: str,
         note: Optional[str] = None,
         new_settlement_outcome: Optional[str] = None,
+        return_code: Optional[str] = None,
     ) -> dict:
         """Resolve one queued exception (doc 24 B4). Resolution is evidence alongside the
         payment's terminal state, never a state change — FAILED stays FAILED even after
@@ -1374,6 +1388,10 @@ class PaymentsService:
             # apply is only dismissed (nothing was posted).
             CATEGORY_ACH_ENTRY_RETURNED: {ACTION_REVERSE_POSTING},
             CATEGORY_ACH_RETURN_EXCEPTION: {ACTION_DISMISS},
+            # Incoming ACH (phase 6): a held entry is returned, re-decided and posted, or dismissed;
+            # an incomplete file is retransmitted or dismissed.
+            CATEGORY_ACH_INBOUND_HELD: {ACTION_RETURN, ACTION_RETRY_POSTING, ACTION_DISMISS},
+            CATEGORY_ACH_FILE_INCOMPLETE: {ACTION_REQUEST_RETRANSMISSION, ACTION_DISMISS},
         }
 
         exc = self.db["exceptions"].find_one({"exceptionId": exception_id})
@@ -1500,6 +1518,13 @@ class PaymentsService:
             # operation, so a concurrent resolver or a double-click can never double-compensate
             # (B2). Do NOT run the generic flip here; return_of_funds owns it.
             return_of_funds(self._collections(), payment, exc, note=note, action=action)
+        elif action in (ACTION_RETURN, ACTION_RETRY_POSTING):
+            # Both close the exception inside their own transaction, after the work (the return file
+            # and RETURNED status, or the posting), so a refusal leaves it OPEN.
+            self._resolve_inbound_ach(
+                exc, payment, action=action, return_code=return_code, note=note)
+        elif action == ACTION_REQUEST_RETRANSMISSION:
+            self._request_retransmission(exc, note, now)
         elif action == ACTION_ACCEPT_DISCREPANCY:
             # ACCEPT_DISCREPANCY moves no money — the resolution log is the only exception write.
             self._mark_exception_resolved(exc, action, note, now)
@@ -1573,6 +1598,54 @@ class PaymentsService:
 
         updated = self.db["exceptions"].find_one({"exceptionId": exception_id}, EXCEPTION_READ_PROJECTION)
         return updated
+
+    def _resolve_inbound_ach(
+        self, exc: dict, payment: dict, *, action: str, note: Optional[str],
+        return_code: Optional[str] = None, matched_account_id: Optional[str] = None,
+    ) -> None:
+        """RETURN, RETRY_POSTING and (UTA) REPAIR on a held incoming ACH entry (phase 6.10).
+
+        Refusals surface as the typed exception errors so both routes map them the same way:
+        the entry is not an inbound ACH entry or the code is not legal -> 422, a missed return
+        deadline, a short clawback or a decision that still holds the entry -> 409. The exception
+        is closed by the work itself (the return's or the posting's own transaction), never before.
+        """
+        from contexts.payment_rail.application import ach_inbound_resolution, ach_rdfi_returns as returns
+
+        actor = "payments-operations"
+        if action == "REPAIR" and not matched_account_id:
+            raise ValueError("REPAIR requires matchedAccountId — the account to credit.")
+        if action == ACTION_RETURN:
+            code = return_code or (exc.get("detail") or {}).get("proposedReturnCode")
+            if not code:
+                raise ExceptionActionNotLegal(
+                    f"RETURN on exception {exc['exceptionId']} needs a returnCode: the entry has "
+                    "no proposed code.")
+            try:
+                returns.send_return(self, payment["paymentId"], code, actor=actor, reason=note,
+                                    now=datetime.now(timezone.utc))
+            except returns.ReturnNotFound as error:
+                raise ExceptionNotFound(str(error)) from error
+            except returns.ReturnNotAllowed as error:
+                raise ExceptionActionNotLegal(f"{error} Exception {exc['exceptionId']} stays open.") from error
+            except returns.ReturnConflict as error:
+                raise ExceptionConflict(f"{error} Exception {exc['exceptionId']} stays open.") from error
+            return
+        ach_inbound_resolution.retry(
+            self, exc, payment, action=action, actor=actor, now=datetime.now(timezone.utc),
+            matched_account_id=matched_account_id, note=note)
+
+    def _request_retransmission(self, exc: dict, note: Optional[str], now: datetime) -> None:
+        """Record that the operator was asked to resend an incomplete file; the exception stays
+        OPEN. The retransmitted file, when it arrives complete, resolves it itself
+        (`ach_inbound_entries._close_retransmitted`, RETRANSMISSION_RECEIVED). Delivering that file
+        is the operator route's job, not this action's."""
+        claimed = self.db["exceptions"].update_one(
+            {"_id": exc["_id"], "status": STATUS_OPEN},
+            {"$set": {"retransmissionRequest": {"by": "payments-operations", "at": now, "note": note},
+                      "updatedAt": now}})
+        if claimed.matched_count == 0:
+            raise ExceptionConflict(f"Exception {exc.get('exceptionId')} is no longer OPEN.")
 
     def _post_adjustment(self, payment: dict, exc: dict, note: Optional[str], now: datetime) -> None:
         """Approve a DEBT wire's correspondent-charge correction (plan A4).

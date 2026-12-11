@@ -30,7 +30,11 @@ logger = logging.getLogger(__name__)
 #          from the debtor (Dr customer deposit / Cr 5214), so 5214 nets to zero.
 # 1.5.0 — ACH phase 5: the settled-entry reversal (returned credit: Dr 1121 / Cr customer
 #          deposit) and the returned-debit reversal (Dr customer deposit / Cr 1121).
-MAPPING_VERSION = "1.5.0"
+# 1.6.0 — ACH phase 6 (entries Leafy receives as RDFI): no new rule. The two pairs above are reused
+#          (incoming credit = the outgoing-debit shape, incoming debit = the outgoing-credit shape,
+#          chosen by `customer_credited`). The bump marks the code that can derive those events, so
+#          a stale ledger process on the shared database shows as a lower `mappingVersion`.
+MAPPING_VERSION = "1.6.0"
 
 # eventType — subset of the spec's ledgerEvents.eventType enum exercised in Phase 1.
 # Values are verbatim from the spec enum (`SETTLEMENT`, `FEE`, `PAYMENT_PRINCIPAL`) — the

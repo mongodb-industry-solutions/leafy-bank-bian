@@ -95,3 +95,14 @@ def a_r3() -> list[AchInboundEntry]:
             individual_name=name, individual_id=f"EMP{position:05d}", description="PAYROLL",
             malformed=broken))
     return entries
+
+
+# The names the operator route accepts. They double as the file header's 8-character reference code,
+# which is how `Inbound/Retransmit` finds the entries to send again (the simulator keeps no files).
+SCENARIOS = {
+    "PAYROLL": happy_payroll,
+    "CCD-DR": ccd_debit,
+    "A-C3-DR": lambda: a_c3()["debit"],
+    "A-C3-CR": lambda: a_c3()["credit"],
+    "A-R3": a_r3,
+}

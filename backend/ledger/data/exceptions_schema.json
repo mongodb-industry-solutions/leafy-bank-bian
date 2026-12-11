@@ -103,6 +103,15 @@
           "bsonType": ["bool", "null"],
           "description": "True after a camt.111 confirmed the amount: a reply is not accounting evidence, so the exception stays OPEN until the correspondent's corrected camt.053 books the amount and the RECHECK agrees."
         },
+        "retransmissionRequest": {
+          "bsonType": ["object", "null"],
+          "description": "ACH_FILE_INCOMPLETE — the operator asked the ACH operator to resend the file (REQUEST_RETRANSMISSION). Recorded only: the exception stays OPEN and the retransmitted file, once it ties out, resolves it with RETRANSMISSION_RECEIVED.",
+          "properties": {
+            "by": {"bsonType": "string"},
+            "at": {"bsonType": "date"},
+            "note": {"bsonType": ["string", "null"]}
+          }
+        },
         "escalation": {
           "bsonType": ["object", "null"],
           "description": "Plan A4 — the camt.110 investigation request sent to the correspondent (canonicalJsonStorage, purpose INVESTIGATION_REQUEST), its camt.111 reply, and the corrected camt.053 that closed it.",

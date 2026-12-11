@@ -130,7 +130,7 @@ def test_a_cycle_runs_a_due_window_delivers_notices_and_settles_short_by_the_rej
     good, stale = _queue(api, stale=True)
 
     early = worker.run_cycle(api, now=_at(9, 30))
-    assert early == {"windows": [], "rejectNotices": [], "settlements": []}
+    assert early == {"windows": [], "rejectNotices": [], "settlements": [], "inboundSettlements": []}
 
     cut = worker.run_cycle(api, now=_at(10, 5))
     assert [w["originated"] for w in cut["windows"]] == [2]
@@ -143,7 +143,7 @@ def test_a_cycle_runs_a_due_window_delivers_notices_and_settles_short_by_the_rej
     assert result["settled"] == [good["paymentId"]]
 
     quiet = worker.run_cycle(api, now=_at(13, 2))
-    assert quiet == {"windows": [], "rejectNotices": [], "settlements": []}
+    assert quiet == {"windows": [], "rejectNotices": [], "settlements": [], "inboundSettlements": []}
 
 
 def test_a_delayed_position_waits_for_its_advice_due_time(api, db):

@@ -94,6 +94,7 @@ def resolve_exception(
             action=body.action,
             note=body.note,
             new_settlement_outcome=body.newSettlementOutcome,
+            return_code=body.returnCode,
         )
         return to_json_response(updated)
     # Typed errors first — the status no longer depends on message wording. The string
@@ -146,6 +147,13 @@ def resolve_uta(
             note=body.note,
         )
         return to_json_response(updated)
+    # An incoming ACH entry's refusals are typed (the wire path below raises plain ValueErrors).
+    except ExceptionNotFound as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ExceptionConflict as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ExceptionActionNotLegal as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except ValueError as e:
         msg = str(e)
         if "not found" in msg:

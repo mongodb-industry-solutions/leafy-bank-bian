@@ -364,13 +364,14 @@ def test_the_outbound_settlement_run_never_finds_an_inbound_position(db, service
         ach_settlement.run_settlement(service, window=WINDOW, settlement_date=DAY, now=NOW)
 
 
-def test_the_window_worker_leaves_inbound_positions_to_the_inbound_run(db, service):
+def test_the_window_worker_settles_inbound_positions_through_the_inbound_run_only(db, service):
     deliver(service, [credit()])
     late = NOW + timedelta(days=1)
 
     cycle = ach_window_worker.run_cycle(service, now=late)
 
-    assert cycle["settlements"] == [] and position(db)["settlementStatus"] == "PENDING"
+    assert cycle["settlements"] == [] and len(cycle["inboundSettlements"]) == 1
+    assert position(db)["settlementStatus"] == "SETTLED"
 
 
 # --- A-C3 and A-R3, deterministic ---------------------------------------------------------------

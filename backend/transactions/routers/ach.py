@@ -13,12 +13,15 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from api_models import (
-    AchNocRunRequest, AchRdfiReturnRequest, AchRejectNoticesRequest, AchReturnsRunRequest, AchSettlementRunRequest,
-    AchWindowRunRequest,
+    AchInboundReceiveRequest, AchInboundRetransmitRequest, AchInboundSettlementRunRequest,
+    AchInboundSimulateRequest, AchNocRunRequest, AchRdfiReturnRequest, AchRejectNoticesRequest,
+    AchReturnsRunRequest, AchSettlementRunRequest, AchWindowRunRequest,
 )
 from contexts.payment_rail.application import (
-    ach_inbound_processing, ach_origination, ach_rdfi_returns, ach_rejects,
+    ach_inbound_processing, ach_inbound_settlement, ach_inbound_simulation, ach_origination,
+    ach_rdfi_returns, ach_rejects,
 )
+from contexts.payment_rail.application.ach_inbound_files import InboundFileError
 from contexts.payment_rail.domain import ach_file_documents as files
 from contexts.payment_settlement import ach_settlement
 from routers._util import to_json_response
@@ -92,6 +95,73 @@ def run_noc(request: Request, body: AchNocRunRequest) -> JSONResponse:
     try:
         summary = ach_inbound_processing.simulate_nocs(
             _service(request), [i.model_dump() for i in body.items], as_of=_utc(body.asOf))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return to_json_response(summary)
+
+
+# --- inbound (Leafy as RDFI): the operator delivers files and settlement advice ---------------------
+
+_ENTRY_FIELDS = {"originatorOdfiId": "originator_odfi_id", "companyName": "company_name",
+                 "companyId": "company_id", "secCode": "sec_code",
+                 "transactionCode": "transaction_code", "accountNumber": "account_number",
+                 "amountCents": "amount_cents", "individualName": "individual_name",
+                 "individualId": "individual_id", "description": "description",
+                 "malformed": "malformed"}
+
+
+@router.post("/Inbound/Simulate")
+def simulate_inbound(request: Request, body: AchInboundSimulateRequest) -> JSONResponse:
+    """The operator builds a payment file (a named scenario or the entries given) and delivers it."""
+    entries = body.entries and [
+        {snake: getattr(e, camel) for camel, snake in _ENTRY_FIELDS.items()} for e in body.entries]
+    try:
+        summary = ach_inbound_simulation.simulate(
+            _service(request), window=body.window, settlement_date=body.settlementDate.isoformat(),
+            scenario=body.scenario, entries=entries, originator_odfi_id=body.originatorOdfiId,
+            as_of=_utc(body.asOf))
+    except ValueError as exc:                       # includes InboundFileError and a missing operator
+        raise HTTPException(status_code=422, detail=str(exc))
+    return to_json_response(summary)
+
+
+@router.post("/Inbound/Receive")
+def receive_inbound(request: Request, body: AchInboundReceiveRequest) -> JSONResponse:
+    """The operator uploads a raw NACHA file with its window and settlement date."""
+    try:
+        summary = ach_inbound_simulation.receive_raw(
+            _service(request), body.text, window=body.window,
+            settlement_date=body.settlementDate.isoformat(), as_of=_utc(body.asOf))
+    except InboundFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return to_json_response(summary)
+
+
+@router.post("/Inbound/Settlement/Run")
+def run_inbound_settlement(request: Request, body: AchInboundSettlementRunRequest) -> JSONResponse:
+    """The operator's settlement advice for an inbound window: posts the entries Leafy queued."""
+    try:
+        summary = ach_inbound_settlement.run_settlement(
+            _service(request), window=body.window, settlement_date=body.settlementDate,
+            direction=body.direction, outcome=body.outcome, short_by_cents=body.shortByCents,
+            now=_utc(body.asOf))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return to_json_response(summary)
+
+
+@router.post("/Inbound/Retransmit")
+def retransmit_inbound(request: Request, body: AchInboundRetransmitRequest) -> JSONResponse:
+    """The operator re-sends the complete file for an incomplete inbound file (A-R3)."""
+    try:
+        summary = ach_inbound_simulation.retransmit(
+            _service(request), body.achFileId, as_of=_utc(body.asOf))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ach_inbound_simulation.RetransmitConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return to_json_response(summary)

@@ -242,41 +242,47 @@ def _hold(service, position: dict, payment: dict, decision: dict, now: datetime)
 
 
 def _post(service, position: dict, payment: dict, now: datetime, advice_ref: Optional[str]) -> str:
-    db, payments, oid = service.db, service.payments, payment["_id"]
-    reason = f"SIMULATED ACH settlement advice {advice_ref or position.get('adviceRef')}"
-
     def callback(session):
-        lifecycle.advance(payments, oid, lifecycle.ACCEPTED, actor=ACTOR, session=session, at=now,
-                          reason=f"Posting decision: apply ({reason})",
-                          from_state=lifecycle.FINAL_VALIDATED)
-        lifecycle.advance(payments, oid, lifecycle.IN_PROGRESS, actor=ACTOR, session=session,
-                          at=now, reason="Posting to the customer's account",
-                          from_state=lifecycle.ACCEPTED)
-        txn = _move_money(db, payment, now, session)
-        lifecycle.advance(
-            payments, oid, lifecycle.SETTLED, actor=ACTOR, session=session, at=now, reason=reason,
-            from_state=lifecycle.IN_PROGRESS,
-            extra={"lifecycle.settlementStatus": "SETTLED",
-                   "clearing.settlementAccountCode": SETTLEMENT_ACCOUNT_CODE,
-                   "clearing.settledAt": now.isoformat(),
-                   "clearing.settlementDate": position["valueDate"],
-                   "refs.transactionId": txn["txnId"]})
-        if not ach_entry_store.advance(db, payment["paymentId"], ex.QUEUED, ex.SETTLED, now=now,
-                                       session=session, inbound=True):
-            raise lifecycle.IllegalTransition(f"{payment['paymentId']} is no longer queued")
-        checks.append_checks(payments, oid, [checks.check(
-            SOURCE_STAGE_ACH_POST, "ach_inbound_posted", checks.PASS, mode=checks.SYNC, actor=ACTOR,
-            at=now, detail=(
-                f"Window {position['window']} settled {position['valueDate']} (position "
-                f"{position['settlementPositionId']}, outcome {position['outcome']}): "
-                f"{'credited to' if payment['achDetails']['direction'] == mapping.CREDIT else 'debited from'} "
-                f"the customer's account, transaction {txn['txnId']}. Clearing 1132 released to "
-                f"settlement account {SETTLEMENT_ACCOUNT_CODE} by the ledger service via CDC."))],
-            session=session)
+        post_in_transaction(service, position, payment, now, advice_ref, session)
 
-    with db.client.start_session() as session:
+    with service.db.client.start_session() as session:
         session.with_transaction(callback)
     return "settled"
+
+
+def post_in_transaction(service, position: dict, payment: dict, now: datetime,
+                        advice_ref: Optional[str], session) -> None:
+    """Post one queued entry inside the caller's transaction. Also what `ach_inbound_resolution` runs
+    for a held entry an operator re-queues after its window settled."""
+    db, payments, oid = service.db, service.payments, payment["_id"]
+    reason = f"SIMULATED ACH settlement advice {advice_ref or position.get('adviceRef')}"
+    lifecycle.advance(payments, oid, lifecycle.ACCEPTED, actor=ACTOR, session=session, at=now,
+                      reason=f"Posting decision: apply ({reason})",
+                      from_state=lifecycle.FINAL_VALIDATED)
+    lifecycle.advance(payments, oid, lifecycle.IN_PROGRESS, actor=ACTOR, session=session,
+                      at=now, reason="Posting to the customer's account",
+                      from_state=lifecycle.ACCEPTED)
+    txn = _move_money(db, payment, now, session)
+    lifecycle.advance(
+        payments, oid, lifecycle.SETTLED, actor=ACTOR, session=session, at=now, reason=reason,
+        from_state=lifecycle.IN_PROGRESS,
+        extra={"lifecycle.settlementStatus": "SETTLED",
+               "clearing.settlementAccountCode": SETTLEMENT_ACCOUNT_CODE,
+               "clearing.settledAt": now.isoformat(),
+               "clearing.settlementDate": position["valueDate"],
+               "refs.transactionId": txn["txnId"]})
+    if not ach_entry_store.advance(db, payment["paymentId"], ex.QUEUED, ex.SETTLED, now=now,
+                                   session=session, inbound=True):
+        raise lifecycle.IllegalTransition(f"{payment['paymentId']} is no longer queued")
+    checks.append_checks(payments, oid, [checks.check(
+        SOURCE_STAGE_ACH_POST, "ach_inbound_posted", checks.PASS, mode=checks.SYNC, actor=ACTOR,
+        at=now, detail=(
+            f"Window {position['window']} settled {position['valueDate']} (position "
+            f"{position['settlementPositionId']}, outcome {position['outcome']}): "
+            f"{'credited to' if payment['achDetails']['direction'] == mapping.CREDIT else 'debited from'} "
+            f"the customer's account, transaction {txn['txnId']}. Clearing 1132 released to "
+            f"settlement account {SETTLEMENT_ACCOUNT_CODE} by the ledger service via CDC."))],
+        session=session)
 
 
 def _move_money(db, payment: dict, now: datetime, session) -> dict:

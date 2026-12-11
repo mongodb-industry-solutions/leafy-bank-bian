@@ -316,6 +316,82 @@ class AchNocRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+InboundScenarioLiteral = Literal["PAYROLL", "CCD-DR", "A-C3-DR", "A-C3-CR", "A-R3"]
+
+
+class AchInboundEntryBody(BaseModel):
+    """One entry the simulated operator sends Leafy. `malformed` damages the record while the file
+    control still counts it (the A-R3 gap)."""
+
+    originatorOdfiId: str = Field(pattern=r"^\d{8}$")
+    companyName: str = Field(min_length=1, max_length=16)
+    companyId: str = Field(min_length=1, max_length=10)
+    secCode: Literal["PPD", "CCD"]
+    transactionCode: str = Field(pattern=r"^\d{2}$")
+    accountNumber: str = Field(min_length=1, max_length=17)
+    amountCents: int = Field(gt=0)
+    individualName: str = Field(default="", max_length=22)
+    individualId: str = Field(default="", max_length=15)
+    description: str = Field(default="PAYMENT", max_length=10)
+    malformed: bool = False
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchInboundSimulateRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Inbound/Simulate` — the operator builds a payment file from a named
+    scenario or from `entries` and delivers it to Leafy. `asOf` is the file's creation time and the
+    clock the file is received at. `originatorOdfiId` replaces every entry's originating bank id, so
+    a repeat run gets fresh trace numbers (the trace is global and unique). A retransmission rebuilds
+    the file from a named scenario, so a file made from `entries` cannot be retransmitted."""
+
+    scenario: Optional[InboundScenarioLiteral] = None
+    entries: Optional[List[AchInboundEntryBody]] = Field(default=None, min_length=1, max_length=500)
+    window: AchWindowId
+    settlementDate: date
+    asOf: Optional[datetime] = None
+    originatorOdfiId: Optional[str] = Field(default=None, pattern=r"^\d{8}$")
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if bool(self.scenario) == bool(self.entries):
+            raise ValueError("Give exactly one of scenario and entries.")
+        return self
+
+
+class AchInboundReceiveRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Inbound/Receive` — the operator uploads a raw NACHA file with its
+    envelope (the file text has no window and a blank settlement date)."""
+
+    text: str = Field(min_length=1)
+    window: AchWindowId
+    settlementDate: date
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchInboundSettlementRunRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Inbound/Settlement/Run` — the operator's settlement advice for an
+    inbound window and direction."""
+
+    window: AchWindowId
+    settlementDate: date
+    direction: Literal["CREDIT", "DEBIT"] = "CREDIT"
+    outcome: Literal["MATCHED", "DELAYED", "UNMATCHED", "EXCEPTION"] = "MATCHED"
+    shortByCents: int = Field(default=0, ge=0)
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchInboundRetransmitRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Inbound/Retransmit` — the operator re-sends the complete file for an
+    inbound file left incomplete (an open `ACH_FILE_INCOMPLETE`)."""
+
+    achFileId: str = Field(min_length=1)
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
 class AchSettlementRunRequest(BaseModel):
     """`POST /PaymentRail/Ach/Settlement/Run` — the operator's settlement advice for a window.
 
@@ -600,9 +676,9 @@ class HoldNextValueDateRequest(BaseModel):
 # service domain (row 9: modeled within the originating domain), so the resolve endpoint rides
 # the /workflow ops namespace, sanctioned by the `POST /pipeline/batch/trigger` precedent.
 #
-# The action enum is the OUTGOING subset of the authored `exceptions` stub's
-# `resolution.action` enum — REPAIR/RETURN are reserved for the incoming UTA flow
-# (FR-9.IN2) and never legal this stage, so they are absent here and 422 at the boundary.
+# The action enum is the subset of the authored `exceptions` stub's `resolution.action` enum this
+# route runs — REPAIR is absent (the incoming UTA flow has its own route, FR-9.IN2) and RETURN is
+# legal only for an incoming ACH hold; any other category answers 422.
 # `newSettlementOutcome` is only meaningful for RETRY_SETTLEMENT (the operator-chosen
 # simulated outcome to re-drive settlement with); it reuses the stage-7 settlement enum.
 ResolveActionLiteral = Literal[
@@ -612,6 +688,9 @@ ResolveActionLiteral = Literal[
     "POST_ADJUSTMENT", "ESCALATE_TO_CORRESPONDENT", "RECHECK", "LINK_STATEMENT_ENTRY",
     # ACH: an operator approves reversing the customer posting of a rejected entry (A-R1).
     "REVERSE_POSTING",
+    # Incoming ACH (phase 6): return a held entry, re-run its decision and post it, or ask for a
+    # retransmission of an incomplete file.
+    "RETURN", "RETRY_POSTING", "REQUEST_RETRANSMISSION",
 ]
 
 
@@ -626,6 +705,8 @@ class ExceptionResolveRequest(BaseModel):
     # RETRY_SETTLEMENT only — the operator-chosen simulated outcome to re-drive settlement.
     # Ignored for the other actions.
     newSettlementOutcome: Optional[SettlementOutcomeLiteral] = None
+    # RETURN only — the R-code to send; default is the code the hold proposed.
+    returnCode: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
 
 
