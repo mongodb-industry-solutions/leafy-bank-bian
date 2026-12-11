@@ -206,6 +206,28 @@ def build_inbound(ctx) -> dict:
     return doc
 
 
+def build_inbound_ach(ctx, *, debtor: dict, creditor: dict, ach_details: dict,
+                      customer_id: Optional[str] = None) -> dict:
+    """The canonical `payments` document for one entry of a received NACHA file.
+
+    The sibling of `build_inbound`, which reads a pacs.008 snapshot off the context and so cannot
+    serve ACH. Same rule: `build` owns the canonical shape, and this changes only what an inbound
+    entry differs in. The caller (`ach_inbound_mapping`) builds the two party snapshots and the
+    `achDetails` block; the document is born at DRAFT like every payment and `lifecycle.advance`
+    moves it to RECEIVED.
+
+    * `customerId` is the receiver's customer (None until the account is resolved), not the
+      originator, who is not a customer;
+    * `channel` is BATCH, a legal value of the spec enum: the entry arrived in a file.
+    """
+    doc = build(ctx, debtor=debtor, creditor=creditor)
+    doc["customerId"] = customer_id
+    doc["achDetails"] = ach_details
+    doc["initiation"]["initiatedBy"] = "ACH-OPERATOR"
+    doc["initiation"]["channel"] = "BATCH"
+    return doc
+
+
 def build(ctx, *, debtor: Optional[dict] = None, creditor: Optional[dict] = None) -> dict:
     """Assemble the payment order document from a captured, validated context.
 

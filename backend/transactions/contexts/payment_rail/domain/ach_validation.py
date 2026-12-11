@@ -44,6 +44,14 @@ def routing_number_issues(routing_number: str) -> list[Issue]:
     return []
 
 
+def routing_check_digit(odfi_id: str) -> str:
+    """The ninth digit of the routing number whose first eight digits are `odfi_id`."""
+    text = str(odfi_id)
+    if len(text) != 8 or not text.isdigit():
+        raise ValueError(f"routing id must be 8 digits, got {odfi_id!r}")
+    return str(-sum(w * int(d) for w, d in zip(_ROUTING_WEIGHTS, text)) % 10)
+
+
 def transaction_code(account_type: str, direction: str) -> str:
     """The code a customer-supplied account type and direction call for: 22/27 checking
     credit/debit, 32/37 savings credit/debit."""

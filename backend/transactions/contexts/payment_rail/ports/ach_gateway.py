@@ -1,5 +1,5 @@
 """The ACH operator port: a file out, an acknowledgement, reject notices, settlement advices, and
-return and NOC files in.
+return and NOC files in, and payment files in with their settlement advices.
 
 Same shape as `rail.RailGateway` for wires, but the unit is a file, not a message. It knows
 nothing about `payments`, `PaymentContext` or Mongo, so the operator can move behind HTTP or a
@@ -86,6 +86,33 @@ class AchNocItem:
     company_id: str = ""
 
 
+@dataclass(frozen=True)
+class AchInboundEntry:
+    """One entry an originator's bank sends to Leafy, described by what the file must carry.
+    `malformed` writes the record with a damaged field while the file control still counts it."""
+
+    originator_odfi_id: str
+    company_name: str
+    company_id: str
+    sec_code: str
+    transaction_code: str
+    account_number: str
+    amount_cents: int
+    individual_name: str = ""
+    individual_id: str = ""
+    description: str = "PAYMENT"
+    malformed: bool = False
+
+
+@dataclass(frozen=True)
+class AchInboundFile:
+    """An inbound NACHA file and the operator's delivery envelope (`window`, `settlementDate`):
+    the file text has no window, and its batch settlement date is blank."""
+
+    text: str
+    delivery: dict
+
+
 class AchGatewayUnavailable(ValueError):
     """No operator is configured, so no return or NOC file can arrive."""
 
@@ -104,6 +131,18 @@ class AchGateway(Protocol):
 
     def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str: ...
 
+    def inbound_file(self, entries: list[AchInboundEntry], *, window: str, settlement_date: str,
+                     now_et: datetime, file_id_modifier: str = "A",
+                     scenario: Optional[str] = None) -> AchInboundFile: ...
+
+    def inbound_advice(self, *, window: str, direction: str, settlement_date: str,
+                       expected_cents: int, outcome: str,
+                       short_by_cents: int = 0) -> Optional[AchSettlementAdvice]: ...
+
+    def retransmit(self, entries: list[AchInboundEntry], *, window: str, settlement_date: str,
+                   now_et: datetime, file_id_modifier: str = "B",
+                   scenario: Optional[str] = None) -> AchInboundFile: ...
+
 
 class NullAchGateway:
     def transmit(self, text: str, *, ach_file_id: str,
@@ -120,4 +159,13 @@ class NullAchGateway:
         raise AchGatewayUnavailable("No ACH operator gateway is configured.")
 
     def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")
+
+    def inbound_file(self, entries: list[AchInboundEntry], **_: object) -> AchInboundFile:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")
+
+    def inbound_advice(self, **_: object) -> None:
+        return None
+
+    def retransmit(self, entries: list[AchInboundEntry], **_: object) -> AchInboundFile:
         raise AchGatewayUnavailable("No ACH operator gateway is configured.")

@@ -62,6 +62,18 @@ def return_text(code: Optional[str]) -> Optional[str]:
     return entry[0] if entry else None
 
 
+RETURN_TEXT_WIDTH = 44          # addenda 99 `addendaInformation`
+
+
+def rdfi_return_text(code: str) -> str:
+    """The reason text Leafy writes in a return it sends as the RDFI, cut to the addenda field."""
+    text = return_text(code)
+    if text is None:
+        raise ReturnReasonError(
+            f"Unknown return reason code {code!r}; valid codes: {', '.join(_RETURNS)}.")
+    return text[:RETURN_TEXT_WIDTH].rstrip()
+
+
 def resolve_return(code: Optional[str], direction: str, sec_code: str) -> ReturnReason:
     """The catalog record for `code`, or `ReturnReasonError` if it cannot return this entry."""
     entry = _RETURNS.get(code) if isinstance(code, str) else None
@@ -135,3 +147,16 @@ def parse_corrected_data(code: str, data: str) -> dict:
         out[name] = value
         start += width
     return out
+
+
+# Leafy sends one notification of change as the RDFI: the transaction code it found.
+RDFI_CHANGE_CODE = "C05"
+
+
+def rdfi_noc_corrected_data(change_code: str, values: dict) -> str:
+    """The corrected-data field of a NOC Leafy sends as the RDFI. Only C05 (the corrected
+    transaction code) is sent: the demo data can detect a wrong code, not a former account."""
+    if change_code != RDFI_CHANGE_CODE:
+        raise ChangeCodeError(
+            f"Leafy sends only {RDFI_CHANGE_CODE} as the RDFI, not {change_code!r}.")
+    return format_corrected_data(change_code, values)
