@@ -78,8 +78,12 @@ def recent_duplicate_filter(
     now: datetime,
     exclude_payment_id: str,
     clock_run_id: Optional[str] = None,
+    ach_debit: bool = False,
 ) -> dict:
     """The Mongo filter for a content-duplicate of this payment.
+
+    An ACH debit resembles only another debit, and anything else only non-debits: a credit and a
+    debit of the same amount through the same receiver account are opposite money flows.
 
     `exclude_payment_id` is not optional in practice: the instruction is persisted at DRAFT in
     stage 1 *before* this stage runs (doc 11 §11), so without it every payment matches itself
@@ -102,6 +106,7 @@ def recent_duplicate_filter(
         "status": {"$nin": list(TERMINAL_FAILURE_STATES)},
         "createdAt": {"$gte": now - timedelta(seconds=window_seconds())},
         "demo.clockRunId": clock_run_id,
+        "achDetails.direction": "DEBIT" if ach_debit else {"$ne": "DEBIT"},
     }
 
 

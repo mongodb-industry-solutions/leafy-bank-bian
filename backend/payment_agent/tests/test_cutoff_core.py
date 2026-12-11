@@ -352,6 +352,16 @@ def test_funds_position_and_open_exceptions():
     assert ev.open_exceptions(db, "PAY-1") == {"count": 1, "categories": ["FRAUD"]}
 
 
+def test_an_ach_debit_has_no_funds_shortfall():
+    db = FakeDB()
+    db["accounts"] = FakeColl([{"accountId": "ACC-3", "balance": {"available": 100.0}}])
+    payment = {"debtor": {"accountId": "ACC-3"}, "instructedAmount": 9500.0,
+               "achDetails": {"direction": "DEBIT"}}
+    assert ev.funds_position(db, payment, business_date=DAY)["shortfall"] == 0.0
+    credit = {**payment, "achDetails": {"direction": "CREDIT"}}
+    assert ev.funds_position(db, credit, business_date=DAY)["shortfall"] == 9400.0
+
+
 def test_stage_timing_sums_the_downstream_estimates():
     t = ev.stage_timing(FakeDB(), rail="WIRE", status=cr.PENDING_APPROVAL, at=et(17, 5))
     assert t["method"] == "static-estimate"

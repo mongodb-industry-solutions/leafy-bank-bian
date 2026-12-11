@@ -191,8 +191,11 @@ def funds_position(db: Any, payment: dict, *, business_date: date) -> dict:
     for c in account.get("expectedCredits") or []:
         expected_at = _et_instant(business_date, c["expectedAtEt"]) if c.get("expectedAtEt") else None
         credits.append({**c, "amount": _float(c.get("amount")), "expectedAt": expected_at})
+    # An ACH debit pulls money in, so it needs no funds from the originator account.
+    needs_funds = (payment.get("achDetails") or {}).get("direction") != "DEBIT"
     return {"accountId": account_id, "available": available, "amount": amount,
-            "shortfall": round(max(0.0, amount - available), 2), "expectedCredits": credits}
+            "shortfall": round(max(0.0, amount - available), 2) if needs_funds else 0.0,
+            "expectedCredits": credits}
 
 
 def open_exceptions(db: Any, payment_id: str) -> dict:

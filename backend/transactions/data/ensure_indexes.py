@@ -430,8 +430,9 @@ PAYMENT_EVENTS_VALIDATOR = {"$jsonSchema": {
                         "rejection": {"bsonType": "object",
                                       "required": ["type", "reasonText"],
                                       "properties": {"type": {"enum": ["REJECT"]}}},
+                        # `paymentId` (the return payment) is optional: an ACH return has none.
                         "return": {"bsonType": "object",
-                                   "required": ["type", "reasonCode", "paymentId"],
+                                   "required": ["type", "reasonCode"],
                                    "properties": {"type": {"enum": ["RETURN"]}}}},
          "required": ["state", "actor", "actorType", "reason"]},
         {"properties": {"kind": {"enum": ["CHECK"]},

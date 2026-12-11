@@ -355,6 +355,7 @@ def _record_duplicate(record, ctx, now) -> None:
             now=now,
             exclude_payment_id=ctx.payment_id,
             clock_run_id=ctx.clock_run_id,
+            ach_debit=_is_ach_debit(ctx),
         )
     )
     if match:

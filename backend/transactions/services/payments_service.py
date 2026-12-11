@@ -1194,6 +1194,7 @@ class PaymentsService:
                 )
             ),
             is_external_creditor=external,
+            is_ach_debit=fraud_rules.is_ach_debit(payment),
         )
         screening = sanctions.screen(
             creditor_name=creditor.get("name"),

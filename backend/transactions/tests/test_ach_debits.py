@@ -71,7 +71,7 @@ def test_a_covering_active_authorization_passes():
     ({"receiver": {"routingNumber": "223344556", "accountNumber": "55"}}, "AUTHORIZATION_OUT_OF_SCOPE"),
     ({"sec_code": "CCD"}, "AUTHORIZATION_OUT_OF_SCOPE"),
     ({"amount_cents": 1001}, "AUTHORIZATION_OUT_OF_SCOPE"),
-    ({"today": date(2027, 1, 1)}, "AUTHORIZATION_OUT_OF_SCOPE"),
+    ({"today": date(2027, 1, 1)}, "AUTHORIZATION_EXPIRED"),
     ({"today": date(2025, 12, 31)}, "AUTHORIZATION_OUT_OF_SCOPE"),
 ])
 def test_each_way_an_authorization_can_fail_has_its_own_code(over, code):
@@ -480,3 +480,56 @@ def test_the_pure_check_accepts_the_original_receiver_and_still_compares_account
     record = {"authorizationId": "A", "customerId": "C1", "status": "ACTIVE", "secCode": "PPD",
               "receiver": held, "scope": {"maxAmountCents": 1000}, "evidence": {"type": "WRITTEN"}}
     assert _check(record=record, receiver=savings).code == "AUTHORIZATION_OUT_OF_SCOPE"
+
+
+# --- review MINOR: authorization lifecycle ---------------------------------------------
+
+def test_an_expired_status_and_a_lapsed_window_are_told_apart_from_revoked():
+    expired = {"authorizationId": "A", "customerId": "C1", "status": "EXPIRED"}
+    assert _check(record=expired).code == "AUTHORIZATION_EXPIRED"
+    revoked = {"authorizationId": "A", "customerId": "C1", "status": "REVOKED"}
+    assert _check(record=revoked).code == "AUTHORIZATION_REVOKED"
+
+
+@pytest.mark.parametrize("scope", [{"validFrom": "soon"}, {"validTo": "2026-13-45"}])
+def test_a_malformed_validity_date_is_a_refusal_not_a_crash(scope):
+    record = {"authorizationId": "A", "customerId": "C1", "status": "ACTIVE", "secCode": "PPD",
+              "receiver": {"routingNumber": "111222337", "accountNumber": "55"},
+              "scope": {"maxAmountCents": 1000, **scope}, "evidence": {"type": "WRITTEN"}}
+    issue = _check(record=record)
+    assert issue is not None and issue.code == "AUTHORIZATION_INVALID"
+
+
+def test_the_validity_window_is_tested_against_the_entry_date_not_today(service, db):
+    _authorization(db, scope={"maxAmountCents": 500_000, "validFrom": "2026-01-01",
+                              "validTo": "2026-12-20"})
+    with pytest.raises(ValueError):
+        _debit(service, effectiveEntryDate="2026-12-30")
+    failed = [c for c in joined(db, db["payments"].docs[0])["checks"] if c["name"] == "ach_debit_authorized"]
+    assert failed[0]["result"] == "FAIL" and failed[0].get("code") == "AUTHORIZATION_EXPIRED"
+
+
+def test_an_authorization_revoked_after_queueing_blocks_origination(service, db):
+    _authorization(db)
+    credit = _send(service, amount=250.0, ach=_ach(receiver={"accountNumber": "5550001"}))
+    debit = _debit(service, amount=500.0)
+    db["achAuthorizations"].update_one({"authorizationId": "AUTH-1"}, {"$set": {"status": "REVOKED"}})
+
+    summary = _run(service)
+
+    assert summary["entries"] == 1 and summary["originated"] == 1                  # only the credit
+    assert [w["paymentId"] for w in summary["withdrawn"]] == [debit["paymentId"]]
+    assert summary["withdrawn"][0]["code"] == "AUTHORIZATION_REVOKED"
+    assert _state(db, debit)["status"] == "REJECTED" and _state(db, credit)["status"] == "IN_PROGRESS"
+    assert db["paymentExecutions"].find_one({"paymentId": debit["paymentId"]})["status"] == ex.FAILED
+    held = [c for c in joined(db, _state(db, debit))["checks"] if c["name"] == "ach_debit_authorized"]
+    assert held[-1]["result"] == "FAIL" and held[-1].get("code") == "AUTHORIZATION_REVOKED"
+    assert db["transactions"].docs == [] or all(t.get("paymentId") != debit["paymentId"] for t in db["transactions"].docs)
+
+
+def test_a_still_valid_authorization_originates_as_before(service, db):
+    _authorization(db)
+    debit = _debit(service, amount=500.0)
+    summary = _run(service)
+    assert summary["originated"] == 1 and summary["withdrawn"] == []
+    assert _state(db, debit)["status"] == "IN_PROGRESS"

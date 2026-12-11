@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 #          asserts the stamp.
 # 1.4.0 — the charge-recovery rule: a DEBT wire's claimed correspondent charge is recovered
 #          from the debtor (Dr customer deposit / Cr 5214), so 5214 nets to zero.
-MAPPING_VERSION = "1.4.0"
+# 1.5.0 — ACH phase 5: the settled-entry reversal (returned credit: Dr 1121 / Cr customer
+#          deposit) and the returned-debit reversal (Dr customer deposit / Cr 1121).
+MAPPING_VERSION = "1.5.0"
 
 # eventType — subset of the spec's ledgerEvents.eventType enum exercised in Phase 1.
 # Values are verbatim from the spec enum (`SETTLEMENT`, `FEE`, `PAYMENT_PRINCIPAL`) — the

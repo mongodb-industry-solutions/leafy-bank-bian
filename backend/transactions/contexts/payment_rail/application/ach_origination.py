@@ -26,6 +26,8 @@ from typing import Optional
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
+from contexts.party_authentication.domain import ach_authorization
+from contexts.payment_order_initiation.domain import checks, lifecycle
 from contexts.payment_rail import execute
 from contexts.payment_rail.application import ach_entry_store, ach_trace_sequence
 from contexts.payment_rail.domain import (
@@ -42,6 +44,7 @@ from shared.refs import derive_ref
 logger = logging.getLogger(__name__)
 
 MAX_CLAIM_ATTEMPTS = 3
+ORIGINATION_ACTOR = "ach-origination-service"
 CANONICAL_STORAGE = "canonicalJsonStorage"
 
 
@@ -63,12 +66,13 @@ def run_window(service, *, window: str, settlement_date: date,
     db = service.db
     now = now or datetime.now(timezone.utc)
     now_et = business_clock.to_et(now)
+    withdrawn = _withdraw_unauthorized_debits(service, window, settlement_date.isoformat(), now)
     for attempt in range(MAX_CLAIM_ATTEMPTS):
         payments = _eligible(db, window, settlement_date.isoformat())
         if not payments:
             return {"window": window, "settlementDate": settlement_date.isoformat(),
                     "achFileId": None, "entries": 0, "originated": 0, "failed": [],
-                    "fileAccepted": None, "reason": "no queued entries"}
+                    "withdrawn": withdrawn, "fileAccepted": None, "reason": "no queued entries"}
         try:
             built = _claim_and_store(service, payments, window, settlement_date, now, now_et, config)
             break
@@ -77,7 +81,40 @@ def run_window(service, *, window: str, settlement_date: date,
     else:
         raise RuntimeError(f"could not claim the {window} window after {MAX_CLAIM_ATTEMPTS} attempts")
 
-    return _transmit_and_originate(service, built, window, settlement_date, now, file_reject, config)
+    summary = _transmit_and_originate(service, built, window, settlement_date, now, file_reject, config)
+    summary["withdrawn"] = withdrawn
+    return summary
+
+
+def _withdraw_unauthorized_debits(service, window: str, settlement_date: str, now: datetime) -> list[dict]:
+    """"Block origination" (Dec 3, Q2): a debit whose authorization was revoked, expired or no longer
+    covers it between queueing and the window run is taken out of the queue and rejected, so it
+    never reaches the file. Credits are untouched."""
+    db, withdrawn = service.db, []
+    for payment in _eligible(db, window, settlement_date):
+        ach = payment.get("achDetails") or {}
+        if ach.get("direction") != "DEBIT":
+            continue
+        ref = ach.get("authorizationRef")
+        record = db["achAuthorizations"].find_one({"authorizationId": ref}) if ref else None
+        issue = ach_authorization.check(
+            record, ref=ref, customer_id=payment["customerId"], receiver=ach.get("receiver") or {},
+            sec_code=ach.get("secCode"), amount_cents=int(round(float(payment["amount"]) * 100)),
+            today=ach_authorization.entry_date(ach, now.date()),
+            original_receiver=(ach.get("receiverCorrection") or {}).get("original"))
+        if issue is None:
+            continue
+        if not ach_entry_store.advance(db, payment["paymentId"], ex.QUEUED, ex.FAILED, now=now,
+                                       rail_status={"code": issue.code, "reason": issue.message}):
+            continue
+        lifecycle.reject(service.payments, payment["_id"], reason=issue.message, actor=ORIGINATION_ACTOR,
+                         reason_code=issue.code, initiator="BANK", originating_stage=SOURCE_STAGE_EXECUTE)
+        checks.append_checks(service.payments, payment["_id"], [checks.check(
+            "5 execute", "ach_debit_authorized", checks.FAIL, mode=checks.SYNC, detail=issue.message,
+            actor=ORIGINATION_ACTOR, at=now, code=issue.code, field="achDetails.authorizationRef")])
+        logger.info("ach window %s: debit %s withdrawn (%s)", window, payment["paymentId"], issue.code)
+        withdrawn.append({"paymentId": payment["paymentId"], "code": issue.code, "reason": issue.message})
+    return withdrawn
 
 
 def _eligible(db, window: str, settlement_date: str) -> list[dict]:

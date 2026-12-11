@@ -229,6 +229,7 @@ def run(ctx: PaymentContext) -> None:
         prior_payments_to_beneficiary=_beneficiary_history_count(ctx),
         debtor_payments_in_window=_velocity_count(ctx, now),
         is_external_creditor=ctx.is_external_creditor,
+        is_ach_debit=fraud_rules.is_ach_debit(ctx.payment_doc),
     )
     record(
         "risk_assessment", checks.PASS,

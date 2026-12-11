@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import date
 from typing import NamedTuple, Optional
 
-ACTIVE = "ACTIVE"
+ACTIVE, EXPIRED = "ACTIVE", "EXPIRED"
 PPD, CCD = "PPD", "CCD"
 EVIDENCE_FOR_SEC = {
     PPD: frozenset({"WRITTEN", "AUTHENTICATED"}),
@@ -42,10 +42,21 @@ def receiver_matches(held: dict, receiver: dict) -> bool:
     return not (held_type and given_type and held_type != given_type)
 
 
+def entry_date(ach: dict, fallback: date) -> date:
+    """The date an authorization must cover: the entry's effective date when it is a readable ISO
+    date, else `fallback` (stage 3 refuses an unreadable one)."""
+    try:
+        return date.fromisoformat(ach.get("effectiveEntryDate") or "")
+    except ValueError:
+        return fallback
+
+
 def check(record: Optional[dict], *, ref: Optional[str], customer_id: str, receiver: dict,
           sec_code: str, amount_cents: int, today: date,
           original_receiver: Optional[dict] = None) -> Optional[Issue]:
-    """`original_receiver` is the receiver as the customer supplied it, when a NOC correction
+    """`today` is the date the authorization must cover: the entry's effective date.
+
+    `original_receiver` is the receiver as the customer supplied it, when a NOC correction
     replaced it (`achDetails.receiverCorrection.original`). The authorization binds to the account
     the payer authorized, so it covers the entry when either the corrected or the original matches."""
     if not ref:
@@ -56,6 +67,8 @@ def check(record: Optional[dict], *, ref: Optional[str], customer_id: str, recei
     if record.get("customerId") != customer_id:
         return Issue("AUTHORIZATION_NOT_OURS",
                      f"Authorization {ref} was not granted to {customer_id}.")
+    if record.get("status") == EXPIRED:
+        return Issue("AUTHORIZATION_EXPIRED", f"Authorization {ref} has expired.")
     if record.get("status") != ACTIVE:
         return Issue("AUTHORIZATION_REVOKED",
                      f"Authorization {ref} is {record.get('status')}, not ACTIVE.")
@@ -82,7 +95,15 @@ def check(record: Optional[dict], *, ref: Optional[str], customer_id: str, recei
         return Issue("AUTHORIZATION_OUT_OF_SCOPE",
                      f"{amount_cents} cents exceeds the {ceiling} cents authorization ceiling.")
     start, end = scope.get("validFrom"), scope.get("validTo")
-    if (start and today < date.fromisoformat(start)) or (end and today > date.fromisoformat(end)):
+    try:
+        starts = date.fromisoformat(start) if start else None
+        ends = date.fromisoformat(end) if end else None
+    except ValueError:
+        return Issue("AUTHORIZATION_INVALID",
+                     f"Authorization {ref} has an unreadable validity date ({start!r} to {end!r}).")
+    if ends and today > ends:
+        return Issue("AUTHORIZATION_EXPIRED", f"Authorization {ref} lapsed {end}; the entry is for {today}.")
+    if starts and today < starts:
         return Issue("AUTHORIZATION_OUT_OF_SCOPE",
-                     f"Authorization {ref} is valid {start or '…'} to {end or '…'}, not {today}.")
+                     f"Authorization {ref} is valid from {start}, not {today}.")
     return None

@@ -189,7 +189,8 @@ def run(ctx: PaymentContext) -> None:
         issue = ach_authorization.check(
             record_doc, ref=ref, customer_id=ctx.customer_ref, receiver=receiver,
             sec_code=ach.get("secCode"), amount_cents=int(round(amount * 100)),
-            today=business_clock.ctx_now(ctx).date(), original_receiver=original)
+            today=ach_authorization.entry_date(ach, business_clock.ctx_now(ctx).date()),
+            original_receiver=original)
         if issue is not None:
             refuse("ach_debit_authorized", issue.message, field="achDetails.authorizationRef",
                    code=issue.code)

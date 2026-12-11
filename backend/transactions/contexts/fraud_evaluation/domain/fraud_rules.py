@@ -115,13 +115,19 @@ def assess(
     prior_payments_to_beneficiary: int,
     debtor_payments_in_window: int,
     is_external_creditor: bool,
+    is_ach_debit: bool = False,
 ) -> FraudAssessment:
-    """Run every rule, sum the weights, map to a decision. Total and deterministic."""
+    """Run every rule, sum the weights, map to a decision. Total and deterministic.
+
+    An ACH debit pulls money in: its receiver is the payer, not a payee, and the originator
+    account sends nothing, so beneficiary novelty and velocity do not apply to it."""
     outcomes = [
         _amount_tier(amount),
         _cross_border(wire_type),
-        _new_beneficiary(prior_payments_to_beneficiary, is_external_creditor),
-        _velocity(debtor_payments_in_window),
+        (_not_applicable("NEW_BENEFICIARY", "payee novelty") if is_ach_debit
+         else _new_beneficiary(prior_payments_to_beneficiary, is_external_creditor)),
+        (_not_applicable("VELOCITY", "outgoing velocity") if is_ach_debit
+         else _velocity(debtor_payments_in_window)),
         _purpose_code_risk(purpose_code, high_risk_purpose_codes),
     ]
 
@@ -175,6 +181,16 @@ def _cross_border(wire_type: Optional[str]) -> RuleOutcome:
             "Cross-border payment — more parties, less recourse.",
         )
     return RuleOutcome("CROSS_BORDER", False, 0, "Domestic or intrabank payment.")
+
+
+def _not_applicable(name: str, what: str) -> RuleOutcome:
+    return RuleOutcome(name, False, 0, f"ACH debit: the receiver is the payer and no money leaves "
+                                       f"the originator, so {what} does not apply.")
+
+
+def is_ach_debit(payment: Optional[dict]) -> bool:
+    return (payment or {}).get("rail") == "ACH" and \
+        ((payment or {}).get("achDetails") or {}).get("direction") == "DEBIT"
 
 
 def _new_beneficiary(prior: int, is_external_creditor: bool) -> RuleOutcome:
@@ -277,6 +293,8 @@ def velocity_filter(*, debtor_account_id: str, now, exclude_payment_id: str,
         "paymentId": {"$ne": exclude_payment_id},
         "createdAt": {"$gte": now - timedelta(seconds=velocity_window_seconds())},
         "demo.clockRunId": clock_run_id,
+        # An ACH debit sends nothing out of the originator account.
+        "achDetails.direction": {"$ne": "DEBIT"},
     }
 
 
@@ -294,4 +312,6 @@ def beneficiary_history_filter(
         "debtor.accountId": debtor_account_id,
         "creditor.accountNo": creditor_account_no,
         "paymentId": {"$ne": exclude_payment_id},
+        # A debit pulled from this account's holder; it does not make the payee known.
+        "achDetails.direction": {"$ne": "DEBIT"},
     }

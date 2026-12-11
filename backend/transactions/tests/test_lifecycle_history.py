@@ -237,3 +237,17 @@ def test_history_validator_requires_what_the_writers_always_set():
     assert set(check_branch["required"]) <= written_check
     assert set(check_branch["properties"]["result"]["enum"]) == set(checks.RESULTS)
     assert set(check_branch["properties"]["mode"]["enum"]) == set(checks.MODES)
+
+
+def test_history_validator_accepts_the_return_record_of_an_ach_return_and_of_a_wire_return():
+    """5.14 finding: the validator required `return.paymentId`, which an ACH return never has (no
+    return payment), so the server refused every ACH RETURNED event. The fakes apply no validator."""
+    from data import ensure_indexes
+    from contexts.payment_order_initiation.domain import lifecycle
+    event_branch = ensure_indexes.PAYMENT_EVENTS_VALIDATOR["$jsonSchema"]["oneOf"][0]
+    required = set(event_branch["properties"]["return"]["required"])
+    ach = lifecycle.build_return_record(reason_code="R03", reason_text="No account", initiator="RDFI")
+    wire = lifecycle.build_return_record(reason_code="AC04", reason_text="Closed", initiator="BENEFICIARY_BANK",
+                                         return_payment_id="PAY-ret")
+    for record in (ach, wire):
+        assert required <= {"type", *record}, f"{required - {'type', *record}} missing from {record}"
