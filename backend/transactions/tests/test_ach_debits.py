@@ -533,3 +533,22 @@ def test_a_still_valid_authorization_originates_as_before(service, db):
     summary = _run(service)
     assert summary["originated"] == 1 and summary["withdrawn"] == []
     assert _state(db, debit)["status"] == "IN_PROGRESS"
+
+
+# --- 5.14 finding: the reversal copies the principal, including the unique settlement stamp ---------
+
+def test_the_clawback_works_under_the_unique_settlement_credit_index(service, db, settled_debit):
+    """The reversal document is a copy of the principal. It must not inherit `settlementCreditOf`,
+    or `idx_txn_settlement_credit_of_unique` rejects it (reported as 'a reversal already exists')."""
+    db["transactions"].unique_on = "settlementCreditOf"              # mirrors the real index
+    _return_debit(service, db, settled_debit)
+    balance = _balance(db, DEBTOR)
+    exception_id = _exceptions(db, "ACH_ENTRY_RETURNED")[0]["exceptionId"]
+
+    service.resolve_exception(exception_id, action="REVERSE_POSTING", note="approved")
+
+    assert _balance(db, DEBTOR) == balance - 500.0
+    (reversal,) = [t for t in db["transactions"].docs if t.get("reversalOf")]
+    assert "settlementCreditOf" not in reversal
+    assert [t["settlementCreditOf"] for t in db["transactions"].docs if "settlementCreditOf" in t] == [
+        settled_debit["paymentId"]]

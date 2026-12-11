@@ -170,7 +170,7 @@ def compensating_transaction_doc(
                 **({"returnedDebit": True} if returned_debit else {})}
                if settlement_account_code else {})
     return {
-        **original_txn,
+        **{k: v for k, v in original_txn.items() if k != "settlementCreditOf"},
         "_id": oid,
         "txnId": derive_ref("TXN", oid),
         # The reversal marker — ingest_worker keys off this to swap the legs.
