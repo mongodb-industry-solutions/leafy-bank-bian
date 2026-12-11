@@ -52,11 +52,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from contexts.party_authentication.domain import entitlement_policy as policy
+from contexts.party_authentication.domain import ach_authorization, entitlement_policy as policy
 from contexts.payment_order_initiation.domain import checks, lifecycle
 from contexts.payment_order_initiation.domain.lifecycle import StepUpRequired
 from process.payment_context import PaymentContext
-from shared import hold_queues
+from shared import business_clock, hold_queues
 
 STAGE = "2 authenticate"
 
@@ -136,7 +136,13 @@ def run(ctx: PaymentContext) -> None:
     record("account_active", checks.PASS, f"Debtor account status {status}.")
 
     # --- 3. account_unrestricted (R6) ---------------------------------------
-    blocking = policy.blocking_restrictions(account.get("restrictions"), now=now, side="DEBIT")
+    # An outgoing ACH debit pulls money INTO the customer's account, so it is the credit side the
+    # account's restrictions must allow.
+    ach = ((ctx.payment_doc or {}).get("achDetails") or ctx.ach_details or {}) \
+        if ctx.payment_rail == "ACH" else {}
+    is_ach_debit = ach.get("direction") == "DEBIT"
+    blocking = policy.blocking_restrictions(
+        account.get("restrictions"), now=now, side="CREDIT" if is_ach_debit else "DEBIT")
     if blocking:
         types = ", ".join(sorted({r["type"] for r in blocking}))
         reasons = "; ".join(r.get("reason") or "no reason recorded" for r in blocking)
@@ -173,6 +179,21 @@ def run(ctx: PaymentContext) -> None:
         f"{ctx.customer_ref} is a {signatory.get('type')} signatory "
         f"({signing_rule}); customer ACTIVE, KYC VERIFIED.",
     )
+
+    # --- 4b. ach_debit_authorized (Dec 3, Q2) --------------------------------
+    if is_ach_debit:
+        ref = ach.get("authorizationRef")
+        issue = ach_authorization.check(
+            ctx.collections.db["achAuthorizations"].find_one({"authorizationId": ref}) if ref else None,
+            ref=ref, customer_id=ctx.customer_ref, receiver=ach.get("receiver") or {},
+            sec_code=ach.get("secCode"), amount_cents=int(round(amount * 100)),
+            today=business_clock.ctx_now(ctx).date())
+        if issue is not None:
+            refuse("ach_debit_authorized", issue.message, field="achDetails.authorizationRef",
+                   code=issue.code)
+        record("ach_debit_authorized", checks.PASS,
+               f"Authorization {ref} is ACTIVE and covers this receiver, SEC code and amount "
+               "(internal control; not verified with the payer's bank).")
 
     # --- 5. payment_limit_available (R7) ------------------------------------
     limits = policy.policy_for(segment)

@@ -63,10 +63,30 @@ LAYOUTS: dict[str, tuple[Field, ...]] = {
     ),
 }
 
+# Addenda types. 05 carries payment-related information on an origination entry; 98 and 99 ride
+# on a return or NOC entry and name the original entry by its trace number.
+ADDENDA_TYPE_PAYMENT_RELATED, ADDENDA_TYPE_NOC, ADDENDA_TYPE_RETURN = "05", "98", "99"
+
+ADDENDA_LAYOUTS: dict[str, tuple[Field, ...]] = {
+    ADDENDA_TYPE_PAYMENT_RELATED: LAYOUTS[ADDENDA],
+    ADDENDA_TYPE_NOC: (
+        Field("recordType", 1, DIGITS), Field("addendaTypeCode", 2, DIGITS),
+        Field("changeCode", 3, ALPHA), Field("originalTraceNumber", 15, DIGITS),
+        Field("reserved1", 6, ALPHA), Field("originalReceivingDfiId", 8, DIGITS),
+        Field("correctedData", 29, ALPHA), Field("reserved2", 15, ALPHA),
+        Field("traceNumber", 15, DIGITS),
+    ),
+    ADDENDA_TYPE_RETURN: (
+        Field("recordType", 1, DIGITS), Field("addendaTypeCode", 2, DIGITS),
+        Field("returnReasonCode", 3, ALPHA), Field("originalTraceNumber", 15, DIGITS),
+        Field("dateOfDeath", 6, ALPHA), Field("originalReceivingDfiId", 8, DIGITS),
+        Field("addendaInformation", 44, ALPHA), Field("traceNumber", 15, DIGITS),
+    ),
+}
+
 PRIORITY_CODE = "01"
 RECORD_SIZE = "094"
 FORMAT_CODE = "1"
-ADDENDA_TYPE_PAYMENT_RELATED = "05"
 
 # Service class: 200 mixed debits and credits, 220 credits only, 225 debits only.
 SERVICE_MIXED, SERVICE_CREDITS, SERVICE_DEBITS = "200", "220", "225"
@@ -83,6 +103,11 @@ SAVINGS_CODES = frozenset({"31", "32", "33", "34", "36", "37", "38", "39"})
 ORIGINATION_CODES = frozenset({"22", "27", "32", "37"})
 RETURN_CODES = frozenset({"21", "26", "31", "36"})
 WRITABLE_CODES = ORIGINATION_CODES | RETURN_CODES
+
+# A return or NOC entry takes the original entry's transaction code one lower: 22 to 21, 27 to 26,
+# 32 to 31, 37 to 36. Simulated rule; full Nacha rules conformance is out of scope.
+RETURN_CODE_FOR = {"22": "21", "27": "26", "32": "31", "37": "36"}
+RETURN_ADDENDA_TYPES = frozenset({ADDENDA_TYPE_NOC, ADDENDA_TYPE_RETURN})
 
 # PPD and CCD allow at most one addenda record per entry.
 MAX_ADDENDA_PER_ENTRY = 1

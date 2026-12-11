@@ -21,9 +21,13 @@ def find(db, payment_id: str) -> Optional[dict]:
         {"paymentId": payment_id, "messageType": ex.ACH_ENTRY})
 
 
-def find_by_trace(db, trace_number: str, ach_file_id: str) -> Optional[dict]:
-    return db[ex.PAYMENT_EXECUTIONS].find_one(
-        {"messageType": ex.ACH_ENTRY, "traceNumber": trace_number, "achFileId": ach_file_id})
+def find_by_trace(db, trace_number: str, ach_file_id: Optional[str] = None) -> Optional[dict]:
+    """The entry with this trace number. Trace numbers are unique across entries (a unique
+    index), so `ach_file_id` only narrows the match when a caller already knows the file."""
+    query = {"messageType": ex.ACH_ENTRY, "traceNumber": trace_number}
+    if ach_file_id is not None:
+        query["achFileId"] = ach_file_id
+    return db[ex.PAYMENT_EXECUTIONS].find_one(query)
 
 
 def advance(db, payment_id: str, from_status: str, to_status: str, *, now: datetime,

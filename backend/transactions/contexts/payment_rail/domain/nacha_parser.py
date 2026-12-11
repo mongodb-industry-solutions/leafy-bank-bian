@@ -123,8 +123,12 @@ class _State:
         if self.last_entry == "malformed":
             self._hold(number, line, "addenda of a malformed entry")
             return
+        layout = rec.ADDENDA_LAYOUTS.get(line[1:3])
+        if layout is None:
+            self._hold(number, line, f"unknown addenda type {line[1:3]!r}")
+            return
         try:
-            addenda = decode(rec.LAYOUTS[rec.ADDENDA], line)
+            addenda = decode(layout, line)
         except NachaFormatError as exc:
             self._hold(number, line, str(exc))
             return

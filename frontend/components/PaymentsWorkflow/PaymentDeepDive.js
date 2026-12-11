@@ -1987,8 +1987,11 @@ const EXCEPTION_ACTIONS = {
   ORPHANED_SETTLEMENT: ["LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT", "DISMISS"],
   DUPLICATE_SIGNAL: ["DISMISS"],
   // ACH: the customer stays debited until an operator approves the reversal (A-R1).
-  ACH_ENTRY_REJECTED: ["REVERSE_POSTING"],
+  ACH_ENTRY_REJECTED: ["REVERSE_POSTING", "DISMISS"],
   ACH_FILE_REJECTED: ["DISMISS"],
+  // ACH returns: reverse the customer posting once an operator approves; an unappliable return is only dismissed.
+  ACH_ENTRY_RETURNED: ["REVERSE_POSTING"],
+  ACH_RETURN_EXCEPTION: ["DISMISS"],
   // Inbound only (FR-9.IN2). Structurally different from every action above: REPAIR
   // resumes the payment at stage 3 after an operator confirms the beneficiary, RETURN
   // sends a pacs.004 back to the sender. They post to a different route (`/uta`) because

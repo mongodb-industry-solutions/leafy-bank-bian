@@ -100,6 +100,12 @@ BATCHED = "BATCHED"
 TRANSMITTED = "TRANSMITTED"
 
 ACH_ENTRY = "nacha.entry"
+# A return or notification of change the operator delivers for an entry we originated. Each is a
+# further document: the entry execution it names is never overwritten (ACH-DR-3).
+ACH_RETURN = "nacha.return"
+ACH_NOC = "nacha.noc"
+ACH_MESSAGE_TYPES = (ACH_ENTRY, ACH_RETURN, ACH_NOC)
+RECEIVED_STATUS = "RECEIVED"
 ACH_MESSAGE_STANDARD = "NACHA"
 ACH_MESSAGE_FORMAT = "NACHA-94"
 
@@ -335,6 +341,82 @@ def ach_entry_execution(
         "railStatus": None,
         "submittedAt": None,
         "acknowledgedAt": None,
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def inbound_key(original_trace_number: str, code: str) -> str:
+    """The idempotency key of a return (R-code) or NOC (C-code): one per original trace number and
+    code. A single string so one unique partial index guards both (`idx_payment_execution_inbound_key_unique`)."""
+    return f"{original_trace_number}:{code}"
+
+
+def ach_return_execution(*, payment: dict, entry: dict, ach_file_id: str, entry_record: dict,
+                         addenda: dict, reason_text: str, return_date: str, now: datetime,
+                         oid: Optional[ObjectId] = None) -> dict:
+    """The record of a return the operator delivered: a new execution document linked to the
+    original entry by `originalPaymentExecutionId` and `originalTraceNumber`. `returnTraceNumber`
+    is the receiving bank's own trace number (not the entry's, so it cannot collide with the
+    unique `traceNumber` index)."""
+    oid = oid or ObjectId()
+    code = addenda["returnReasonCode"]
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "rail": payment.get("rail"),
+        "messageType": ACH_RETURN,
+        "direction": INBOUND,
+        "messageStandard": ACH_MESSAGE_STANDARD,
+        "messageFormat": ACH_MESSAGE_FORMAT,
+        "status": RECEIVED_STATUS,
+        "originalPaymentExecutionId": entry.get("paymentExecutionId"),
+        "originalTraceNumber": addenda["originalTraceNumber"],
+        "returnTraceNumber": addenda.get("traceNumber"),
+        "inboundKey": inbound_key(addenda["originalTraceNumber"], code),
+        "returnReasonCode": code,
+        "returnReasonText": reason_text,
+        "secCode": entry.get("secCode"),
+        "transactionCode": entry.get("transactionCode"),
+        "amountCents": entry_record.get("amountCents"),
+        "achFileId": ach_file_id,
+        "returnDate": return_date,
+        "initiator": "RDFI",
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }
+
+
+def ach_noc_execution(*, payment: dict, entry: dict, ach_file_id: str, addenda: dict,
+                      corrected: dict, change_text: str, notice_by: str, update_by: str,
+                      now: datetime, oid: Optional[ObjectId] = None) -> dict:
+    """The record of a notification of change: informational, no funds. The original entry and the
+    payment are untouched; `correctedData` is what future entries to this receiver should use."""
+    oid = oid or ObjectId()
+    code = addenda["changeCode"]
+    return {
+        "_id": oid,
+        "paymentExecutionId": derive_ref("PE", oid),
+        "paymentId": payment.get("paymentId"),
+        "rail": payment.get("rail"),
+        "messageType": ACH_NOC,
+        "direction": INBOUND,
+        "messageStandard": ACH_MESSAGE_STANDARD,
+        "messageFormat": ACH_MESSAGE_FORMAT,
+        "status": RECEIVED_STATUS,
+        "originalPaymentExecutionId": entry.get("paymentExecutionId"),
+        "originalTraceNumber": addenda["originalTraceNumber"],
+        "inboundKey": inbound_key(addenda["originalTraceNumber"], code),
+        "changeCode": code,
+        "changeText": change_text,
+        "correctedData": corrected,
+        "secCode": entry.get("secCode"),
+        "achFileId": ach_file_id,
+        "noticeToOriginatorBy": notice_by,
+        "originatorUpdateBy": update_by,
         "simulated": True,
         "sourceSystem": SOURCE_SYSTEM,
         "createdAt": now,

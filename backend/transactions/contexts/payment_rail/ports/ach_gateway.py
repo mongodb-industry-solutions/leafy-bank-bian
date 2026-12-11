@@ -1,4 +1,5 @@
-"""The ACH operator port: a file out, an acknowledgement, reject notices and settlement advices in.
+"""The ACH operator port: a file out, an acknowledgement, reject notices, settlement advices, and
+return and NOC files in.
 
 Same shape as `rail.RailGateway` for wires, but the unit is a file, not a message. It knows
 nothing about `payments`, `PaymentContext` or Mongo, so the operator can move behind HTTP or a
@@ -12,6 +13,7 @@ without a gateway must not look acknowledged.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional, Protocol
 
 
@@ -49,6 +51,45 @@ class AchSettlementAdvice:
     simulated: bool = True
 
 
+@dataclass(frozen=True)
+class AchReturnItem:
+    """One entry the receiving bank sends back, described by what the return file must carry.
+    The details of the original entry are the caller's to supply: the operator is stateless."""
+
+    original_trace_number: str
+    return_code: str
+    amount_cents: int
+    original_transaction_code: str
+    sec_code: str
+    receiving_routing_number: str
+    account_number: str
+    individual_name: str = ""
+    individual_id: str = ""
+    company_name: str = ""
+    company_id: str = ""
+
+
+@dataclass(frozen=True)
+class AchNocItem:
+    """One notification of change: the original entry's details plus the corrected data."""
+
+    original_trace_number: str
+    change_code: str
+    corrected: dict
+    original_transaction_code: str
+    sec_code: str
+    receiving_routing_number: str
+    account_number: str
+    individual_name: str = ""
+    individual_id: str = ""
+    company_name: str = ""
+    company_id: str = ""
+
+
+class AchGatewayUnavailable(ValueError):
+    """No operator is configured, so no return or NOC file can arrive."""
+
+
 class AchGateway(Protocol):
     def transmit(self, text: str, *, ach_file_id: str,
                  reject_reason: Optional[str] = None) -> AchFileAck: ...
@@ -58,6 +99,10 @@ class AchGateway(Protocol):
     def settlement_advice(self, *, window: str, direction: str, settlement_date: str,
                           expected_cents: int, rejected_cents: int, outcome: str,
                           short_by_cents: int = 0) -> Optional[AchSettlementAdvice]: ...
+
+    def return_file(self, items: list[AchReturnItem], *, now_et: datetime) -> str: ...
+
+    def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str: ...
 
 
 class NullAchGateway:
@@ -70,3 +115,9 @@ class NullAchGateway:
 
     def settlement_advice(self, **_: object) -> None:
         return None
+
+    def return_file(self, items: list[AchReturnItem], *, now_et: datetime) -> str:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")
+
+    def noc_file(self, items: list[AchNocItem], *, now_et: datetime) -> str:
+        raise AchGatewayUnavailable("No ACH operator gateway is configured.")

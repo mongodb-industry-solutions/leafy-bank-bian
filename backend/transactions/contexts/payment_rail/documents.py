@@ -145,6 +145,8 @@ def compensating_transaction_doc(
     original_txn: dict,
     debtor_after: dict,
     now: datetime,
+    settlement_account_code: Optional[str] = None,
+    returned_debit: bool = False,
 ) -> dict:
     """The return-of-funds transaction — a NEW ``transactions`` doc that reverses the
     original (doc 24 B5, DR-5.1: never an overwrite). Inherits the original's production
@@ -158,8 +160,15 @@ def compensating_transaction_doc(
     return-of-funds moves the principal back only — the fee leg is not reversed this stage
     (out of scope), and a non-zero fee would make ``ingest_worker`` post a second fee event.
     ``paymentExecutionId`` is cleared: the reversal is not a rail execution.
+
+    `settlement_account_code` is set only when the entry being reversed had already SETTLED (an
+    ACH return): the doc then carries `settlementReversed` and the account code, and the ledger
+    posts `Dr settlement account / Cr customer` instead of debiting the clearing account.
     """
     oid = ObjectId()
+    settled = ({"settlementReversed": True, "settlementAccountCode": settlement_account_code,
+                **({"returnedDebit": True} if returned_debit else {})}
+               if settlement_account_code else {})
     return {
         **original_txn,
         "_id": oid,
@@ -184,6 +193,7 @@ def compensating_transaction_doc(
         "updatedAt": now,
         "journalEntryId": None,
         "postedAt": None,
+        **settled,
     }
 
 

@@ -179,6 +179,59 @@ def decompose_reversal(
     )
 
 
+def decompose_settled_return(
+    *,
+    amount: float | str | Decimal,
+    currency: str,
+    debtor_account: dict,
+    settlement_account_code: str,
+    clearing_account_id: str,
+    coa: ChartOfAccounts,
+) -> list[PostingLeg]:
+    """The reversal of a SETTLED entry that came back: Dr the settlement account (1121) / Cr the
+    customer's deposit control, in one event.
+
+    A settled credit left the clearing account at zero (principal Cr, settlement Dr), and the
+    returned funds arrive from the operator, so the mirror of the pair is one event that skips
+    the clearing account: 1121 returns to zero, 1132 stays at zero, the customer is restored. For
+    an entry reversed BEFORE settlement (a reject) `decompose_reversal` still applies and debits
+    the clearing account. ``debtor_account`` is the customer account the original principal debited.
+    """
+    return decompose_principal_payment(
+        amount=amount,
+        currency=currency,
+        debtor_account={"accountId": clearing_account_id, "gl": {"accountCode": settlement_account_code}},
+        creditor_account=debtor_account,
+        coa=coa,
+    )
+
+
+def decompose_settled_debit_return(
+    *,
+    amount: float | str | Decimal,
+    currency: str,
+    customer_account: dict,
+    settlement_account_code: str,
+    clearing_account_id: str,
+    coa: ChartOfAccounts,
+) -> list[PostingLeg]:
+    """The reversal of a SETTLED outgoing ACH debit that came back: Dr the customer's deposit
+    control / Cr the settlement account (1121), in one event.
+
+    A settled debit credited the customer (principal `Dr 1132 / Cr customer`) and received the funds
+    (settlement `Dr 1121 / Cr 1132`); the returned funds leave again, so the mirror skips the
+    clearing account: the customer is debited back, 1121 returns to zero, 1132 stays at zero.
+    """
+    return decompose_principal_payment(
+        amount=amount,
+        currency=currency,
+        debtor_account=customer_account,
+        creditor_account={"accountId": clearing_account_id,
+                          "gl": {"accountCode": settlement_account_code}},
+        coa=coa,
+    )
+
+
 def fee_gl_account(coa: ChartOfAccounts) -> Optional[str]:
     """The Fee Income posting leaf, or None when the chart of accounts cannot supply one.
 

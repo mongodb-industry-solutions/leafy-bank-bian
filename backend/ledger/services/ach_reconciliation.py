@@ -32,6 +32,7 @@ from services import reconciliation_service as rs
 logger = logging.getLogger(__name__)
 
 ACH_ENTRY = "nacha.entry"
+ACH_RETURN = "nacha.return"
 ACH_FILE_PURPOSE = "ACH_FILE"
 REASON_AWAITING_REVERSAL_APPROVAL = "AWAITING_REVERSAL_APPROVAL"
 REASON_AWAITING_ADVICE = "AWAITING_ADVICE"
@@ -51,7 +52,8 @@ def is_ach(payment: dict) -> bool:
 def compute_entry(payment: dict, connection: MongoDBConnection,
                   db_name: str) -> rs.ReconciliationCheck:
     payment_id = payment["paymentId"]
-    rejected = (payment.get("lifecycle") or {}).get("currentState") == "REJECTED"
+    state = (payment.get("lifecycle") or {}).get("currentState")
+    rejected = state == "REJECTED"
     entry = connection.get_collection(db_name, "paymentExecutions").find_one(
         {"paymentId": payment_id, "messageType": ACH_ENTRY}, {"_id": 0})
     events = list(connection.get_collection(db_name, "ledgerEvents").find(
@@ -62,9 +64,16 @@ def compute_entry(payment: dict, connection: MongoDBConnection,
         {"rail": "ACH", "paymentIds": payment_id}, {"_id": 0})
 
     if rejected:
+        debit = (payment.get("achDetails") or {}).get("direction") == "DEBIT"
         legs = [_rejected_rail_leg(entry), _rejected_position_leg(position),
-                _rejected_gl_leg(by_key, payment_id)]
+                _rejected_debit_gl_leg() if debit else _rejected_gl_leg(by_key, payment_id)]
         overall = _overall(legs, closed=rs.CLOSED_REJECTED)
+    elif state == "RETURNED":
+        returned = connection.get_collection(db_name, "paymentExecutions").find_one(
+            {"paymentId": payment_id, "messageType": ACH_RETURN}, {"_id": 0})
+        legs = [_returned_rail_leg(payment, entry, returned), _returned_position_leg(position),
+                _returned_gl_leg(by_key, payment_id)]
+        overall = _overall(legs, closed=rs.CLOSED_RETURNED)
     else:
         legs = [_rail_leg(payment, entry, connection, db_name),
                 _settlement_leg(payment, position, by_key.get(f"{payment_id}-SETTLEMENT")),
@@ -150,13 +159,38 @@ def _gl_leg(by_key: dict) -> rs.LegResult:
     if event.get("postingStatus") != "POSTED" or (principal or {}).get("postingStatus") != "POSTED":
         return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_PENDING,
                             detail="Principal or settlement ledgerEvent not yet posted — awaiting the GL batch.")
-    clearing = (principal.get("creditLeg") or {}).get("glAccountCode")
+    clearing = _clearing_code(principal, event)
+    if clearing is None:
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MISMATCH,
+                            detail="The principal and settlement events share no clearing account.")
     net = rs._clearing_account_net([principal, event], clearing)
     if net == 0:
         return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MATCH,
                             detail=f"Clearing account {clearing} nets to zero across the principal and settlement events.")
     return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MISMATCH,
                         detail=f"Clearing account {clearing} nets to {net}, not zero.")
+
+
+def _clearing_code(principal: dict, settlement: dict) -> Optional[str]:
+    """The clearing account's GL code: the one code the principal and settlement events share. A
+    credit posts it on the principal's credit leg, a debit on its debit leg; the shared code is
+    the same either way."""
+    principal_codes = {(principal.get("debitLeg") or {}).get("glAccountCode"),
+                       (principal.get("creditLeg") or {}).get("glAccountCode")}
+    for leg in ("debitLeg", "creditLeg"):
+        code = (settlement.get(leg) or {}).get("glAccountCode")
+        if code in principal_codes:
+            return code
+    return None
+
+
+def _settlement_code(settlement: dict, clearing: Optional[str]) -> Optional[str]:
+    """The settlement account's GL code: the settlement event's leg that is not clearing."""
+    for leg in ("debitLeg", "creditLeg"):
+        code = (settlement.get(leg) or {}).get("glAccountCode")
+        if code != clearing:
+            return code
+    return None
 
 
 def _rejected_rail_leg(entry) -> rs.LegResult:
@@ -178,6 +212,12 @@ def _rejected_position_leg(position) -> rs.LegResult:
                         detail=f"A rejected entry does not settle. It stays in {where}.")
 
 
+def _rejected_debit_gl_leg() -> rs.LegResult:
+    return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_NOT_APPLICABLE,
+                        detail="A rejected ACH debit moved no money (the customer is credited only "
+                               "at settlement), so there is nothing to post or reverse.")
+
+
 def _rejected_gl_leg(by_key: dict, payment_id: str) -> rs.LegResult:
     principal, reversal = by_key.get(payment_id), by_key.get(f"{payment_id}-REV")
     if principal is None:
@@ -197,6 +237,70 @@ def _rejected_gl_leg(by_key: dict, payment_id: str) -> rs.LegResult:
                             detail=f"Principal and reversal net clearing account {clearing} to zero.")
     return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MISMATCH,
                         detail=f"Clearing account {clearing} nets to {net}, not zero, after the reversal.")
+
+
+def _returned_rail_leg(payment, entry, returned) -> rs.LegResult:
+    amount = rs._majors_to_minors(payment.get("amount"))
+    if entry is None or entry.get("status") != _ACKNOWLEDGED:
+        return rs.LegResult(rs.LEG_PAYMENT_RAIL, rs.LEG_MISMATCH, left_amount=amount,
+                            detail="The payment is RETURNED but its entry execution is "
+                                   f"{(entry or {}).get('status') or 'missing'}, not ACKNOWLEDGED.")
+    if returned is None:
+        return rs.LegResult(rs.LEG_PAYMENT_RAIL, rs.LEG_MISMATCH, left_amount=amount,
+                            detail="The payment is RETURNED but no return execution was recorded.")
+    if returned.get("originalTraceNumber") != entry.get("traceNumber") \
+            or returned.get("amountCents") != amount:
+        return rs.LegResult(rs.LEG_PAYMENT_RAIL, rs.LEG_MISMATCH, left_amount=amount,
+                            right_amount=returned.get("amountCents"),
+                            detail="The return execution does not match the entry's trace number "
+                                   "and amount.")
+    return rs.LegResult(rs.LEG_PAYMENT_RAIL, rs.LEG_MATCH, left_amount=amount, right_amount=amount,
+                        detail=f"Return {returned.get('returnReasonCode')} matched entry "
+                               f"{entry['traceNumber']} by trace number, for the entry's amount.")
+
+
+def _returned_position_leg(position) -> rs.LegResult:
+    if position is None or position.get("settlementStatus") != "SETTLED":
+        return rs.LegResult(rs.LEG_RAIL_SETTLEMENT, rs.LEG_PENDING, reason=REASON_AWAITING_ADVICE,
+                            detail="The entry's window position is not SETTLED, so a return of it "
+                                   "is not yet explained.")
+    return rs.LegResult(rs.LEG_RAIL_SETTLEMENT, rs.LEG_MATCH,
+                        detail=f"The entry settled in window {position['window']} "
+                               f"({position['settlementPositionId']}); the return does not "
+                               "reopen it.")
+
+
+def _returned_gl_leg(by_key: dict, payment_id: str) -> rs.LegResult:
+    principal = by_key.get(payment_id)
+    settlement = by_key.get(f"{payment_id}-SETTLEMENT")
+    reversal = by_key.get(f"{payment_id}-REV")
+    if principal is None or settlement is None:
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_PENDING,
+                            detail="The principal or settlement ledgerEvent is not there yet "
+                                   "— awaiting CDC.")
+    if reversal is None:
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_PENDING, reason=REASON_AWAITING_REVERSAL_APPROVAL,
+                            detail="Returned by the receiving bank; the customer posting stays until "
+                                   "an operator approves REVERSE_POSTING.")
+    if any(e.get("postingStatus") != "POSTED" for e in (principal, settlement, reversal)):
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_PENDING,
+                            detail="An event of the entry or its reversal is not yet posted "
+                                   "— awaiting the GL batch.")
+    events = [principal, settlement, reversal]
+    clearing = _clearing_code(principal, settlement)
+    if clearing is None:
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MISMATCH,
+                            detail="The principal and settlement events share no clearing account.")
+    fed = _settlement_code(settlement, clearing)
+    clearing_net = rs._clearing_account_net(events, clearing)
+    fed_net = rs._clearing_account_net(events, fed)
+    if clearing_net == 0 and fed_net == 0:
+        return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MATCH,
+                            detail=f"Clearing {clearing} and settlement account {fed} each net to "
+                                   "zero across the principal, settlement and reversal events.")
+    return rs.LegResult(rs.LEG_SETTLEMENT_GL, rs.LEG_MISMATCH,
+                        detail=f"After the reversal clearing {clearing} nets to {clearing_net} and "
+                               f"settlement account {fed} to {fed_net}; both must be zero.")
 
 
 # --- WINDOW -------------------------------------------------------------------

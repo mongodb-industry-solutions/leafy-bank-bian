@@ -185,7 +185,7 @@ def build_ach_details(
         ach_validation.transaction_code(account_type, direction)
         if account_type in (ach_validation.CHECKING, ach_validation.SAVINGS) else None
     )
-    return {
+    details = {
         "secCode": sec_code,
         "direction": direction,
         "transactionCode": transaction_code,
@@ -199,6 +199,11 @@ def build_ach_details(
         "traceNumber": None,  # stage 4 assigns it from the persisted sequence
         "authorizationRef": supplied.get("authorizationRef"),
     }
+    if supplied.get("receiverCorrection"):
+        # Set by stage 1 when a notification of change corrected this receiver earlier; the
+        # details as supplied stay here so the instruction can be audited against what was used.
+        details["receiverCorrection"] = supplied["receiverCorrection"]
+    return details
 
 
 def build_internal_details(

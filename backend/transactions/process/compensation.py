@@ -104,36 +104,61 @@ def reverse_posting(collections: Any, payment: dict, *, session, now: datetime) 
     if c.transactions.find_one({"reversalOf": original_txn_id}, {"_id": 1}, session=session):
         raise ReversalExists(already)
 
-    # 1. Restore the debtor (+amount) and reduce the clearing account (-amount). Same
-    #    two `accounts` docs the original `_money_move` touched, inverted.
-    debtor_after = c.accounts.find_one_and_update(
-        {"accountId": debtor_id},
-        {
-            "$inc": {
-                "balance.current": amount,
-                "balance.available": amount,
-                "balance.ledger": amount,
+    # A returned outgoing ACH DEBIT is the mirror: its original posting credited the customer
+    # (payee) from the clearing account (payer), so the reversal takes the customer's credit back
+    # and refills clearing. The customer's balance is guarded: a short balance refuses (no overdraft).
+    returned_debit = payment.get("rail") == "ACH" and (
+        (payment.get("achDetails") or {}).get("direction") == "DEBIT")
+    if returned_debit:
+        customer_id, clearing_id = clearing_id, debtor_id
+        debtor_id = customer_id
+        debtor_after = c.accounts.find_one_and_update(
+            {"accountId": customer_id, "balance.available": {"$gte": amount}},
+            {"$inc": {"balance.current": -amount, "balance.available": -amount,
+                      "balance.ledger": -amount},
+             "$set": {"balance.updatedAt": now, "updatedAt": now}},
+            session=session, return_document=True)
+        if debtor_after is None:
+            raise ExceptionConflict(
+                f"reverse_posting: account {customer_id} cannot cover taking back {amount:,.2f}; "
+                "the returned debit stays open until the balance can.")
+        clearing_after = c.accounts.find_one_and_update(
+            {"accountId": clearing_id},
+            {"$inc": {"balance.current": amount, "balance.available": amount,
+                      "balance.ledger": amount},
+             "$set": {"balance.updatedAt": now, "updatedAt": now}},
+            session=session, return_document=True)
+    else:
+        # 1. Restore the debtor (+amount) and reduce the clearing account (-amount). Same
+        #    two `accounts` docs the original `_money_move` touched, inverted.
+        debtor_after = c.accounts.find_one_and_update(
+            {"accountId": debtor_id},
+            {
+                "$inc": {
+                    "balance.current": amount,
+                    "balance.available": amount,
+                    "balance.ledger": amount,
+                },
+                "$set": {"balance.updatedAt": now, "updatedAt": now},
             },
-            "$set": {"balance.updatedAt": now, "updatedAt": now},
-        },
-        session=session,
-        return_document=True,
-    )
-    if debtor_after is None:
-        raise ValueError(f"reverse_posting: debtor account {debtor_id} not found")
-    clearing_after = c.accounts.find_one_and_update(
-        {"accountId": clearing_id},
-        {
-            "$inc": {
-                "balance.current": -amount,
-                "balance.available": -amount,
-                "balance.ledger": -amount,
+            session=session,
+            return_document=True,
+        )
+        if debtor_after is None:
+            raise ValueError(f"reverse_posting: debtor account {debtor_id} not found")
+        clearing_after = c.accounts.find_one_and_update(
+            {"accountId": clearing_id},
+            {
+                "$inc": {
+                    "balance.current": -amount,
+                    "balance.available": -amount,
+                    "balance.ledger": -amount,
+                },
+                "$set": {"balance.updatedAt": now, "updatedAt": now},
             },
-            "$set": {"balance.updatedAt": now, "updatedAt": now},
-        },
-        session=session,
-        return_document=True,
-    )
+            session=session,
+            return_document=True,
+        )
     # The clearing account is the load-bearing counterparty of an external wire
     # (execute.py seeds ACC-CLEARING-WIRE before the money move). A no-match means the
     # debit committed and the credit did not — money destroyed. Abort, never silently
@@ -144,8 +169,13 @@ def reverse_posting(collections: Any, payment: dict, *, session, now: datetime) 
         )
 
     # 2. The compensating transactions doc — reversalOf set, same payer/payee/rail/amount.
+    # An ACH entry reversed after it settled (a return) is reversed against the settlement
+    # account; one reversed before settlement (a reject) still reverses against clearing.
+    settled_code = ((payment.get("clearing") or {}).get("settlementAccountCode")
+                    if payment.get("rail") == "ACH" else None)
     rev_doc = documents.compensating_transaction_doc(
         original_txn=original, debtor_after=debtor_after, now=now,
+        settlement_account_code=settled_code, returned_debit=returned_debit,
     )
     # The find_one guard above cannot stop two concurrent callers; idx_reversal_of_unique
     # can. Raising here aborts the ACID txn, so the balance $incs above roll back too.

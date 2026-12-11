@@ -29,6 +29,8 @@ from shared.posting_rules import (
     decompose_fee,
     decompose_principal_payment,
     decompose_reversal,
+    decompose_settled_return,
+    decompose_settled_debit_return,
 )
 from shared.refs import PREFIX_GROUP, PREFIX_LEDGER_EVENT, derive_ref
 
@@ -66,13 +68,36 @@ def build_ledger_event(
     """
     reversal_of = txn.get("reversalOf")
     if reversal_of:
-        legs = decompose_reversal(
-            amount=txn["amount"],
-            currency=txn.get("currency", "USD"),
-            debtor_account=payer_account,
-            creditor_account=payee_account,
-            coa=coa,
-        )
+        if txn.get("settlementReversed") and txn.get("returnedDebit"):
+            # A settled ACH DEBIT that came back: payer is the clearing account, payee the
+            # customer, and the funds leave through the settlement account.
+            legs = decompose_settled_debit_return(
+                amount=txn["amount"],
+                currency=txn.get("currency", "USD"),
+                customer_account=payee_account,
+                settlement_account_code=txn["settlementAccountCode"],
+                clearing_account_id=payer_account["accountId"],
+                coa=coa,
+            )
+        elif txn.get("settlementReversed"):
+            # A settled ACH entry that came back: the funds return from the settlement account,
+            # not the clearing account, which already nets to zero (ACH phase 5, decision 6).
+            legs = decompose_settled_return(
+                amount=txn["amount"],
+                currency=txn.get("currency", "USD"),
+                debtor_account=payer_account,
+                settlement_account_code=txn["settlementAccountCode"],
+                clearing_account_id=payee_account["accountId"],
+                coa=coa,
+            )
+        else:
+            legs = decompose_reversal(
+                amount=txn["amount"],
+                currency=txn.get("currency", "USD"),
+                debtor_account=payer_account,
+                creditor_account=payee_account,
+                coa=coa,
+            )
         return _event_from_legs(
             txn, legs, coa,
             idempotency_suffix="-REV",

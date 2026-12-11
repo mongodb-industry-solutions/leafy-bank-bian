@@ -1,0 +1,130 @@
+[
+  {
+    "_id": {
+      "$oid": "67600000000000000000d001"
+    },
+    "authorizationId": "AUTH-PPD-0001",
+    "customerId": "CUST-00528224",
+    "receiver": {
+      "routingNumber": "111222337",
+      "accountNumber": "5550101",
+      "accountType": "CHECKING",
+      "name": "JANE DOE"
+    },
+    "secCode": "PPD",
+    "status": "ACTIVE",
+    "scope": {
+      "maxAmountCents": 500000,
+      "validFrom": "2026-01-01",
+      "validTo": "2027-12-31"
+    },
+    "evidence": {
+      "type": "WRITTEN",
+      "reference": "EVID-AUTH-PPD-0001",
+      "capturedAt": {
+        "$date": "2026-01-02T00:00:00.000Z"
+      }
+    },
+    "note": "Consumer debit authorization, up to $5,000 per entry.",
+    "simulated": true,
+    "createdAt": {
+      "$date": "2026-01-02T00:00:00.000Z"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "67600000000000000000d002"
+    },
+    "authorizationId": "AUTH-CCD-0001",
+    "customerId": "CUST-00528224",
+    "receiver": {
+      "routingNumber": "223344556",
+      "accountNumber": "7770101",
+      "accountType": "CHECKING",
+      "name": "CONTOSO SUPPLY INC"
+    },
+    "secCode": "CCD",
+    "status": "ACTIVE",
+    "scope": {
+      "maxAmountCents": 2000000,
+      "validFrom": "2026-01-01",
+      "validTo": "2027-12-31"
+    },
+    "evidence": {
+      "type": "AGREEMENT",
+      "reference": "EVID-AUTH-CCD-0001",
+      "capturedAt": {
+        "$date": "2026-01-02T00:00:00.000Z"
+      }
+    },
+    "note": "Business debit agreement, up to $20,000 per entry.",
+    "simulated": true,
+    "createdAt": {
+      "$date": "2026-01-02T00:00:00.000Z"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "67600000000000000000d003"
+    },
+    "authorizationId": "AUTH-PPD-REVOKED",
+    "customerId": "CUST-00528224",
+    "receiver": {
+      "routingNumber": "111222337",
+      "accountNumber": "5550102",
+      "accountType": "CHECKING",
+      "name": "JANE DOE"
+    },
+    "secCode": "PPD",
+    "status": "REVOKED",
+    "scope": {
+      "maxAmountCents": 500000,
+      "validFrom": "2026-01-01",
+      "validTo": "2027-12-31"
+    },
+    "evidence": {
+      "type": "WRITTEN",
+      "reference": "EVID-AUTH-PPD-REVOKED",
+      "capturedAt": {
+        "$date": "2026-01-02T00:00:00.000Z"
+      }
+    },
+    "note": "Revoked by the consumer: origination must be blocked.",
+    "simulated": true,
+    "createdAt": {
+      "$date": "2026-01-02T00:00:00.000Z"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "67600000000000000000d004"
+    },
+    "authorizationId": "AUTH-PPD-SMALL",
+    "customerId": "CUST-00528224",
+    "receiver": {
+      "routingNumber": "111222337",
+      "accountNumber": "5550103",
+      "accountType": "CHECKING",
+      "name": "JANE DOE"
+    },
+    "secCode": "PPD",
+    "status": "ACTIVE",
+    "scope": {
+      "maxAmountCents": 10000,
+      "validFrom": "2026-01-01",
+      "validTo": "2027-12-31"
+    },
+    "evidence": {
+      "type": "WRITTEN",
+      "reference": "EVID-AUTH-PPD-SMALL",
+      "capturedAt": {
+        "$date": "2026-01-02T00:00:00.000Z"
+      }
+    },
+    "note": "Ceiling of $100: a larger debit is out of scope.",
+    "simulated": true,
+    "createdAt": {
+      "$date": "2026-01-02T00:00:00.000Z"
+    }
+  }
+]

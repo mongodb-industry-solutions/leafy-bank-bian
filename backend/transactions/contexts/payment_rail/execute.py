@@ -245,11 +245,13 @@ def originate_ach_entry(ctx: PaymentContext, *, file_ref: str, execution_id: str
     ctx.payment_message_id = raw_message_id
 
     clearing_id = _CLEARING_ACCOUNT_BY_RAIL["ACH"]
-    ctx.creditor_account_ref = clearing_id
-    ctx.creditor_account = ctx.collections.accounts.find_one({"accountId": clearing_id})
-    if not ctx.creditor_account:
-        raise ValueError(f"clearing account {clearing_id!r} not found — seed it before "
-                         "originating ACH credits")
+    is_debit = ((ctx.payment_doc or {}).get("achDetails") or {}).get("direction") == "DEBIT"
+    if not is_debit:
+        ctx.creditor_account_ref = clearing_id
+        ctx.creditor_account = ctx.collections.accounts.find_one({"accountId": clearing_id})
+        if not ctx.creditor_account:
+            raise ValueError(f"clearing account {clearing_id!r} not found — seed it before "
+                             "originating ACH credits")
 
     lifecycle.advance_ctx(
         ctx, lifecycle.SUBMITTED, actor="payment-rail-service",
@@ -263,11 +265,18 @@ def originate_ach_entry(ctx: PaymentContext, *, file_ref: str, execution_id: str
         extra={"clearing.networkRef": file_ref, "clearing.networkCode": "ACH",
                "clearing.statusCode": "ACK", "clearing.settlementDate": settlement_date},
     )
-    ctx.result = _money_move(ctx, settle_atomically=False)
+    if is_debit:
+        # Nothing moves at origination: the customer is credited when settlement is confirmed
+        # (Dec 3 stage 6, demo simplification), by `ach_settlement`.
+        ctx.result = ctx.payment_doc
+        detail = (f"Entry {trace_number} in {ach_file_id}: debit originated, no money has moved. "
+                  "The customer is credited when the operator confirms settlement.")
+    else:
+        ctx.result = _money_move(ctx, settle_atomically=False)
+        detail = (f"Entry {trace_number} in {ach_file_id}: customer debited, ACH clearing account "
+                  f"{clearing_id} credited. Settlement follows the operator's advice for the window.")
     recorded.append(checks.check(
-        STAGE, "ach_entry_originated", checks.PASS, mode=checks.SYNC,
-        detail=f"Entry {trace_number} in {ach_file_id}: customer debited, ACH clearing account "
-               f"{clearing_id} credited. Settlement follows the operator's advice for the window.",
+        STAGE, "ach_entry_originated", checks.PASS, mode=checks.SYNC, detail=detail,
         actor="payment-rail-service", at=now,
     ))
     _flush(ctx, recorded)

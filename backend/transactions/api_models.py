@@ -258,6 +258,54 @@ class AchRejectNoticesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class AchReturnItemBody(BaseModel):
+    """One entry the simulated operator returns. Name the entry by `paymentId`, or by a
+    `traceNumber` (one Leafy never issued makes an orphan return, which then needs `amountCents`)."""
+
+    paymentId: Optional[str] = None
+    traceNumber: Optional[str] = Field(default=None, pattern=r"^\d{15}$")
+    code: str = Field(pattern=r"^R\d{2}$")
+    amountCents: Optional[int] = Field(default=None, gt=0)
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _names_one_entry(self):
+        if bool(self.paymentId) == bool(self.traceNumber):
+            raise ValueError("Give exactly one of paymentId and traceNumber.")
+        return self
+
+
+class AchReturnsRunRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Returns/Run` — the operator delivers a return file. `asOf` stands in
+    for the clock: it is the file's creation date, which the return deadline is checked against."""
+
+    items: List[AchReturnItemBody] = Field(min_length=1, max_length=50)
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchNocItemBody(BaseModel):
+    paymentId: Optional[str] = None
+    traceNumber: Optional[str] = Field(default=None, pattern=r"^\d{15}$")
+    code: str = Field(pattern=r"^C\d{2}$")
+    corrected: dict = Field(default_factory=dict)
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _names_one_entry(self):
+        if bool(self.paymentId) == bool(self.traceNumber):
+            raise ValueError("Give exactly one of paymentId and traceNumber.")
+        return self
+
+
+class AchNocRunRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Noc/Run` — the operator delivers a notification-of-change file."""
+
+    items: List[AchNocItemBody] = Field(min_length=1, max_length=50)
+    asOf: Optional[datetime] = None
+    model_config = ConfigDict(extra="forbid")
+
+
 class AchSettlementRunRequest(BaseModel):
     """`POST /PaymentRail/Ach/Settlement/Run` — the operator's settlement advice for a window.
 
@@ -267,6 +315,7 @@ class AchSettlementRunRequest(BaseModel):
 
     window: AchWindowId
     settlementDate: date
+    direction: Literal["CREDIT", "DEBIT"] = "CREDIT"
     outcome: Literal["MATCHED", "DELAYED", "UNMATCHED", "EXCEPTION"] = "MATCHED"
     shortByCents: int = Field(default=0, ge=0)
     model_config = ConfigDict(extra="forbid")
@@ -416,18 +465,20 @@ class PaymentOrderInitiateRequest(BaseModel):
         return self
 
     def _derive_ach_creditor(self) -> None:
-        """An ACH credit's creditor IS the receiver: routing number, account and name come from
-        `achDetails.receiver`. Fill what the caller left out, refuse a contradiction, and keep
-        outgoing debits out until the authorization record exists."""
+        """An ACH payment's `creditor` slot is the receiver (the other party): routing number,
+        account and name come from `achDetails.receiver`. Fill what the caller left out and refuse a
+        contradiction. For a DEBIT the money flows the other way, but the request keeps the
+        originator's own account in `debtor` and the receiver here; `achDetails.direction` flips the
+        money flow (phase 5, decision 10)."""
         ach = self.achDetails
         receiver = ach.receiver if ach else None
         if receiver is None or not (receiver.routingNumber and receiver.accountNumber):
             raise ValueError(
                 "An ACH payment requires achDetails.receiver with routingNumber and accountNumber.")
-        if (ach.direction or "CREDIT") == "DEBIT":
+        if (ach.direction or "CREDIT") == "DEBIT" and not ach.authorizationRef:
             raise ValueError(
-                "Outgoing ACH debits are not supported yet: they need the authorization record. "
-                "Only direction CREDIT is accepted.")
+                "An outgoing ACH debit needs achDetails.authorizationRef: the originator must hold "
+                "the receiver's authorization before the entry is created.")
         creditor = self.creditor
         if creditor.accountNo and creditor.accountNo != receiver.accountNumber:
             raise ValueError("creditor.accountNo must equal achDetails.receiver.accountNumber.")

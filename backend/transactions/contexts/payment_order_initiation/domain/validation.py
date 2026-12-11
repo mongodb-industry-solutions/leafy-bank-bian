@@ -224,6 +224,22 @@ def run(ctx: PaymentContext) -> None:
     # instructed amount and the reservation id is returned (Doina, Oct 2026). Stage 5 releases
     # the reservation and posts the debit; any earlier rejection releases it too. Stage 5's
     # own `$gte` guard stays as the backstop.
+    if _is_ach_debit(ctx):
+        # An outgoing ACH debit pulls money INTO the customer's account: there is nothing to
+        # reserve and no balance to check (Dec 3 stage 3: "For outgoing credits, check funding").
+        record(
+            "funds_available", checks.SKIP,
+            "Outgoing ACH debit: the customer is credited when settlement is confirmed, so no "
+            "funds are checked or held.",
+        )
+        checks.stamp_validation_summary(ctx.collections.payments, ctx.payment_oid, recorded)
+        _flush(ctx, recorded)
+        lifecycle.advance_ctx(
+            ctx, lifecycle.VALIDATED,
+            actor="transactions-service",
+            reason="Structural and account validation passed",
+        )
+        return
     if ctx.before_reserve is not None:
         ctx.before_reserve(ctx)
     reservation = funds_reservation.reserve(ctx, now=now)
@@ -290,10 +306,10 @@ _ACH_PASS_DETAIL = {
     "ach_receiver_valid": "Receiver routing number passes the checksum and is in the routing "
                           "directory (SIMULATED); account number and type are present.",
     "ach_transaction_code_valid": "Transaction code matches the receiver account type and the "
-                                  "credit direction; SEC code matches the receiver type.",
+                                  "credit or debit direction; SEC code matches the receiver type.",
     "ach_effective_date_valid": "Effective entry date is a banking day, or the current day or earlier.",
     "ach_amount_valid": "Amount fits the 10-digit NACHA amount field.",
-    "ach_exposure_limit": "Today's ACH credits for this customer stay within the originator "
+    "ach_exposure_limit": "Today's ACH entries for this customer stay within the originator "
                           "exposure limit.",
 }
 
@@ -309,6 +325,11 @@ def _ach_exposure_used_cents(ctx, now_et) -> int:
         "initiatedAt": {"$gte": day_start},
     })
     return sum(int(round(float(p.get("amount") or 0) * 100)) for p in others)
+
+
+def _is_ach_debit(ctx) -> bool:
+    return (ctx.payment_rail == "ACH"
+            and ((ctx.payment_doc or {}).get("achDetails") or {}).get("direction") == "DEBIT")
 
 
 def _holds_for_funds(ctx) -> bool:

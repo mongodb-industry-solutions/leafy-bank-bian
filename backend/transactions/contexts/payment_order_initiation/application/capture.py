@@ -36,6 +36,7 @@ from pymongo.errors import DuplicateKeyError
 from contexts.payment_order_initiation.domain import (
     checks, lifecycle, payment_document, reject_reasons, return_reasons,
 )
+from contexts.payment_rail.application import ach_receiver_profiles
 from contexts.payment_rail.domain import execution_documents
 from process.payment_context import PaymentContext
 from shared import business_clock
@@ -59,8 +60,6 @@ def run(ctx: PaymentContext) -> None:
         )
     _check_currency(ctx.instructed_currency)
     _check_requested_execution_date(ctx.requested_execution_date)
-    if ctx.payment_rail == "ACH" and ((ctx.ach_details or {}).get("direction") or "CREDIT") != "CREDIT":
-        raise ValueError("Outgoing ACH debits are not supported yet; only direction CREDIT.")
 
     # Idempotent replay. This pre-check is a courtesy, not the guarantee — the unique
     # sparse index on `idempotency.idempotencyKey` is what enforces idempotency, honoured
@@ -105,6 +104,9 @@ def run(ctx: PaymentContext) -> None:
         not ctx.is_external_creditor
         and ctx.debtor_customer_id == ctx.creditor_customer_id
     )
+
+    if ctx.payment_rail == "ACH":
+        _apply_receiver_correction(ctx)
 
     # Identifiers. One ObjectId seeds every typed ref so they correlate across collections.
     ctx.payment_oid = ObjectId()
@@ -180,6 +182,28 @@ def run(ctx: PaymentContext) -> None:
     )
     if ctx.payment_rail == "ACH":
         _record_ach_entry(ctx)
+
+
+def _apply_receiver_correction(ctx: PaymentContext) -> None:
+    """A notification of change corrected this receiver on an earlier entry: use the corrected
+    details for this one ("the corrected data reaches the stored receiver details before the next
+    entry goes out", Dec 3). The details as supplied stay on `achDetails.receiverCorrection`."""
+    ach = ctx.ach_details or {}
+    receiver = ach.get("receiver") or {}
+    if not (receiver.get("routingNumber") and receiver.get("accountNumber")):
+        return
+    profile = ach_receiver_profiles.find_for_instruction(
+        ctx.collections.db, ctx.debtor_customer_id, receiver)
+    if profile is None:
+        return
+    corrected = ach_receiver_profiles.corrected_receiver(profile, receiver)
+    ctx.ach_details = {**ach, "receiver": corrected, "receiverCorrection": {
+        "nocId": profile["nocId"], "changeCode": profile["changeCode"],
+        "receiverProfileId": profile["receiverProfileId"],
+        "original": {k: receiver.get(k) for k in ("routingNumber", "accountNumber", "accountType")}}}
+    if ctx.creditor_party is not None:
+        ctx.creditor_party = {**ctx.creditor_party, "accountNo": corrected["accountNumber"],
+                              "clearingSystemMemberId": corrected["routingNumber"]}
 
 
 def _record_ach_entry(ctx: PaymentContext) -> None:

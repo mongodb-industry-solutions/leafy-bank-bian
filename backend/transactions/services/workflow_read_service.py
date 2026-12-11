@@ -247,7 +247,7 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
     payment["executions"] = [
         _with_xml(e) for e in all_executions
         if e.get("messageType") not in (execution_documents.PACS002, execution_documents.PACS004,
-                                        execution_documents.ACH_ENTRY)
+                                        *execution_documents.ACH_MESSAGE_TYPES)
         and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
     payment["ach"] = _ach_view(connection, db_name, payment, all_executions)
@@ -328,7 +328,13 @@ def _ach_view(connection: MongoDBConnection, db_name: str, payment: dict,
     position = connection.get_collection(db_name, "settlementPositions").find_one(
         {"rail": "ACH", "paymentIds": payment["paymentId"]}, {"_id": 0})
     return {"entry": entry, "file": file_doc, "position": position,
-            "window": (payment.get("achDetails") or {}).get("window")}
+            "window": (payment.get("achDetails") or {}).get("window"),
+            # Returns and NOCs are further documents on the same payment; the entry is unchanged.
+            "returns": [e for e in all_executions
+                        if e.get("messageType") == execution_documents.ACH_RETURN],
+            "nocs": [e for e in all_executions
+                     if e.get("messageType") == execution_documents.ACH_NOC],
+            "receiverCorrection": (payment.get("achDetails") or {}).get("receiverCorrection")}
 
 
 def get_tracking(connection: MongoDBConnection, db_name: str, uetr: str) -> Optional[dict]:

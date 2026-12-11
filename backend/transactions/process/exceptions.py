@@ -58,6 +58,9 @@ CATEGORY_DUPLICATE_SIGNAL = "DUPLICATE_SIGNAL"
 # ACH phase 4: the operator refused one entry, or a whole file, after origination.
 CATEGORY_ACH_ENTRY_REJECTED = "ACH_ENTRY_REJECTED"
 CATEGORY_ACH_FILE_REJECTED = "ACH_FILE_REJECTED"
+# ACH phase 5: a settled entry came back (R-code), or a return that cannot be applied.
+CATEGORY_ACH_ENTRY_RETURNED = "ACH_ENTRY_RETURNED"
+CATEGORY_ACH_RETURN_EXCEPTION = "ACH_RETURN_EXCEPTION"
 # UTA is reserved for the incoming Repair/Return flow (FR-9.IN4) and is never written by
 # this outgoing path — it lives in the stub's enum so the incoming build adds no reshape.
 CATEGORY_UTA = "UTA"
@@ -73,6 +76,8 @@ OUTGOING_CATEGORIES = (
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_ACH_ENTRY_REJECTED,
     CATEGORY_ACH_FILE_REJECTED,
+    CATEGORY_ACH_ENTRY_RETURNED,
+    CATEGORY_ACH_RETURN_EXCEPTION,
 )
 
 STATUS_OPEN = "OPEN"
@@ -98,6 +103,12 @@ ACTION_POST_ADJUSTMENT = "POST_ADJUSTMENT"
 ACTION_REVERSE_POSTING = "REVERSE_POSTING"
 # Not a resolution: recorded in `escalation{}`, the exception stays OPEN (A4 D4).
 ACTION_ESCALATE_TO_CORRESPONDENT = "ESCALATE_TO_CORRESPONDENT"
+
+# `subjectRef.kind` of an exception whose subject is not a payment (twin of the stub's enum).
+SUBJECT_STATEMENT_LINE = "STATEMENT_LINE"
+SUBJECT_ACH_RETURN_ITEM = "ACH_RETURN_ITEM"
+SUBJECT_ACH_FILE = "ACH_FILE"
+PAYMENTLESS_SUBJECTS = frozenset({SUBJECT_STATEMENT_LINE, SUBJECT_ACH_RETURN_ITEM, SUBJECT_ACH_FILE})
 
 SOURCE_STAGE_VALIDATE = "3 validate"
 SOURCE_STAGE_EXECUTE = "5 execute"
@@ -125,6 +136,8 @@ _SEVERITY_FOR = {
     CATEGORY_DUPLICATE_SIGNAL: SEVERITY_INFORMATIONAL,
     CATEGORY_ACH_ENTRY_REJECTED: SEVERITY_ACTION_REQUIRED,
     CATEGORY_ACH_FILE_REJECTED: SEVERITY_ACTION_REQUIRED,
+    CATEGORY_ACH_ENTRY_RETURNED: SEVERITY_ACTION_REQUIRED,
+    CATEGORY_ACH_RETURN_EXCEPTION: SEVERITY_ACTION_REQUIRED,
 }
 
 
@@ -155,8 +168,12 @@ def record_exception(
     category: str,
     detail: Optional[dict],
     source: dict,
+    subject_ref: Optional[dict] = None,
 ) -> dict:
     """Write one `exceptions` occurrence for `payment`, deduping on the open pair.
+
+    `subject_ref` is set only when the subject is not a payment (an orphan ACH return, an inbound
+    file); `payment` then carries just the `paymentId` key the open-unique index dedupes on.
 
     `collections` is a `PaymentCollections` (the saga's `ctx.collections`); the exceptions
     collection is reached via `collections.db["exceptions"]` — no `PaymentCollections`
@@ -195,6 +212,7 @@ def record_exception(
         "severity": severity_for(category),
         "source": {"stage": source["stage"], "service": source["service"]},
         "detail": detail,
+        **({"subjectRef": subject_ref} if subject_ref else {}),
         "resolution": None,
         "agent": None,
         "createdAt": now,

@@ -23,6 +23,8 @@ ACH_FILES = "achFiles"
 
 OUTBOUND, INBOUND = "OUTBOUND", "INBOUND"
 
+RECEIVED = "RECEIVED"            # an inbound file, stored and not yet applied
+PROCESSED = "PROCESSED"          # an inbound file whose items have all been applied or held
 BUILT = "BUILT"
 TRANSMITTED = "TRANSMITTED"
 ACKNOWLEDGED = "ACKNOWLEDGED"
@@ -33,6 +35,7 @@ _TRANSITIONS = {
     BUILT: {TRANSMITTED, REJECTED},
     TRANSMITTED: {ACKNOWLEDGED, REJECTED},
     ACKNOWLEDGED: {SETTLED, REJECTED},
+    RECEIVED: {PROCESSED, REJECTED},
 }
 
 ACH_FILE_PURPOSE = "ACH_FILE"
@@ -45,13 +48,16 @@ def file_hash(text: str) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def ach_file(*, parsed: dict, text: str, direction: str, window: str, settlement_date: date,
+def ach_file(*, parsed: dict, text: str, direction: str, window: Optional[str],
+             settlement_date: Optional[date],
              payment_ids_by_trace: dict[str, str], raw_file_ref: Optional[str],
              now: datetime, oid: Optional[ObjectId] = None) -> dict:
     """An `achFiles` document from a parsed file (the writer's `parsed` or the parser's result).
 
     `payment_ids_by_trace` maps a trace number to its paymentId; an entry with no mapping (an
-    inbound entry not yet matched) contributes no payment id.
+    inbound entry not yet matched) contributes no payment id. An inbound file has no window or
+    settlement date of its own (the operator's batch headers leave the date blank) and starts
+    RECEIVED.
     """
     oid = oid or ObjectId()
     header, control = parsed["fileHeader"], parsed["fileControl"]
@@ -59,9 +65,9 @@ def ach_file(*, parsed: dict, text: str, direction: str, window: str, settlement
         "_id": oid,
         "achFileId": derive_ref("ACHF", oid),
         "direction": direction,
-        "status": BUILT if direction == OUTBOUND else ACKNOWLEDGED,
+        "status": BUILT if direction == OUTBOUND else RECEIVED,
         "window": window,
-        "settlementDate": settlement_date.isoformat(),
+        "settlementDate": settlement_date.isoformat() if settlement_date else None,
         "fileCreationDate": header["fileCreationDate"],
         "immediateOrigin": header["immediateOrigin"].strip(),
         "immediateDestination": header["immediateDestination"].strip(),

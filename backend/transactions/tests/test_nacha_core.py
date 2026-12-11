@@ -27,6 +27,7 @@ _NEW_MODULES = [
     "contexts/payment_rail/domain/nacha_parser.py",
     "contexts/payment_rail/domain/nacha_writer.py",
     "contexts/payment_rail/domain/ach_validation.py",
+    "contexts/payment_rail/domain/ach_return_reasons.py",
     "contexts/payment_orchestration/domain/ach_windows.py",
 ]
 

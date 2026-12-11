@@ -81,6 +81,15 @@ def _clear_resume_token(connection: MongoDBConnection, db_name: str) -> None:
     connection.get_collection(db_name, "changeStreamTokens").delete_one({"workerId": WORKER_ID})
 
 
+def money_flows_in(payment: dict) -> bool:
+    """True when the settlement brings money INTO the bank: an inbound wire, or an outgoing ACH
+    debit (Leafy originates it, but the funds are pulled in). It decides which side of the
+    `transactions` doc the clearing account sits on, and which settlement pair is posted."""
+    if payment.get("direction") == "INBOUND":
+        return True
+    return payment.get("rail") == "ACH" and (payment.get("achDetails") or {}).get("direction") == "DEBIT"
+
+
 def build_settlement_event(
     payment: dict,
     txn: dict,
@@ -111,7 +120,7 @@ def build_settlement_event(
             "(settle.py outbound, apply.py inbound)"
         )
 
-    inbound = payment.get("direction") == "INBOUND"
+    inbound = money_flows_in(payment)
     decompose = decompose_inbound_settlement if inbound else decompose_settlement
 
     # Source the leg amount from the `transactions` doc (the clearing amount actually
@@ -337,7 +346,7 @@ def process_settlement(
     if not txn:
         raise ValueError(f"no transactions doc for paymentId={payment_id} — cannot find clearing account")
 
-    side = "payer" if payment.get("direction") == "INBOUND" else "payee"
+    side = "payer" if money_flows_in(payment) else "payee"
     clearing_account_id = (txn.get(side) or {}).get("accountId")
     if not clearing_account_id:
         raise ValueError(

@@ -390,12 +390,13 @@ def build_return_record(
     reason_code: str,
     reason_text: str,
     initiator: str,
-    return_payment_id: str,
+    return_payment_id: Optional[str] = None,
     additional_text: Optional[str] = None,
     originating_stage: Optional[str] = None,
     message_ref: Optional[str] = None,
 ) -> dict:
-    """The structured return record. Pure; omits what the caller did not know."""
+    """The structured return record. Pure; omits what the caller did not know (an ACH return has no
+    return payment, so no `return_payment_id`)."""
     record = {
         "reasonCode": reason_code,
         "reasonText": reason_text,

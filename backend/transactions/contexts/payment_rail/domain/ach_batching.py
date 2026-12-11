@@ -1,7 +1,9 @@
 """Group queued ACH entries into batches and shape the `nacha_writer` input. Pure: stdlib only.
 
-Entries that share (SEC code, company ID, company entry description, effective date) go in one
-batch (Dec 3 requirements, stage 5). An entry is never split or relabelled. Order is
+Entries that share (SEC code, company ID, company entry description, effective date, direction) go
+in one batch (Dec 3 requirements, stage 5). Direction is part of the key so a credit and a debit
+never share a batch (service class 220 vs 225, as in the PDF's sample file). An entry is never split
+or relabelled. Order is
 deterministic: batches in key order, entries by payment id, so the same queue gives the same
 bytes. Trace numbers are assigned here, in file order, from a sequence block the caller has
 already reserved (`first_sequence`); persistence of that counter is the caller's.
@@ -18,7 +20,7 @@ _KEY = ("secCode", "companyId", "entryDescription", "effectiveEntryDate")
 
 
 def _key(entry: dict) -> tuple:
-    return tuple(entry[name] for name in _KEY)
+    return (*(entry[name] for name in _KEY), entry.get("direction") or "CREDIT")
 
 
 def group_entries(entries: list[dict]) -> list[list[dict]]:
@@ -33,7 +35,7 @@ def queue_entry(payment: dict) -> dict:
     """The flat batching view of one queued payment."""
     ach = payment.get("achDetails") or {}
     return {
-        "paymentId": payment["paymentId"],
+        "paymentId": payment["paymentId"], "direction": ach.get("direction") or "CREDIT",
         "secCode": ach["secCode"], "companyId": ach["companyId"],
         "companyName": ach.get("companyName") or "", "entryDescription": ach["entryDescription"],
         "effectiveEntryDate": ach["effectiveEntryDate"], "transactionCode": ach["transactionCode"],

@@ -31,16 +31,17 @@ logger = logging.getLogger(__name__)
 STAGE = "7 settle"
 ACTOR = "ach-settlement-service"
 SETTLEMENT_ACCOUNT_CODE = "1121"
+CLEARING_ACCOUNT_ID = "ACC-CLEARING-ACH"
 SETTLED, EXCEPTION_STATUS = "SETTLED", "EXCEPTION"
 _SETTLES = {"MATCHED", "UNMATCHED"}
 
 
-def run_settlement(service, *, window: str, settlement_date: date, outcome: str = "MATCHED",
-                   short_by_cents: int = 0, now: Optional[datetime] = None,
+def run_settlement(service, *, window: str, settlement_date: date, direction: str = "CREDIT",
+                   outcome: str = "MATCHED", short_by_cents: int = 0, now: Optional[datetime] = None,
                    config: ach_config.AchConfig = ach_config.DEFAULT_CONFIG) -> dict:
     db = service.db
     now = now or datetime.now(timezone.utc)
-    key = {"rail": ach_position.RAIL, "window": window, "direction": "CREDIT",
+    key = {"rail": ach_position.RAIL, "window": window, "direction": direction,
            "valueDate": settlement_date.isoformat()}
     position = db["settlementPositions"].find_one(key)
     if position is None:
@@ -60,7 +61,7 @@ def run_settlement(service, *, window: str, settlement_date: date, outcome: str 
     rejected_cents = _rejected_cents(db, position)
     summary["rejectedAmountCents"] = rejected_cents
     advice = service.ach_gateway.settlement_advice(
-        window=window, direction="CREDIT", settlement_date=settlement_date.isoformat(),
+        window=window, direction=direction, settlement_date=settlement_date.isoformat(),
         expected_cents=position["expectedAmountCents"], rejected_cents=rejected_cents,
         outcome=outcome, short_by_cents=short_by_cents)
 
@@ -108,6 +109,8 @@ def _settle_payments(service, position: dict, summary: dict, now: datetime,
         payment = payments.find_one({"paymentId": payment_id})
         if payment is None or (payment.get("lifecycle") or {}).get("currentState") != lifecycle.IN_PROGRESS:
             continue
+        if position["direction"] == "DEBIT":
+            _credit_customer(service, payment, now)
         try:
             lifecycle.advance(
                 payments, payment["_id"], lifecycle.SETTLED, actor=ACTOR,
@@ -128,3 +131,55 @@ def _settle_payments(service, position: dict, summary: dict, now: datetime,
                     "the ledger service via CDC."),
             actor=ACTOR, at=now)])
         summary["settled"].append(payment_id)
+
+
+def _credit_customer(service, payment: dict, now: datetime) -> None:
+    """An outgoing debit's money: when settlement is confirmed, `Dr ACH clearing / Cr customer`
+    (Dec 3 stage 6, demo simplification). One ACID transaction: the clearing account debited, the
+    customer credited and the `transactions` doc written, which the ledger turns into the principal
+    event by change stream; the settlement event (`Dr 1121 / Cr 1132`) follows from the SETTLED
+    transition. A repeat finds the `transactions` doc and moves nothing (a half-finished run)."""
+    from contexts.payment_rail import documents
+    db = service.db
+    if db["transactions"].find_one({"paymentId": payment["paymentId"]}) is not None:
+        return
+    amount = float(payment["amount"])
+    clearing = db["accounts"].find_one({"accountId": CLEARING_ACCOUNT_ID})
+    customer_account = db["accounts"].find_one({"accountId": payment["debtor"]["accountId"]})
+    if clearing is None or customer_account is None:
+        raise ValueError("The ACH clearing account or the originator's account is missing; "
+                         "cannot credit a settled debit.")
+    customer = db["customers"].find_one(
+        {"customerId": customer_account["customerSnapshot"]["customerId"]}) or {}
+
+    def callback(session):
+        db["accounts"].update_one(
+            {"accountId": clearing["accountId"]},
+            {"$inc": {"balance.current": -amount, "balance.available": -amount,
+                      "balance.ledger": -amount},
+             "$set": {"balance.updatedAt": now, "updatedAt": now}}, session=session)
+        after = db["accounts"].find_one_and_update(
+            {"accountId": customer_account["accountId"]},
+            {"$inc": {"balance.current": amount, "balance.available": amount,
+                      "balance.ledger": amount},
+             "$set": {"balance.updatedAt": now, "updatedAt": now}},
+            session=session, return_document=True)
+        if after is None:
+            raise ValueError("The originator's account did not match; the credit was rolled back.")
+        doc = documents.transaction_doc(
+            payment_oid=payment["_id"], payment_id=payment["paymentId"], debtor_account=clearing,
+            debtor_customer={}, creditor_account=customer_account, creditor_customer=customer,
+            debtor_after=clearing, amount=amount, currency=payment["currency"], payment_rail="ACH",
+            txn_code="PMNT-RCDT-ESCT", is_internal=False, payment_execution_id=None, now=now,
+            direction="INBOUND")
+        doc["description"] = f"ACH debit collected: {payment['paymentId']}"
+        db["transactions"].insert_one(doc, session=session)
+        db["payments"].update_one({"paymentId": payment["paymentId"]},
+                                  {"$set": {"refs.transactionId": doc["txnId"]}}, session=session)
+
+    client = getattr(db, "client", None)
+    if client is None:
+        callback(None)
+    else:
+        with client.start_session() as session:
+            session.with_transaction(callback)

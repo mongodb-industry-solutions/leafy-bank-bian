@@ -191,7 +191,8 @@ def _open_position(db, built, window, settlement_date, now) -> None:
     """The window's net position: insert, or add this file to an existing one (a second file in
     the same window and direction extends the net rather than creating a rival position)."""
     positions = db["settlementPositions"]
-    rows = [{"paymentId": e["paymentId"], "direction": "CREDIT", "amountCents": e["amountCents"],
+    rows = [{"paymentId": e["paymentId"], "direction": e.get("direction") or "CREDIT",
+             "amountCents": e["amountCents"],
              "achFileId": built["achFileId"]} for e in built["entries"]]
     for doc in ach_position.net_positions(rows, window=window, value_date=settlement_date, now=now):
         try:

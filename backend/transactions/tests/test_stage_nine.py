@@ -96,7 +96,8 @@ def test_the_category_status_severity_action_enums_are_the_authored_set():
     assert set(p["category"]["enum"]) == {
         "SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED",
         "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT",
-        "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "UTA",
+        "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "ACH_ENTRY_RETURNED",
+        "ACH_RETURN_EXCEPTION", "UTA",
     }
     assert set(p["status"]["enum"]) == {"OPEN", "RESOLVED", "DISMISSED"}
     assert set(p["severity"]["enum"]) == {"ACTION_REQUIRED", "INFORMATIONAL"}

@@ -80,3 +80,90 @@ def test_the_settlement_event_is_keyed_per_payment_and_balanced():
     assert event["debitLeg"]["glAccountCode"] == "1132"
     assert event["creditLeg"]["glAccountCode"] == "1121"
     assert event["debitLeg"]["amount"] == event["creditLeg"]["amount"] == 25000
+
+
+# --- ACH phase 5: a SETTLED entry that came back --------------------------------------------
+
+def test_a_settled_return_reverses_against_the_settlement_account_not_clearing():
+    from shared.posting_rules import decompose_settled_return
+    principal = decompose_principal_payment(amount=250.0, currency="USD", debtor_account=_CUSTOMER,
+                                            creditor_account=_CLEARING, coa=_COA)
+    settlement = decompose_settlement(amount=250.0, currency="USD", clearing_account=_CLEARING,
+                                      settlement_account_code="1121", coa=_COA)
+    returned = decompose_settled_return(
+        amount=250.0, currency="USD", debtor_account=_CUSTOMER, settlement_account_code="1121",
+        clearing_account_id="ACC-CLEARING-ACH", coa=_COA)
+
+    debit, credit = _by_side(returned)
+    assert (debit.gl_account_code, credit.gl_account_code) == ("1121", "2111")
+    assert debit.amount_minor == credit.amount_minor == 25000
+    assert _net("1132", principal, settlement, returned) == 0       # clearing never leaves zero
+    assert _net("1121", settlement, returned) == 0                  # the settlement account is restored
+    assert _net("2111", principal, returned) == 0                   # the customer is whole again
+
+
+def test_the_ingest_worker_picks_the_settlement_account_when_the_reversal_says_so():
+    from workers.ingest_worker import build_ledger_event
+    txn = {**_TXN, "reversalOf": "TXN-ach0001", "settlementReversed": True,
+           "settlementAccountCode": "1121"}
+    event = build_ledger_event(txn, _CUSTOMER, _CLEARING, _COA)
+    assert event["idempotencyKey"] == "PAY-ach0001-REV"
+    assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("1121", "2111")
+
+
+def test_a_reversal_before_settlement_still_debits_clearing():
+    from workers.ingest_worker import build_ledger_event
+    event = build_ledger_event({**_TXN, "reversalOf": "TXN-ach0001"}, _CUSTOMER, _CLEARING, _COA)
+    assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("1132", "2111")
+
+
+# --- ACH phase 5: outgoing DEBITS ------------------------------------------------------------
+
+def _debit_payment():
+    return {**_PAYMENT, "direction": "OUTBOUND", "achDetails": {"direction": "DEBIT"}}
+
+
+def test_a_debit_is_money_flowing_in_even_though_leafy_originates_it():
+    from workers.settlement_worker import money_flows_in
+    assert money_flows_in(_debit_payment()) is True
+    assert money_flows_in(_PAYMENT) is False                       # a credit is not
+    assert money_flows_in({"direction": "INBOUND", "rail": "WIRE"}) is True
+
+
+def test_a_settled_debit_posts_the_inbound_mirror_and_clearing_nets_to_zero():
+    customer_credit = decompose_principal_payment(           # Dr clearing / Cr customer, at settlement
+        amount=500.0, currency="USD", debtor_account=_CLEARING, creditor_account=_CUSTOMER, coa=_COA)
+    event = build_settlement_event(_debit_payment(), {**_TXN, "amount": 500.0}, _CLEARING, _COA)
+    assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("1121", "1132")
+    debit, credit = _by_side(customer_credit)
+    assert (debit.gl_account_code, credit.gl_account_code) == ("1132", "2111")
+    assert _net("1132", customer_credit, decompose_settlement_mirror(500.0)) == 0
+
+
+def decompose_settlement_mirror(amount):
+    from shared.posting_rules import decompose_inbound_settlement
+    return decompose_inbound_settlement(amount=amount, currency="USD", clearing_account=_CLEARING,
+                                        settlement_account_code="1121", coa=_COA)
+
+
+def test_a_returned_settled_debit_reverses_against_the_settlement_account():
+    from shared.posting_rules import decompose_settled_debit_return
+    principal = decompose_principal_payment(amount=500.0, currency="USD", debtor_account=_CLEARING,
+                                            creditor_account=_CUSTOMER, coa=_COA)
+    settlement = decompose_settlement_mirror(500.0)
+    returned = decompose_settled_debit_return(
+        amount=500.0, currency="USD", customer_account=_CUSTOMER, settlement_account_code="1121",
+        clearing_account_id="ACC-CLEARING-ACH", coa=_COA)
+    debit, credit = _by_side(returned)
+    assert (debit.gl_account_code, credit.gl_account_code) == ("2111", "1121")
+    assert _net("1132", principal, settlement, returned) == 0
+    assert _net("1121", settlement, returned) == 0
+    assert _net("2111", principal, returned) == 0
+
+
+def test_the_ingest_worker_posts_a_returned_debit_with_the_clearing_account_as_payer():
+    from workers.ingest_worker import build_ledger_event
+    txn = {**_TXN, "amount": 500.0, "reversalOf": "TXN-ach0001", "settlementReversed": True,
+           "returnedDebit": True, "settlementAccountCode": "1121"}
+    event = build_ledger_event(txn, _CLEARING, _CUSTOMER, _COA)       # payer = clearing, payee = customer
+    assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("2111", "1121")

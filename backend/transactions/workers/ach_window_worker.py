@@ -92,7 +92,8 @@ def run_cycle(service, now: Optional[datetime] = None) -> dict:
         if settlement_due(position, now_et):
             settled.append(ach_settlement.run_settlement(
                 service, window=position["window"],
-                settlement_date=date.fromisoformat(position["valueDate"]), now=now))
+                settlement_date=date.fromisoformat(position["valueDate"]),
+                direction=position["direction"], now=now))
     return {"windows": ran, "rejectNotices": noticed, "settlements": settled}
 
 

@@ -91,6 +91,6 @@ def _exposure(amount_cents: int, used_cents: int, config: ach_config.AchConfig) 
     if used_cents + amount_cents > config.exposure_limit_cents:
         return [ach_validation.Issue(
             "EXPOSURE_LIMIT",
-            f"{used_cents + amount_cents} cents of ACH credits today would exceed the originator "
+            f"{used_cents + amount_cents} cents of ACH entries today would exceed the originator "
             f"exposure limit of {config.exposure_limit_cents} cents")]
     return []

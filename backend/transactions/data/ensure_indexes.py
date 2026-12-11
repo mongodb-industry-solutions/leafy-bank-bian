@@ -190,6 +190,15 @@ PAYMENT_EXECUTIONS_INDEXES = [
         "unique": True,
         "partialFilterExpression": {"traceNumber": {"$type": "string"}},
     },
+    # A return or NOC is processed once per original trace number and code (Dec 3, guardrails).
+    # `inboundKey` is "<originalTraceNumber>:<R-code or C-code>", set only on nacha.return and
+    # nacha.noc documents, so every other execution stays out of the key.
+    {
+        "name": "idx_payment_execution_inbound_key_unique",
+        "keys": [("inboundKey", ASCENDING)],
+        "unique": True,
+        "partialFilterExpression": {"inboundKey": {"$type": "string"}},
+    },
 ]
 
 # `settlementPositions` — one position per payment per leg (PRIMARY, COVER, RETURN). Partial on
@@ -226,6 +235,20 @@ ACH_FILES_INDEXES = [
     },
     {"name": "idx_ach_files_direction_status", "keys": [("direction", ASCENDING), ("status", ASCENDING)]},
     {"name": "idx_ach_files_window_date", "keys": [("window", ASCENDING), ("settlementDate", ASCENDING)]},
+]
+
+# `achReceiverProfiles` (ACH phase 5): the corrected receiver details a notification of change
+# leaves for future entries. One per originator and receiver as originally supplied.
+ACH_RECEIVER_PROFILES_INDEXES = [
+    {"name": "idx_ach_receiver_profile_key_unique", "keys": [("key", ASCENDING)], "unique": True},
+    {"name": "idx_ach_receiver_profile_id_unique", "keys": [("receiverProfileId", ASCENDING)],
+     "unique": True},
+]
+
+# `achAuthorizations` (ACH phase 5): the debit authorization records an outgoing ACH debit is checked
+# against at stage 2. Seeded for the demo; consent capture is out of scope.
+ACH_AUTHORIZATIONS_INDEXES = [
+    {"name": "idx_ach_authorization_id_unique", "keys": [("authorizationId", ASCENDING)], "unique": True},
 ]
 
 # `canonicalJsonStorage` — the one collection for both demos. Insert-only on our side:
@@ -481,6 +504,10 @@ def ensure_transactions_indexes(connection: MongoDBConnection, db_name: str) -> 
             connection, db_name, "settlementPositions", SETTLEMENT_POSITIONS_INDEXES
         ),
         "achFiles": _ensure(connection, db_name, "achFiles", ACH_FILES_INDEXES),
+        "achAuthorizations": _ensure(
+            connection, db_name, "achAuthorizations", ACH_AUTHORIZATIONS_INDEXES),
+        "achReceiverProfiles": _ensure(
+            connection, db_name, "achReceiverProfiles", ACH_RECEIVER_PROFILES_INDEXES),
         "canonicalJsonStorage": _ensure(
             connection, db_name, "canonicalJsonStorage", PAYMENT_MESSAGES_INDEXES
         ),

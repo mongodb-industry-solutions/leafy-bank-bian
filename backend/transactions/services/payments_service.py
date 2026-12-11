@@ -41,6 +41,9 @@ from process.exceptions import (
     ACTION_REVERSE_POSTING,
     CATEGORY_ACH_ENTRY_REJECTED,
     CATEGORY_ACH_FILE_REJECTED,
+    CATEGORY_ACH_ENTRY_RETURNED,
+    CATEGORY_ACH_RETURN_EXCEPTION,
+    PAYMENTLESS_SUBJECTS,
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_ORPHANED_SETTLEMENT,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -1363,8 +1366,13 @@ class PaymentsService:
             CATEGORY_ORPHANED_SETTLEMENT: {ACTION_ESCALATE_TO_CORRESPONDENT, ACTION_DISMISS},
             CATEGORY_DUPLICATE_SIGNAL: {ACTION_DISMISS},
             # ACH: the customer stays debited until an operator approves the reversal (A-R1).
-            CATEGORY_ACH_ENTRY_REJECTED: {ACTION_REVERSE_POSTING},
+            # An outgoing DEBIT the operator rejects moved no money, so it can only be dismissed.
+            CATEGORY_ACH_ENTRY_REJECTED: {ACTION_REVERSE_POSTING, ACTION_DISMISS},
             CATEGORY_ACH_FILE_REJECTED: {ACTION_DISMISS},
+            # ACH returns: a matched return waits for the approved reversal; one Leafy cannot
+            # apply is only dismissed (nothing was posted).
+            CATEGORY_ACH_ENTRY_RETURNED: {ACTION_REVERSE_POSTING},
+            CATEGORY_ACH_RETURN_EXCEPTION: {ACTION_DISMISS},
         }
 
         exc = self.db["exceptions"].find_one({"exceptionId": exception_id})
@@ -1390,13 +1398,21 @@ class PaymentsService:
             )
 
         # An orphan statement line has no payment (A3 D1a keys it `<msgId>#<lineNo>`).
-        is_line = (exc.get("subjectRef") or {}).get("kind") == "STATEMENT_LINE"
+        is_line = (exc.get("subjectRef") or {}).get("kind") in PAYMENTLESS_SUBJECTS
         if action == ACTION_DISMISS and category == CATEGORY_ORPHANED_SETTLEMENT:
             self._refuse_dismissing_a_claimable_line(exc)
         payment = None if is_line else self.payments.find_one({"paymentId": exc["paymentId"]})
         if payment is None and not is_line:
             raise ExceptionNotFound(
                 f"Payment {exc['paymentId']} for exception {exception_id} not found."
+            )
+
+        if (action == ACTION_REVERSE_POSTING and category == CATEGORY_ACH_ENTRY_REJECTED
+                and (payment or {}).get("rail") == "ACH"
+                and ((payment or {}).get("achDetails") or {}).get("direction") == "DEBIT"):
+            raise ExceptionActionNotLegal(
+                f"Payment {exc['paymentId']} is an ACH debit rejected before settlement: no money "
+                "moved, so there is nothing to reverse. Dismiss the exception."
             )
 
         if category == CATEGORY_RECONCILIATION_DISCREPANCY:

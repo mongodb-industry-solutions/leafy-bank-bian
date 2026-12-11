@@ -368,8 +368,13 @@ _POSTED = "POSTED"
 
 
 def _has_return(payment: dict) -> bool:
-    return ((payment.get("lifecycle") or {}).get("currentState") == _RETURNED_STATE
-            and bool((payment.get("refs") or {}).get("returnPaymentId")))
+    """A wire return is a linked RETURN payment. An ACH return is not (it is a `nacha.return`
+    execution on the original), so a RETURNED outgoing ACH entry counts without the link."""
+    if (payment.get("lifecycle") or {}).get("currentState") != _RETURNED_STATE:
+        return False
+    if payment.get("rail") == "ACH":
+        return payment.get("direction") != "INBOUND"
+    return bool((payment.get("refs") or {}).get("returnPaymentId"))
 
 
 def _compute_returned(payment: dict, connection: MongoDBConnection,
@@ -1202,8 +1207,8 @@ def reconcile_settled_payments(connection: MongoDBConnection, db_name: str,
     ))
     eligible += [
         {"paymentId": d.get("paymentId")} for d in payments.find(
-            {"lifecycle.currentState": _RETURNED_STATE, "refs.returnPaymentId": {"$ne": None}},
-            {"_id": 0, "paymentId": 1, "lifecycle": 1, "refs": 1},
+            {"lifecycle.currentState": _RETURNED_STATE},
+            {"_id": 0, "paymentId": 1, "lifecycle": 1, "refs": 1, "rail": 1, "direction": 1},
         ) if _returned_needs_check(d)
     ]
     eligible += [

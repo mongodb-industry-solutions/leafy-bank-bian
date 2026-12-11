@@ -250,3 +250,132 @@ def test_a_reconciled_window_item_is_history_and_is_not_rewritten():
     ach.reconcile_ach_windows(c, "db", now=_NOW)
     again = ach.reconcile_ach_windows(c, "db", now=_NOW)
     assert again["checked"] == 0 and len(c.collections["reconciliationItems"].docs) == 1
+
+
+# --- ENTRY, returned (phase 5.7) ------------------------------------------------
+
+from services.reconciliation_service import CLOSED_RETURNED  # noqa: E402
+
+
+def _returned_return(pid=PAY, trace=TRACE_1, cents=25000):
+    return {"paymentExecutionId": f"PE-R-{pid}", "paymentId": pid, "messageType": "nacha.return",
+            "originalTraceNumber": trace, "returnReasonCode": "R03", "amountCents": cents}
+
+
+def _settled_reversal(pid=PAY, cents=25000, status="POSTED"):
+    return {"eventId": f"LE-R-{pid}", "idempotencyKey": f"{pid}-REV", "postingStatus": status,
+            "reversalOf": "TXN-1",
+            "debitLeg": {"glAccountCode": "1121", "amount": cents},
+            "creditLeg": {"glAccountCode": "2111", "amount": cents}}
+
+
+def _returned(*, reversal=None, returned=True, entry_status="ACKNOWLEDGED"):
+    c = FakeConnection()
+    c.seed("payments", [_payment(state="RETURNED")])
+    c.seed("paymentExecutions", [_entry(status=entry_status)] + ([_returned_return()] if returned else []))
+    c.seed("canonicalJsonStorage", [_raw((TRACE_1, 25000))])
+    c.seed("settlementPositions", [_position()])
+    c.seed("ledgerEvents", [_principal(), _settlement()] + ([reversal] if reversal else []))
+    return c
+
+
+def test_a_returned_entry_waits_for_the_approved_reversal():
+    check = compute_reconciliation(PAY, _returned(), "db")
+    assert [leg.result for leg in check.legs] == [LEG_MATCH, LEG_MATCH, LEG_PENDING]
+    assert check.legs[2].reason == "AWAITING_REVERSAL_APPROVAL" and check.overall == PENDING
+
+
+def test_a_returned_and_reversed_entry_closes_as_closed_returned_not_reconciled():
+    check = compute_reconciliation(PAY, _returned(reversal=_settled_reversal()), "db")
+    assert [leg.result for leg in check.legs] == [LEG_MATCH] * 3
+    assert check.overall == CLOSED_RETURNED
+    assert "zero" in check.legs[2].detail
+
+
+def test_a_reversal_that_debited_clearing_instead_of_the_settlement_account_is_a_discrepancy():
+    check = compute_reconciliation(PAY, _returned(reversal=_reversal()), "db")   # Dr 1132, not 1121
+    assert check.legs[2].result == LEG_MISMATCH and check.overall == DISCREPANT
+    assert "1132" in check.legs[2].detail and "1121" in check.legs[2].detail
+
+
+def test_a_returned_payment_with_no_return_record_is_a_discrepancy():
+    check = compute_reconciliation(PAY, _returned(returned=False, reversal=_settled_reversal()), "db")
+    assert check.legs[0].result == LEG_MISMATCH and check.overall == DISCREPANT
+
+
+def test_a_return_for_a_different_amount_is_a_discrepancy():
+    c = _returned(reversal=_settled_reversal())
+    c.get_collection("db", "paymentExecutions").docs[1]["amountCents"] = 100
+    assert compute_reconciliation(PAY, c, "db").legs[0].result == LEG_MISMATCH
+
+
+def test_the_sweep_closes_a_returned_ach_entry_once_it_is_reversed():
+    c = _returned(reversal=_settled_reversal())
+    result = reconcile_settled_payments(c, "db", now=_NOW)
+    stored = c.get_collection("db", "payments").docs[0]
+    assert result["closedReturned"] == 1
+    assert stored["lifecycle"]["reconciliationStatus"] == "CLOSED_RETURNED"
+    assert stored["status"] == "RETURNED"                       # terminal, never RECONCILED
+    assert stored["refs"]["returnReconciliationItemId"]
+    again = reconcile_settled_payments(c, "db", now=_NOW)
+    assert again["closedReturned"] == 0                         # closed items leave the sweep
+
+
+def test_the_sweep_leaves_an_unreversed_return_pending():
+    c = _returned()
+    result = reconcile_settled_payments(c, "db", now=_NOW)
+    assert result["closedReturned"] == 0 and result["pending"] == 1
+
+
+# --- outgoing DEBITS (phase 5.11 to 5.13) ----------------------------------------
+
+def _debit_payment(state="SETTLED"):
+    return {**_payment(state=state), "achDetails": {"direction": "DEBIT"}}
+
+
+def _debit_events(*extra):
+    principal = {"eventId": "LE-D", "idempotencyKey": PAY, "postingStatus": "POSTED",
+                 "debitLeg": {"glAccountCode": "1132", "amount": 25000},
+                 "creditLeg": {"glAccountCode": "2111", "amount": 25000}}
+    settlement = {"eventId": "LE-DS", "idempotencyKey": f"{PAY}-SETTLEMENT", "postingStatus": "POSTED",
+                  "debitLeg": {"glAccountCode": "1121", "amount": 25000},
+                  "creditLeg": {"glAccountCode": "1132", "amount": 25000}}
+    return [principal, settlement, *extra]
+
+
+def _debit_conn(state="SETTLED", extra=(), executions=None):
+    c = FakeConnection()
+    c.seed("payments", [_debit_payment(state)])
+    c.seed("paymentExecutions", executions or [_entry()])
+    c.seed("canonicalJsonStorage", [_raw((TRACE_1, 25000))])
+    c.seed("settlementPositions", [{**_position(), "direction": "DEBIT"}])
+    c.seed("ledgerEvents", _debit_events(*extra))
+    return c
+
+
+def test_a_settled_debit_reconciles_with_clearing_netting_to_zero():
+    check = compute_reconciliation(PAY, _debit_conn(), "db")
+    assert [leg.result for leg in check.legs] == [LEG_MATCH] * 3 and check.overall == RECONCILED
+    assert "1132" in check.legs[2].detail
+
+
+def test_a_returned_debit_closes_after_the_clawback_reversal():
+    reversal = {"eventId": "LE-DR", "idempotencyKey": f"{PAY}-REV", "postingStatus": "POSTED",
+                "reversalOf": "TXN-1",
+                "debitLeg": {"glAccountCode": "2111", "amount": 25000},
+                "creditLeg": {"glAccountCode": "1121", "amount": 25000}}
+    ret = _returned_return()
+    pending = compute_reconciliation(PAY, _debit_conn("RETURNED", (), [_entry(), ret]), "db")
+    assert pending.legs[2].reason == "AWAITING_REVERSAL_APPROVAL" and pending.overall == PENDING
+    closed = compute_reconciliation(PAY, _debit_conn("RETURNED", (reversal,), [_entry(), ret]), "db")
+    assert [leg.result for leg in closed.legs] == [LEG_MATCH] * 3 and closed.overall == CLOSED_RETURNED
+
+
+def test_a_rejected_debit_moved_no_money_and_closes_as_closed_rejected():
+    c = FakeConnection()
+    c.seed("payments", [_debit_payment("REJECTED")])
+    c.seed("paymentExecutions", [_entry(status="REJECTED", code="NOROUTE")])
+    c.seed("settlementPositions", [{**_position(), "direction": "DEBIT"}])
+    c.seed("ledgerEvents", [])
+    check = compute_reconciliation(PAY, c, "db")
+    assert check.legs[2].result == LEG_NOT_APPLICABLE and check.overall == CLOSED_REJECTED

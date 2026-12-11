@@ -98,7 +98,7 @@ def test_an_unmapped_trace_contributes_no_payment_id():
                          settlement_date=date(2026, 12, 11), payment_ids_by_trace={},
                          raw_file_ref=None, now=NOW)
     assert all(b["paymentIds"] == [] for b in doc["batches"])
-    assert doc["status"] == files.ACKNOWLEDGED
+    assert doc["status"] == files.RECEIVED                   # an inbound file starts RECEIVED
 
 
 def test_the_file_hash_is_stable_and_follows_the_text():

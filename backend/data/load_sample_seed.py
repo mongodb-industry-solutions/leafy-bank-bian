@@ -60,6 +60,7 @@ TARGETS = {
     "accounts": "accountId",
     "transactions": "txnId",
     "glAccounts": "accountCode",
+    "achAuthorizations": "authorizationId",
 }
 
 

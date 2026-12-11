@@ -17,11 +17,17 @@ Input is the shape `nacha_parser.parse` returns, minus what the writer owns:
                                amountCents, individualIdNumber, individualName, traceNumber,
                                [discretionaryData, addenda: [{paymentRelatedInformation}]]}]}]}
 
+A return or NOC entry (transaction code 21, 26, 31, 36) carries exactly one addenda record of type
+99 `{addendaTypeCode: "99", returnReasonCode, originalTraceNumber, originalReceivingDfiId,
+[dateOfDeath, addendaInformation]}` or type 98 `{addendaTypeCode: "98", changeCode,
+originalTraceNumber, originalReceivingDfiId, correctedData}`. The addenda's own trace number is
+the entry's, so it is not supplied.
+
 Trace numbers are supplied, never invented here: the sequence counter needs persistence.
 
 Refuses (NachaFormatError): an SEC code outside PPD and CCD, an entry whose own
-`standardEntryClass` differs from its batch, a prenote or zero-dollar code, an amount that is not
-positive or does not fit 10 digits, more than one addenda record, a trace number that does not
+`standardEntryClass` differs from its batch, a prenote code, an amount that is not
+positive (zero on a notification of change) or does not fit 10 digits, more than one addenda record, a trace number that does not
 start with the batch's ODFI id, a non-ASCII field, an empty batch or file.
 
 Returns `{"text", "parsed", "truncations"}`; `parsed` is the parser's own reading of `text`, and
@@ -43,8 +49,8 @@ def write(file: dict) -> dict:
     records: list[str] = []
     truncations: list[dict] = []
 
-    def emit(record_type: str, values: dict, where: str) -> None:
-        text, cut = encode(rec.LAYOUTS[record_type], {"recordType": record_type, **values})
+    def emit(record_type: str, values: dict, where: str, layout=None) -> None:
+        text, cut = encode(layout or rec.LAYOUTS[record_type], {"recordType": record_type, **values})
         records.append(text)
         truncations.extend({"record": where, "field": name} for name in cut)
 
@@ -91,12 +97,7 @@ def _write_batch(batch: dict, emit) -> None:
             "discretionaryData": "", **entry, "addendaRecordIndicator": "1" if addenda else "0",
         }, f"{label} entry {entry['traceNumber']}")
         for sequence, item in enumerate(addenda, start=1):
-            emit(rec.ADDENDA, {
-                "addendaTypeCode": rec.ADDENDA_TYPE_PAYMENT_RELATED,
-                "paymentRelatedInformation": item["paymentRelatedInformation"],
-                "addendaSequenceNumber": sequence,
-                "entryDetailSequenceNumber": int(entry["traceNumber"][-7:]),
-            }, f"{label} addenda {entry['traceNumber']}")
+            _emit_addenda(emit, entry, item, sequence, label)
     emit(rec.BATCH_CONTROL, {
         "serviceClassCode": service_class,
         "companyIdentification": header["companyIdentification"],
@@ -104,6 +105,28 @@ def _write_batch(batch: dict, emit) -> None:
         "odfiIdentification": header["odfiIdentification"],
         "batchNumber": header["batchNumber"], **computed,
     }, f"{label} control")
+
+
+def _emit_addenda(emit, entry: dict, item: dict, sequence: int, label: str) -> None:
+    kind = _addenda_type(item)
+    where = f"{label} addenda {entry['traceNumber']}"
+    if kind == rec.ADDENDA_TYPE_PAYMENT_RELATED:
+        emit(rec.ADDENDA, {
+            "addendaTypeCode": kind,
+            "paymentRelatedInformation": item["paymentRelatedInformation"],
+            "addendaSequenceNumber": sequence,
+            "entryDetailSequenceNumber": int(entry["traceNumber"][-7:]),
+        }, where)
+    else:
+        emit(rec.ADDENDA, {**item, "addendaTypeCode": kind, "traceNumber": entry["traceNumber"]},
+             where, layout=rec.ADDENDA_LAYOUTS[kind])
+
+
+def _addenda_type(item: dict) -> str:
+    kind = item.get("addendaTypeCode") or rec.ADDENDA_TYPE_PAYMENT_RELATED
+    if kind not in rec.ADDENDA_LAYOUTS:
+        raise NachaFormatError(f"addenda type {kind!r} is not supported")
+    return kind
 
 
 def _check_entry(entry: dict, header: dict, label: str) -> None:
@@ -114,13 +137,25 @@ def _check_entry(entry: dict, header: dict, label: str) -> None:
     if own_sec is not None and own_sec != header["standardEntryClass"]:
         raise NachaFormatError(f"{label}: entry SEC {own_sec!r} differs from the batch's "
                                f"{header['standardEntryClass']!r}")
+    addenda = entry.get("addenda") or []
     amount = entry["amountCents"]
-    if not isinstance(amount, int) or isinstance(amount, bool) or amount <= 0:
-        raise NachaFormatError(f"{label}: amount must be a positive integer of cents, "
-                               f"got {amount!r}")
-    if len(entry.get("addenda") or []) > rec.MAX_ADDENDA_PER_ENTRY:
+    is_noc = any(_addenda_type(item) == rec.ADDENDA_TYPE_NOC for item in addenda)
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount < 0 or (
+            amount == 0) != is_noc:
+        raise NachaFormatError(
+            f"{label}: amount must be "
+            f"{'0 on a notification of change' if is_noc else 'a positive integer of cents'}, "
+            f"got {amount!r}")
+    if len(addenda) > rec.MAX_ADDENDA_PER_ENTRY:
         raise NachaFormatError(f"{label}: {header['standardEntryClass']} allows one addenda "
                                f"record per entry")
+    kinds = {_addenda_type(item) for item in addenda}
+    if code in rec.RETURN_CODES:
+        if len(addenda) != 1 or not kinds <= rec.RETURN_ADDENDA_TYPES:
+            raise NachaFormatError(f"{label}: return entry {entry['traceNumber']} needs exactly "
+                                   f"one type 98 or 99 addenda record")
+    elif kinds & rec.RETURN_ADDENDA_TYPES:
+        raise NachaFormatError(f"{label}: addenda type 98 or 99 needs a return transaction code")
     if not str(entry["traceNumber"]).startswith(header["odfiIdentification"]):
         raise NachaFormatError(f"{label}: trace number {entry['traceNumber']!r} does not start "
                                f"with the ODFI id {header['odfiIdentification']!r}")

@@ -198,3 +198,121 @@ def test_a_non_ach_payment_has_no_ach_block():
     from tests.test_workflow_read_service import FakeConnection, FakePayments, _payment
     conn = FakeConnection(FakePayments([_payment("PAY-W1", rail="WIRE")]))
     assert read.get_payment(conn, "db", "PAY-W1")["ach"] is None
+
+
+# --- phase 5.9: returns and NOC routes, the payment view ----------------------------------
+
+def _settled_one(api, db):
+    from contexts.payment_settlement import ach_settlement
+    payment = _send(api, amount=1400.0, ach=_ach(receiver={"accountNumber": "5550001"}))
+    status, _ = call("POST", "/PaymentRail/Ach/Window/Run", {
+        "window": "SAME_DAY_1", "settlementDate": "2026-12-10", "asOf": "2026-12-10T14:30:00+00:00"})
+    assert status == 200
+    ach_settlement.run_settlement(api, window="SAME_DAY_1", settlement_date=SETTLES)
+    return payment
+
+
+def test_the_returns_route_returns_a_settled_entry_and_a_rerun_of_the_same_file_does_nothing(api, db):
+    payment = _settled_one(api, db)
+    body = {"items": [{"paymentId": payment["paymentId"], "code": "R03"}],
+            "asOf": "2026-12-11T11:00:00+00:00"}
+    status, first = call("POST", "/PaymentRail/Ach/Returns/Run", body)
+    assert status == 200 and first["status"] == "PROCESSED" and first["duplicate"] is False
+    assert first["returns"]["applied"] == [payment["paymentId"]]
+    assert db["payments"].find_one({"paymentId": payment["paymentId"]})["status"] == "RETURNED"
+
+    status, second = call("POST", "/PaymentRail/Ach/Returns/Run", body)
+    assert status == 200 and second["duplicate"] is True and second["returns"] is None
+
+
+def test_an_orphan_return_by_trace_number_opens_an_exception_and_touches_no_payment(api, db):
+    payment = _settled_one(api, db)
+    status, body = call("POST", "/PaymentRail/Ach/Returns/Run", {
+        "items": [{"traceNumber": "999999990000042", "code": "R03", "amountCents": 140000}],
+        "asOf": "2026-12-11T11:00:00+00:00"})
+    assert status == 200 and body["returns"]["held"][0]["cause"] == "ORPHAN"
+    assert db["payments"].find_one({"paymentId": payment["paymentId"]})["status"] == "SETTLED"
+
+
+@pytest.mark.parametrize("item, message", [
+    ({"paymentId": "PAY-x", "traceNumber": "123456789012345", "code": "R03"}, "exactly one"),
+    ({"code": "R03"}, "exactly one"),
+    ({"paymentId": "PAY-x", "code": "AC04"}, "String should match"),
+])
+def test_a_malformed_return_item_is_a_422(api, item, message):
+    status, body = call("POST", "/PaymentRail/Ach/Returns/Run", {"items": [item]})
+    assert status == 422 and message in str(body)
+
+
+def test_naming_a_payment_with_no_originated_entry_is_a_422(api, db):
+    payment = _send(api, amount=100.0, ach=_ach(receiver={"accountNumber": "5550001"}))  # still queued
+    status, body = call("POST", "/PaymentRail/Ach/Returns/Run", {
+        "items": [{"paymentId": payment["paymentId"], "code": "R03"}]})
+    assert status == 422 and "no originated ACH entry" in str(body)
+
+
+def test_an_orphan_item_without_an_amount_is_a_422(api):
+    status, body = call("POST", "/PaymentRail/Ach/Returns/Run", {
+        "items": [{"traceNumber": "999999990000042", "code": "R03"}]})
+    assert status == 422 and "amountCents" in str(body)
+
+
+def test_the_noc_route_updates_the_stored_receiver_and_a_malformed_correction_is_a_422(api, db):
+    payment = _settled_one(api, db)
+    status, body = call("POST", "/PaymentRail/Ach/Noc/Run", {
+        "items": [{"paymentId": payment["paymentId"], "code": "C01", "corrected": {}}]})
+    assert status == 422
+    status, body = call("POST", "/PaymentRail/Ach/Noc/Run", {
+        "items": [{"paymentId": payment["paymentId"], "code": "C01",
+                   "corrected": {"accountNumber": "5559999"}}],
+        "asOf": "2026-12-11T11:00:00+00:00"})
+    assert status == 200 and body["nocs"]["applied"] == [payment["paymentId"]]
+    assert db["achReceiverProfiles"].docs[0]["corrected"]["accountNumber"] == "5559999"
+
+
+def test_the_inbound_file_is_listed_with_its_raw_text_and_parsed_json(api, db):
+    payment = _settled_one(api, db)
+    _, body = call("POST", "/PaymentRail/Ach/Returns/Run", {
+        "items": [{"paymentId": payment["paymentId"], "code": "R03"}],
+        "asOf": "2026-12-11T11:00:00+00:00"})
+    status, file_doc = call("GET", f"/PaymentRail/Ach/Files/{body['achFileId']}")
+    assert status == 200 and file_doc["direction"] == "INBOUND" and file_doc["status"] == "PROCESSED"
+    assert file_doc["contents"]["returns"] == 1 and file_doc["rawText"] and file_doc["parsed"]["batches"]
+
+
+def test_the_payment_view_lists_returns_and_nocs_outside_executions():
+    from tests.test_workflow_read_service import FakeConnection, FakePayments, _payment
+    payment = {**_payment("PAY-A1", rail="ACH", status="RETURNED"),
+               "achDetails": {"window": "SAME_DAY_1", "receiverCorrection": {"changeCode": "C01"}}}
+    docs = [{"paymentId": "PAY-A1", "messageType": "nacha.entry", "status": "ACKNOWLEDGED", "attempt": 1},
+            {"paymentId": "PAY-A1", "messageType": "nacha.return", "returnReasonCode": "R03", "attempt": 2},
+            {"paymentId": "PAY-A1", "messageType": "nacha.noc", "changeCode": "C01", "attempt": 3}]  # fake sorts on attempt
+    view = read.get_payment(FakeConnection(FakePayments([payment]), executions=docs), "db", "PAY-A1")
+    assert [r["returnReasonCode"] for r in view["ach"]["returns"]] == ["R03"]
+    assert [n["changeCode"] for n in view["ach"]["nocs"]] == ["C01"]
+    assert view["ach"]["receiverCorrection"] == {"changeCode": "C01"}
+    assert view["executions"] == []
+
+
+# --- phase 5.10: the debit contract ------------------------------------------------------
+
+def _debit_request(**ach_over):
+    return {
+        "customerId": "CUST-x", "debtor": {"accountId": "ACC-x"},
+        "creditor": {}, "instructedAmount": 100.0, "instructedCurrency": "USD",
+        "type": "CREDIT_TRANSFER", "rail": "ACH",
+        "achDetails": {"direction": "DEBIT", "companyId": "1123456789", "companyName": "ACME",
+                       "entryDescription": "BILL",
+                       "receiver": {"routingNumber": "111222337", "accountNumber": "5550101",
+                                    "accountType": "CHECKING", "receiverType": "CONSUMER",
+                                    "name": "JANE DOE"}, **ach_over}}
+
+
+def test_a_debit_request_must_carry_an_authorization_reference():
+    from pydantic import ValidationError
+    from api_models import PaymentOrderInitiateRequest
+    with pytest.raises(ValidationError, match="authorizationRef"):
+        PaymentOrderInitiateRequest(**_debit_request())
+    model = PaymentOrderInitiateRequest(**_debit_request(authorizationRef="AUTH-1"))
+    assert model.achDetails.direction == "DEBIT"
+    assert model.creditor.accountNo == "5550101"                    # the receiver is the other party

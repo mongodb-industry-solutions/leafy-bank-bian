@@ -12,8 +12,11 @@ from datetime import timezone
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from api_models import AchRejectNoticesRequest, AchSettlementRunRequest, AchWindowRunRequest
-from contexts.payment_rail.application import ach_origination, ach_rejects
+from api_models import (
+    AchNocRunRequest, AchRejectNoticesRequest, AchReturnsRunRequest, AchSettlementRunRequest,
+    AchWindowRunRequest,
+)
+from contexts.payment_rail.application import ach_inbound_processing, ach_origination, ach_rejects
 from contexts.payment_rail.domain import ach_file_documents as files
 from contexts.payment_settlement import ach_settlement
 from routers._util import to_json_response
@@ -55,11 +58,39 @@ def run_settlement(request: Request, body: AchSettlementRunRequest) -> JSONRespo
     try:
         summary = ach_settlement.run_settlement(
             _service(request), window=body.window, settlement_date=body.settlementDate,
-            outcome=body.outcome, short_by_cents=body.shortByCents)
+            direction=body.direction, outcome=body.outcome, short_by_cents=body.shortByCents)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    return to_json_response(summary)
+
+
+def _utc(value):
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+@router.post("/Returns/Run")
+def run_returns(request: Request, body: AchReturnsRunRequest) -> JSONResponse:
+    """The operator returns entries: builds the NACHA return file, stores it once, applies it."""
+    try:
+        summary = ach_inbound_processing.simulate_returns(
+            _service(request), [i.model_dump() for i in body.items], as_of=_utc(body.asOf))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return to_json_response(summary)
+
+
+@router.post("/Noc/Run")
+def run_noc(request: Request, body: AchNocRunRequest) -> JSONResponse:
+    """The operator notifies changes: builds the NOC file, stores it once, applies it."""
+    try:
+        summary = ach_inbound_processing.simulate_nocs(
+            _service(request), [i.model_dump() for i in body.items], as_of=_utc(body.asOf))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     return to_json_response(summary)
 
 
