@@ -214,6 +214,7 @@ def reject_and_reverse(
 
 def return_of_funds(
     collections: Any, payment: dict, exception: dict, *, note: Optional[str] = None,
+    action: str = "RETURN_FUNDS",
 ) -> dict:
     """Reverse a FAILED/RETURNED external wire: restore the debtor, clear `1131`, and write
     a compensating `transactions` doc (``reversalOf`` set) for the ledger to pick up via CDC.
@@ -256,7 +257,7 @@ def return_of_funds(
             {"$set": {
                 "status": STATUS_RESOLVED,
                 "resolution": {
-                    "action": "RETURN_FUNDS",
+                    "action": action,
                     "by": "payments-operations",
                     "at": now,
                     "note": note,

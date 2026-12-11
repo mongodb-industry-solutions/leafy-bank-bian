@@ -59,7 +59,7 @@ def run(ctx: PaymentContext) -> None:
         )
     _check_currency(ctx.instructed_currency)
     _check_requested_execution_date(ctx.requested_execution_date)
-    if ctx.payment_rail == "ACH" and (ctx.ach_details or {}).get("direction", "CREDIT") != "CREDIT":
+    if ctx.payment_rail == "ACH" and ((ctx.ach_details or {}).get("direction") or "CREDIT") != "CREDIT":
         raise ValueError("Outgoing ACH debits are not supported yet; only direction CREDIT.")
 
     # Idempotent replay. This pre-check is a courtesy, not the guarantee — the unique

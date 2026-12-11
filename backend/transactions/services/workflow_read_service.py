@@ -246,9 +246,11 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
     )
     payment["executions"] = [
         _with_xml(e) for e in all_executions
-        if e.get("messageType") not in (execution_documents.PACS002, execution_documents.PACS004)
+        if e.get("messageType") not in (execution_documents.PACS002, execution_documents.PACS004,
+                                        execution_documents.ACH_ENTRY)
         and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
+    payment["ach"] = _ach_view(connection, db_name, payment, all_executions)
     # Wire returns: the pacs.004 of a RETURN payment, in its own list for the same reason.
     payment["returnMessages"] = [
         _with_xml(e) for e in all_executions
@@ -308,6 +310,25 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
         .sort("createdAt", 1)
     )
     return payment
+
+
+def _ach_view(connection: MongoDBConnection, db_name: str, payment: dict,
+              all_executions: list) -> Optional[dict]:
+    """An ACH payment's own entry, the file it went out in, and the net window position it is
+    part of. None for any other rail. The position has no `paymentId` (it covers a window), so
+    it is found by membership."""
+    if payment.get("rail") != "ACH":
+        return None
+    entry = next((e for e in all_executions
+                  if e.get("messageType") == execution_documents.ACH_ENTRY), None)
+    file_doc = None
+    if entry and entry.get("achFileId"):
+        file_doc = connection.get_collection(db_name, "achFiles").find_one(
+            {"achFileId": entry["achFileId"]}, {"_id": 0})
+    position = connection.get_collection(db_name, "settlementPositions").find_one(
+        {"rail": "ACH", "paymentIds": payment["paymentId"]}, {"_id": 0})
+    return {"entry": entry, "file": file_doc, "position": position,
+            "window": (payment.get("achDetails") or {}).get("window")}
 
 
 def get_tracking(connection: MongoDBConnection, db_name: str, uetr: str) -> Optional[dict]:

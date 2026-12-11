@@ -21,6 +21,11 @@ def find(db, payment_id: str) -> Optional[dict]:
         {"paymentId": payment_id, "messageType": ex.ACH_ENTRY})
 
 
+def find_by_trace(db, trace_number: str, ach_file_id: str) -> Optional[dict]:
+    return db[ex.PAYMENT_EXECUTIONS].find_one(
+        {"messageType": ex.ACH_ENTRY, "traceNumber": trace_number, "achFileId": ach_file_id})
+
+
 def advance(db, payment_id: str, from_status: str, to_status: str, *, now: datetime,
             session=None, **fields) -> bool:
     """Move the entry from `from_status` to `to_status`. True if this call did it.

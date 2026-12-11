@@ -1986,6 +1986,9 @@ const EXCEPTION_ACTIONS = {
   RECONCILIATION_MISSING: ["RECHECK", "LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT"],
   ORPHANED_SETTLEMENT: ["LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT", "DISMISS"],
   DUPLICATE_SIGNAL: ["DISMISS"],
+  // ACH: the customer stays debited until an operator approves the reversal (A-R1).
+  ACH_ENTRY_REJECTED: ["REVERSE_POSTING"],
+  ACH_FILE_REJECTED: ["DISMISS"],
   // Inbound only (FR-9.IN2). Structurally different from every action above: REPAIR
   // resumes the payment at stage 3 after an operator confirms the beneficiary, RETURN
   // sends a pacs.004 back to the sender. They post to a different route (`/uta`) because
@@ -1995,6 +1998,7 @@ const EXCEPTION_ACTIONS = {
 const ACTION_LABELS = {
   RETRY_SETTLEMENT: "Retry settlement",
   RETURN_FUNDS: "Return funds",
+  REVERSE_POSTING: "Approve reversal",
   ACCEPT_DISCREPANCY: "Accept discrepancy",
   DISMISS: "Dismiss",
   REPAIR: "Repair — confirm match",

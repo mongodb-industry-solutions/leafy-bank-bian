@@ -55,6 +55,13 @@ def test_a_credit_reaches_stage_five_queued_and_stays_approved(service, db, monk
     assert debtor["balance"]["available"] == debtor["balance"]["current"] - 250.0   # held, not debited
 
 
+def test_a_credit_with_no_direction_given_is_a_credit(service, db, monkeypatch):
+    """The API model dumps an absent `direction` as None, not as a missing key."""
+    _clock(monkeypatch, 9, 0)
+    payment = _send(service, ach=_ach(direction=None))
+    assert payment["status"] == "APPROVED"
+
+
 def test_every_stage_records_its_ach_checks(service, db, monkeypatch):
     _clock(monkeypatch, 9, 0)
     got = _checks(db, _send(service))

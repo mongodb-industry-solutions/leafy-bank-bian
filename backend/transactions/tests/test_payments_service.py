@@ -126,7 +126,9 @@ class FakeCollection:
                 if "$or" in v and not any(self._matches(doc, sub) for sub in v["$or"]):
                     return False
             elif actual != v:
-                return False
+                # MongoDB: equality against an array field tests membership.
+                if not (isinstance(actual, list) and not isinstance(v, (list, dict)) and v in actual):
+                    return False
         return True
 
     @staticmethod

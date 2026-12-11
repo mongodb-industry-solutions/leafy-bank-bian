@@ -38,6 +38,9 @@ from process.exceptions import (
     ACTION_RECHECK,
     ACTION_RETRY_SETTLEMENT,
     ACTION_RETURN_FUNDS,
+    ACTION_REVERSE_POSTING,
+    CATEGORY_ACH_ENTRY_REJECTED,
+    CATEGORY_ACH_FILE_REJECTED,
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_ORPHANED_SETTLEMENT,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -1359,6 +1362,9 @@ class PaymentsService:
             CATEGORY_RECONCILIATION_MISSING: {ACTION_ESCALATE_TO_CORRESPONDENT},
             CATEGORY_ORPHANED_SETTLEMENT: {ACTION_ESCALATE_TO_CORRESPONDENT, ACTION_DISMISS},
             CATEGORY_DUPLICATE_SIGNAL: {ACTION_DISMISS},
+            # ACH: the customer stays debited until an operator approves the reversal (A-R1).
+            CATEGORY_ACH_ENTRY_REJECTED: {ACTION_REVERSE_POSTING},
+            CATEGORY_ACH_FILE_REJECTED: {ACTION_DISMISS},
         }
 
         exc = self.db["exceptions"].find_one({"exceptionId": exception_id})
@@ -1471,12 +1477,12 @@ class PaymentsService:
                     exc["paymentId"], exception_id, exc_info=True,
                 )
                 raise
-        elif action == ACTION_RETURN_FUNDS:
+        elif action in (ACTION_RETURN_FUNDS, ACTION_REVERSE_POSTING):
             # return_of_funds flips the exception OPEN→RESOLVED *inside* its ACID txn
             # (conditional on OPEN) — the money move and the status claim are one atomic
             # operation, so a concurrent resolver or a double-click can never double-compensate
             # (B2). Do NOT run the generic flip here; return_of_funds owns it.
-            return_of_funds(self._collections(), payment, exc, note=note)
+            return_of_funds(self._collections(), payment, exc, note=note, action=action)
         elif action == ACTION_ACCEPT_DISCREPANCY:
             # ACCEPT_DISCREPANCY moves no money — the resolution log is the only exception write.
             self._mark_exception_resolved(exc, action, note, now)

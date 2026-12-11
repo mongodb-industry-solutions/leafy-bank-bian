@@ -79,6 +79,11 @@ def run_one_cycle(connection: MongoDBConnection, db_name: str, coa: ChartOfAccou
             )
     except Exception:
         logger.exception("post-batch reconciliation pass failed — journals remain posted")
+    try:
+        from services.ach_reconciliation import reconcile_ach_windows
+        reconcile_ach_windows(connection, db_name)
+    except Exception:
+        logger.exception("ACH window reconciliation failed — retried next cycle")
     return {"skipped": False, "written": written, "reason": None}
 
 

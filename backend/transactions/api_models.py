@@ -234,6 +234,44 @@ class WireReturnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+AchWindowId = Literal["SAME_DAY_1", "SAME_DAY_2", "SAME_DAY_3", "NEXT_DAY"]
+
+
+class AchWindowRunRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Window/Run` — build, transmit and originate one window now.
+
+    `asOf` is the demo's fast-forward: the business time the run is stamped with (file creation
+    date and time, timestamps). `fileReject` makes the simulated operator reject the whole file.
+    """
+
+    window: AchWindowId
+    settlementDate: date
+    asOf: Optional[datetime] = None
+    fileReject: Optional[str] = Field(default=None, min_length=1)
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchRejectNoticesRequest(BaseModel):
+    """`POST /PaymentRail/Ach/RejectNotices/Run` — deliver the operator's entry reject notices."""
+
+    achFileId: str = Field(min_length=1)
+    model_config = ConfigDict(extra="forbid")
+
+
+class AchSettlementRunRequest(BaseModel):
+    """`POST /PaymentRail/Ach/Settlement/Run` — the operator's settlement advice for a window.
+
+    `outcome` is the lever: MATCHED, UNMATCHED (short by `shortByCents`), DELAYED (no advice yet)
+    or EXCEPTION (settles nothing).
+    """
+
+    window: AchWindowId
+    settlementDate: date
+    outcome: Literal["MATCHED", "DELAYED", "UNMATCHED", "EXCEPTION"] = "MATCHED"
+    shortByCents: int = Field(default=0, ge=0)
+    model_config = ConfigDict(extra="forbid")
+
+
 class SimulatedRejectionBody(BaseModel):
     """Wire rejects plan D3: where an outgoing wire is refused, and with which ISO code.
 
@@ -511,6 +549,8 @@ ResolveActionLiteral = Literal[
     # Plan A4. RECHECK / LINK_STATEMENT_ENTRY are accepted here only so the service can
     # answer with the ledger route that runs them (D1a), rather than a bare enum error.
     "POST_ADJUSTMENT", "ESCALATE_TO_CORRESPONDENT", "RECHECK", "LINK_STATEMENT_ENTRY",
+    # ACH: an operator approves reversing the customer posting of a rejected entry (A-R1).
+    "REVERSE_POSTING",
 ]
 
 

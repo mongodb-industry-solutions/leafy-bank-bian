@@ -498,6 +498,10 @@ def compute_reconciliation(
     if payment is None:
         return None
 
+    from services import ach_reconciliation
+    if ach_reconciliation.is_ach(payment):
+        return ach_reconciliation.compute_entry(payment, connection, db_name)
+
     if (payment.get("lifecycle") or {}).get("currentState") == _REJECTED_STATE:
         return _compute_rejected(payment, connection, db_name)
     if _has_return(payment):

@@ -53,6 +53,9 @@ def _matches(doc: dict, query: dict) -> bool:
                 return False
             if "$exists" in want and not want["$exists"]:
                 return False
+        elif isinstance(have, list) and not isinstance(want, (dict, list)):
+            if want not in have:      # MongoDB: an equality match on an array field tests membership
+                return False
         elif have != want:
             return False
     return True

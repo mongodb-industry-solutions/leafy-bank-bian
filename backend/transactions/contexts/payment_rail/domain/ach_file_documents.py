@@ -125,3 +125,28 @@ def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: dateti
         "sourceSystem": SOURCE_SYSTEM,
         "createdAt": now,
     }
+
+
+ACH_REJECT_NOTICE_PURPOSE = "ACH_REJECT_NOTICE"
+
+
+def reject_notice_message(*, ach_file_id: str, payment_id: str, trace_number: str,
+                          reason_code: str, reason_text: str, now: datetime,
+                          oid: Optional[ObjectId] = None) -> dict:
+    """The operator's entry reject notice as an INBOUND `canonicalJsonStorage` message. The code
+    is a simulated operator code, not a NACHA R-code. Insert-only."""
+    oid = oid or ObjectId()
+    return {
+        "_id": oid,
+        "paymentMessageId": derive_ref("PM", oid),
+        "achFileId": ach_file_id,
+        "paymentId": payment_id,
+        "direction": INBOUND,
+        "purpose": ACH_REJECT_NOTICE_PURPOSE,
+        "messageStandard": MESSAGE_STANDARD,
+        "notice": {"traceNumber": trace_number, "reasonCode": reason_code,
+                   "reasonText": reason_text},
+        "simulated": True,
+        "sourceSystem": SOURCE_SYSTEM,
+        "createdAt": now,
+    }

@@ -65,6 +65,25 @@ def test_the_built_file_writes_parses_and_ties_out():
     assert all(len(line) == 94 for line in written["text"].splitlines())
 
 
+def test_excluded_entries_leave_the_file_but_the_others_keep_their_numbers():
+    entries = _entries(_payment(1), _payment(2), _payment(3, sec="CCD"))
+    full = b.build_file(entries, now_et=NOW_ET, first_sequence=100)
+    partial = b.build_file(entries, now_et=NOW_ET, first_sequence=100, exclude=frozenset({"PAY-1"}))
+    assert "PAY-1" not in partial["placement"]
+    assert "PAY-1" not in partial["byTrace"].values()
+    for payment_id in ("PAY-2", "PAY-3"):
+        assert partial["placement"][payment_id] == full["placement"][payment_id]
+    written = [e["traceNumber"] for batch in partial["file"]["batches"] for e in batch["entries"]]
+    assert sorted(written) == sorted(partial["byTrace"])
+    assert write(partial["file"])["parsed"]["controlDiscrepancies"] == []
+
+
+def test_a_batch_whose_entries_are_all_excluded_is_dropped():
+    entries = _entries(_payment(1), _payment(2, sec="CCD"))
+    built = b.build_file(entries, now_et=NOW_ET, first_sequence=1, exclude=frozenset({"PAY-2"}))
+    assert [x["header"]["standardEntryClass"] for x in built["file"]["batches"]] == ["PPD"]
+
+
 def test_the_same_queue_gives_the_same_bytes_whatever_its_order():
     ps = [_payment(n, sec="CCD" if n == 3 else "PPD") for n in (1, 2, 3, 4)]
     first = write(b.build_file(_entries(*ps), now_et=NOW_ET, first_sequence=7)["file"])["text"]

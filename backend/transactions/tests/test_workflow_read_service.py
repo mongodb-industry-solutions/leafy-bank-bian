@@ -167,6 +167,9 @@ class FakeArtifacts:
                     return False
                 if "$lte" in v and (actual is None or actual > v["$lte"]):
                     return False
+            elif isinstance(actual, list) and not isinstance(v, (list, dict)):
+                if v not in actual:
+                    return False
             elif actual != v:
                 return False
         return True
@@ -198,12 +201,13 @@ def _split_history(coll):
 
 class FakeConnection:
     def __init__(self, coll, executions=None, messages=None, notifications=None,
-                 routing_snapshot=None, exceptions=None):
+                 routing_snapshot=None, exceptions=None, positions=None, ach_files=None):
         self.coll = coll
         self.artifacts = {
             "paymentExecutions": FakeArtifacts(executions),
             "canonicalJsonStorage": FakeArtifacts(messages),
-            "settlementPositions": FakeArtifacts(None),  # stage 7 — empty by default
+            "settlementPositions": FakeArtifacts(positions),  # stage 7 — empty by default
+            "achFiles": FakeArtifacts(ach_files),
             "notifications": FakeArtifacts(notifications),
             "routingSnapshots": FakeArtifacts(  # stage 4 — one doc, or none pre-stage-4
                 [routing_snapshot] if routing_snapshot else None),

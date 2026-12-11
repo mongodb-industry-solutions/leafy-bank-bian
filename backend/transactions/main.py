@@ -40,11 +40,13 @@ from database.connection import MongoDBConnection
 from contexts.payment_order_initiation.domain import lifecycle, reject_reasons
 from contexts.payment_rail.domain import pacs008, pacs009
 from encoder.json_encoder import MyJSONEncoder
+from routers.ach import router as ach_router
 from routers.workflow import router as workflow_router
 from services.payments_service import InboundSimulationRejected, PaymentNotFound, PaymentsService
 from services.transactions_service import TransactionsService
 from shared import registry
 from workers import (
+    ach_window_worker,
     cutoff_release_worker,
     inbound_sim_worker,
     settlement_completion_worker,
@@ -186,7 +188,21 @@ if cutoff_release_worker.enabled():
     logger.info("started background worker: cutoff_release_worker (release after %ds)",
                 _release_after)
 
+# The ACH window worker: opt-in (ACH_WINDOW_WORKER_ENABLED=1). The demo drives windows and
+# settlement through /PaymentRail/Ach/* with a fast-forwardable `asOf`; a worker on real Eastern
+# time would send entries at real cutoffs and fight that.
+if ach_window_worker.enabled():
+    _ach_interval = int(os.getenv("ACH_WINDOW_WORKER_INTERVAL_SECONDS",
+                                  str(ach_window_worker.DEFAULT_INTERVAL_SECONDS)))
+    threading.Thread(
+        target=_restart_loop,
+        args=("ach_window_worker", ach_window_worker.run, payments_service, _ach_interval),
+        daemon=True, name="ach_window_worker",
+    ).start()
+    logger.info("started background worker: ach_window_worker (interval=%ds)", _ach_interval)
+
 app.include_router(workflow_router)
+app.include_router(ach_router)
 
 
 def _bian_response(envelope: dict) -> Response:

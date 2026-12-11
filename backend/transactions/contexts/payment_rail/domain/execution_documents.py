@@ -107,6 +107,7 @@ _ACH_TRANSITIONS = {
     QUEUED: {BATCHED, FAILED},
     BATCHED: {TRANSMITTED, FAILED},
     TRANSMITTED: {ACKNOWLEDGED, REJECTED, FAILED},
+    ACKNOWLEDGED: {REJECTED},                 # the operator's entry reject notice follows the file ack
 }
 
 

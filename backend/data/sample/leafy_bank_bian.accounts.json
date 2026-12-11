@@ -817,6 +817,64 @@
   },
   {
     "_id": {
+      "$oid": "67600000000000000000c004"
+    },
+    "accountId": "ACC-CLEARING-ACH",
+    "accountNumber": "1132-ACH-CLEARING",
+    "accountIdentificationType": "AccountNumber",
+    "type": "NOSTRO",
+    "status": "ACTIVE",
+    "currency": "USD",
+    "productId": "PROD-CLR-ACH-USD",
+    "branchId": "BRANCH-DEFAULT-001",
+    "openedAt": "2026-01-01",
+    "linkedCardIds": [],
+    "linkedMandateIds": [],
+    "balance": {
+      "current": 0,
+      "available": 0,
+      "ledger": 0,
+      "hold": 0,
+      "overdraftLimit": 0,
+      "updatedAt": {
+        "$date": "2026-01-01T00:00:00.000Z"
+      }
+    },
+    "interest": {
+      "rate": 0.0,
+      "accrualMethod": "ACT_365",
+      "accrued": 0,
+      "lastAccrualAt": "2026-01-01",
+      "nextPaymentAt": null,
+      "paymentAccountId": "ACC-CLEARING-ACH"
+    },
+    "signatories": [],
+    "restrictions": [],
+    "statement": {
+      "frequency": "MONTHLY",
+      "deliveryChannel": "NONE",
+      "lastGeneratedAt": null,
+      "nextScheduledAt": null
+    },
+    "gl": {
+      "accountCode": "1132",
+      "costCenter": "CC-RETAIL-DEFAULT",
+      "profitCenter": "PC-RETAIL-DEFAULT"
+    },
+    "accountBank": "Leafy Bank",
+    "description": "ACH clearing account — in-flight ACH settlement position (origination to window settlement)",
+    "maturesAt": null,
+    "closedAt": null,
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "createdBy": "SYSTEM-MIGRATION-2026-04",
+    "sourceSystem": "leafy-bank-legacy-migration",
+    "version": 1,
+    "updatedAt": {
+      "$date": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "_id": {
       "$oid": "67600000000000000000c002"
     },
     "accountId": "ACC-NOSTRO-WIRE",
