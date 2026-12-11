@@ -115,6 +115,9 @@ STAGE = "5 execute"
 # `run` refuses any rail that is neither INTERNAL nor in this set (`rail_supported` check).
 RAIL_BOUND = frozenset({"WIRE"})
 INTERNAL_RAIL = "INTERNAL"
+# ACH is not sent per payment: stage 5 queues the entry for its window, and the window job
+# (`ach_origination`) builds, transmits and posts it. The payment stays APPROVED until then.
+QUEUED_RAILS = frozenset({"ACH"})
 
 # The spec's own values for a book transfer, from the `internal_transfer` sampleDocument.
 # Copied rather than invented so that sample stays reproducible end to end (doc 19 B4).
@@ -127,7 +130,7 @@ INTERNAL_NETWORK_CODE = "0000"
 # with a `gl.accountCode`. Seeded in `backend/data/sample/leafy_bank_bian.{glAccounts,accounts}.json`.
 _CLEARING_ACCOUNT_BY_RAIL: dict[str, str] = {
     "WIRE": "ACC-CLEARING-WIRE",
-    # "ACH": "ACC-CLEARING-ACH",  # Phase 2 — 1132 seeded now, account doc on first use
+    "ACH": "ACC-CLEARING-ACH",
 }
 
 
@@ -170,19 +173,106 @@ def run(ctx: PaymentContext) -> None:
         _execute_internal(ctx, record, recorded, now)
         return
 
+    if ctx.payment_rail in QUEUED_RAILS:
+        _queue_ach_entry(ctx, record, recorded, now)
+        return
+
     if ctx.payment_rail not in RAIL_BOUND:
-        # ACH, CARD and RTP have no execution path yet. Refuse before any state change
+        # CARD and RTP have no execution path yet. Refuse before any state change
         # rather than letting the payment run as a book transfer and fail in `_money_move`.
         refuse(
             "rail_supported",
             f"Rail {ctx.payment_rail} has no execution path yet; only "
-            f"{INTERNAL_RAIL} and {', '.join(sorted(RAIL_BOUND))} payments can be executed.",
+            f"{INTERNAL_RAIL}, {', '.join(sorted(RAIL_BOUND | QUEUED_RAILS))} payments can be "
+            "executed.",
         )
 
     _execute_rail_bound(ctx, record, recorded, now)
 
 
 # --------------------------------------------------------------------------- #
+
+def _queue_ach_entry(ctx: PaymentContext, record, recorded: list, now: datetime) -> None:
+    """End the saga with the entry queued for its window. Money has not moved, the funds hold
+    stays ACTIVE and the payment stays APPROVED (ACH-DR-6: no new payment status).
+
+    The window is re-evaluated now: fraud review or an approval can finish after the Leafy
+    cutoff stage 4 saw, and an entry that missed its window moves to the next one. The payment's
+    `achDetails.window` is updated and the move recorded as a WARN.
+    """
+    # Local import: orchestrate imports routing, and this module must stay importable alone.
+    from contexts.payment_orchestration import orchestrate
+    from contexts.payment_orchestration.domain import ach_windows
+
+    payment = ctx.payment_doc or {}
+    ach = payment.get("achDetails") or {}
+    now_et = business_clock.to_et(business_clock.ctx_now(ctx))
+    effective = datetime.fromisoformat(ach["effectiveEntryDate"]).date()
+    pick = ach_windows.select_window(effective, int(round(ctx.instructed_amount * 100)), now_et)
+    block = orchestrate.ach_block(pick)
+    assigned = ach.get("window")
+    if assigned and assigned != block["window"]:
+        orchestrate.restamp_ach_window(ctx, block)
+        record(
+            "ach_window_missed", checks.WARN,
+            f"Assigned to {assigned} at stage 4, but the entry reached stage 5 after its Leafy "
+            f"cut-off; it moves to {block['window']} (settles {block['settlementDate']}).",
+        )
+    record(
+        "ach_entry_queued", checks.PASS, mode=checks.ASYNC,
+        detail=f"Queued for the {block['window']} window (settles {block['settlementDate']} "
+               f"{block['settlementTime']} ET). The window job batches it, builds the NACHA file "
+               "and posts the origination; the payment stays APPROVED until then.",
+    )
+    _flush(ctx, recorded)
+    ctx.stop(ctx.payment_doc)
+
+
+def originate_ach_entry(ctx: PaymentContext, *, file_ref: str, execution_id: str,
+                        raw_message_id: str, trace_number: str, ach_file_id: str,
+                        settlement_date: str) -> dict:
+    """Post one queued ACH credit at origination, after the operator acknowledged its file.
+
+    The ACH twin of the wire path's tail: APPROVED -> SUBMITTED -> IN_PROGRESS, the customer is
+    debited and the ACH clearing account (GL 1132) credited in the one ACID `_money_move`
+    (Dec 3: "credits post at origination: debit customer, credit ACH clearing"), and settlement
+    stays deferred to the window's settlement advice (stage 7). `_money_move` is called
+    unmodified. Raises ValueError when the money cannot move; the caller records that.
+    """
+    now = datetime.now(timezone.utc)
+    recorded: list = []
+    ctx.payment_execution_id = execution_id
+    ctx.payment_message_id = raw_message_id
+
+    clearing_id = _CLEARING_ACCOUNT_BY_RAIL["ACH"]
+    ctx.creditor_account_ref = clearing_id
+    ctx.creditor_account = ctx.collections.accounts.find_one({"accountId": clearing_id})
+    if not ctx.creditor_account:
+        raise ValueError(f"clearing account {clearing_id!r} not found — seed it before "
+                         "originating ACH credits")
+
+    lifecycle.advance_ctx(
+        ctx, lifecycle.SUBMITTED, actor="payment-rail-service",
+        reason=f"NACHA file {ach_file_id} transmitted, entry {trace_number}",
+        extra={"clearing.submittedAt": now, "refs.canonicalJsonId": raw_message_id,
+               "achDetails.traceNumber": trace_number},
+    )
+    lifecycle.advance_ctx(
+        ctx, lifecycle.IN_PROGRESS, actor="payment-rail-service",
+        reason=f"File acknowledged by the ACH operator ({file_ref}); settlement pending",
+        extra={"clearing.networkRef": file_ref, "clearing.networkCode": "ACH",
+               "clearing.statusCode": "ACK", "clearing.settlementDate": settlement_date},
+    )
+    ctx.result = _money_move(ctx, settle_atomically=False)
+    recorded.append(checks.check(
+        STAGE, "ach_entry_originated", checks.PASS, mode=checks.SYNC,
+        detail=f"Entry {trace_number} in {ach_file_id}: customer debited, ACH clearing account "
+               f"{clearing_id} credited. Settlement follows the operator's advice for the window.",
+        actor="payment-rail-service", at=now,
+    ))
+    _flush(ctx, recorded)
+    return ctx.result
+
 
 def _execute_internal(ctx: PaymentContext, record, recorded: list,
                       now: datetime) -> None:

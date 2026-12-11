@@ -36,6 +36,7 @@ from pymongo.errors import DuplicateKeyError
 from contexts.payment_order_initiation.domain import (
     checks, lifecycle, payment_document, reject_reasons, return_reasons,
 )
+from contexts.payment_rail.domain import execution_documents
 from process.payment_context import PaymentContext
 from shared import business_clock
 from shared.refs import derive_ref
@@ -58,6 +59,8 @@ def run(ctx: PaymentContext) -> None:
         )
     _check_currency(ctx.instructed_currency)
     _check_requested_execution_date(ctx.requested_execution_date)
+    if ctx.payment_rail == "ACH" and (ctx.ach_details or {}).get("direction", "CREDIT") != "CREDIT":
+        raise ValueError("Outgoing ACH debits are not supported yet; only direction CREDIT.")
 
     # Idempotent replay. This pre-check is a courtesy, not the guarantee — the unique
     # sparse index on `idempotency.idempotencyKey` is what enforces idempotency, honoured
@@ -175,6 +178,28 @@ def run(ctx: PaymentContext) -> None:
         actor="transactions-service",
         reason="Instruction captured",
     )
+    if ctx.payment_rail == "ACH":
+        _record_ach_entry(ctx)
+
+
+def _record_ach_entry(ctx: PaymentContext) -> None:
+    """One `paymentExecutions` document per intended ACH payment, born QUEUED (Dec 3 stage 1:
+    "Create one paymentExecution per intended payment"). It advances in place as the entry is
+    batched, transmitted and acknowledged; a payment rejected before it queues closes it FAILED
+    (`payment_lifecycle._mark_rejected`)."""
+    c = ctx.collections
+    execution = execution_documents.ach_entry_execution(payment=ctx.payment_doc, now=ctx.now)
+    c.db[execution_documents.PAYMENT_EXECUTIONS].insert_one(execution)
+    c.payments.update_one(
+        {"_id": ctx.payment_oid},
+        {"$push": {"refs.paymentExecutionIds": execution["paymentExecutionId"]}},
+    )
+    checks.append_checks(c.payments, ctx.payment_oid, [checks.check(
+        STAGE, "ach_entry_recorded", checks.PASS, mode=checks.SYNC,
+        detail=f"{execution['paymentExecutionId']} records the entry, QUEUED until its window "
+               "is built. Advances in place; returns and NOCs are further documents.",
+        actor="transactions-service", at=ctx.now,
+    )])
 
 
 # --- basic field validation (R2) ---------------------------------------------

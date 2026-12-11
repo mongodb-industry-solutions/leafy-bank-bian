@@ -18,8 +18,8 @@
         },
         "category": {
           "bsonType": "string",
-          "enum": ["SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED", "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT", "DUPLICATE_SIGNAL", "UTA"],
-          "description": "UTA reserved for the incoming Repair/Return flow (FR-9.IN4) — never written by the outgoing path. RECONCILIATION_MISSING (an outbound wire with no correspondent statement line by settlementPositions.expectedWindow.by) and ORPHANED_SETTLEMENT (a statement line no payment claims) are written by the ledger (reconciliation plan A3; pending Doina sign-off)."
+          "enum": ["SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED", "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT", "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "UTA"],
+          "description": "ACH_ENTRY_REJECTED: the ACH operator refused one entry after its file was acknowledged (the customer posting still needs an approved reversal). ACH_FILE_REJECTED: the operator refused a whole file. UTA reserved for the incoming Repair/Return flow (FR-9.IN4) — never written by the outgoing path. RECONCILIATION_MISSING (an outbound wire with no correspondent statement line by settlementPositions.expectedWindow.by) and ORPHANED_SETTLEMENT (a statement line no payment claims) are written by the ledger (reconciliation plan A3; pending Doina sign-off)."
         },
         "status": {
           "bsonType": "string",
@@ -37,7 +37,7 @@
           "properties": {
             "stage": {
               "bsonType": "string",
-              "enum": ["3 validate", "7 settle", "8 reconcile"],
+              "enum": ["3 validate", "5 execute", "7 settle", "8 reconcile"],
               "description": "The lifecycle stage whose detection raised the exception."
             },
             "service": {
@@ -59,6 +59,8 @@
             "expectedWindowBy": {"bsonType": ["date", "null"], "description": "RECONCILIATION_MISSING: when the statement line was due (settlementPositions.expectedWindow.by)."},
             "settlementPositionId": {"bsonType": ["string", "null"], "description": "RECONCILIATION_MISSING: the position still awaiting its statement line."},
             "reference": {"bsonType": ["string", "null"], "description": "ORPHANED_SETTLEMENT: the reference as the correspondent booked it."},
+            "achFileId": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_REJECTED / ACH_FILE_REJECTED: the file the entry was sent in."},
+            "traceNumber": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_REJECTED: the entry's 15-digit trace number."},
             "currency": {"bsonType": ["string", "null"]},
             "bookingDate": {"bsonType": ["string", "date", "null"], "description": "ORPHANED_SETTLEMENT: the line's booking date."}
           }
@@ -79,8 +81,8 @@
           "properties": {
             "action": {
               "bsonType": "string",
-              "enum": ["RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS", "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT"],
-              "description": "REPAIR/RETURN reserved for incoming UTA (FR-9.IN2) — never written this stage. RECHECK: the ledger auto-resolves a RECONCILIATION_MISSING once the statement line arrives (plan A3 D2); A4 adds it as an operator action. LINK_STATEMENT_ENTRY (A4): an operator paired a statement line with a payment — closes the MISSING + ORPHANED twin together. POST_ADJUSTMENT (A4): a DEBT wire's correspondent charge booked Dr 5214 / Cr nostro; reconciliation closes the leg once the -ADJ event posts. ESCALATE_TO_CORRESPONDENT is never a resolution — it is recorded in escalation{} and the exception stays OPEN."
+              "enum": ["RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS", "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT", "REVERSE_POSTING"],
+              "description": "REPAIR/RETURN reserved for incoming UTA (FR-9.IN2) — never written this stage. RECHECK: the ledger auto-resolves a RECONCILIATION_MISSING once the statement line arrives (plan A3 D2); A4 adds it as an operator action. LINK_STATEMENT_ENTRY (A4): an operator paired a statement line with a payment — closes the MISSING + ORPHANED twin together. POST_ADJUSTMENT (A4): a DEBT wire's correspondent charge booked Dr 5214 / Cr nostro; reconciliation closes the leg once the -ADJ event posts. REVERSE_POSTING (ACH): an operator approved reversing the customer posting of a rejected ACH entry; it reuses the reject reversal and is idempotent. ESCALATE_TO_CORRESPONDENT is never a resolution — it is recorded in escalation{} and the exception stays OPEN."
             },
             "by": {"bsonType": "string", "description": "'payments-operations' for an operator action; a service actor when the system auto-resolves (e.g. RETRY_SETTLEMENT landing MATCHED)."},
             "at": {"bsonType": "date"},

@@ -358,6 +358,9 @@ class PaymentOrderInitiateRequest(BaseModel):
         if self.rail == "WIRE" and self.creditor.accountId is None and not self.creditor.bic:
             raise ValueError("creditor.bic is required for an external creditor on the WIRE rail.")
 
+        if self.rail == "ACH":
+            self._derive_ach_creditor()
+
         if self.creditor.accountId is None:
             missing = [f for f in ("accountNo", "name") if not getattr(self.creditor, f)]
             if missing:
@@ -373,6 +376,30 @@ class PaymentOrderInitiateRequest(BaseModel):
             raise ValueError("instructedCurrency must be an uppercase ISO-4217 code.")
 
         return self
+
+    def _derive_ach_creditor(self) -> None:
+        """An ACH credit's creditor IS the receiver: routing number, account and name come from
+        `achDetails.receiver`. Fill what the caller left out, refuse a contradiction, and keep
+        outgoing debits out until the authorization record exists."""
+        ach = self.achDetails
+        receiver = ach.receiver if ach else None
+        if receiver is None or not (receiver.routingNumber and receiver.accountNumber):
+            raise ValueError(
+                "An ACH payment requires achDetails.receiver with routingNumber and accountNumber.")
+        if (ach.direction or "CREDIT") == "DEBIT":
+            raise ValueError(
+                "Outgoing ACH debits are not supported yet: they need the authorization record. "
+                "Only direction CREDIT is accepted.")
+        creditor = self.creditor
+        if creditor.accountNo and creditor.accountNo != receiver.accountNumber:
+            raise ValueError("creditor.accountNo must equal achDetails.receiver.accountNumber.")
+        if creditor.name and receiver.name and creditor.name != receiver.name:
+            raise ValueError("creditor.name must equal achDetails.receiver.name.")
+        creditor.accountNo = creditor.accountNo or receiver.accountNumber
+        creditor.name = creditor.name or receiver.name
+        creditor.clearingSystemMemberId = creditor.clearingSystemMemberId or receiver.routingNumber
+        creditor.bankCountry = creditor.bankCountry or "US"
+        creditor.clearingSystemCode = creditor.clearingSystemCode or "USABA"
 
 
 class PaymentOrderBulkInitiateRequest(BaseModel):

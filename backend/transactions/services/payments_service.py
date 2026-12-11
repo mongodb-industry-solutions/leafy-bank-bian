@@ -58,6 +58,7 @@ from contexts.payment_order_initiation.adapters.mongo_reference_data import (
     MongoReferenceData,
 )
 from contexts.fraud_evaluation.domain import fraud_rules, sanctions
+from contexts.payment_rail.adapters.simulated_fedach import SimulatedFedAch
 from contexts.payment_rail.adapters.simulated_wire_rail import SimulatedWireRail
 from contexts.payment_order_initiation.application import funds_reservation
 from contexts.payment_order_initiation.domain import checks, lifecycle, lifecycle_history, reject_reasons
@@ -135,6 +136,9 @@ class PaymentsService:
         # Stage 5's outbound rail (doc 19 §3 step 3). Simulated by design — *"the demo will
         # not connect to a real payment network"* — and every document it produces says so.
         self.rail_gateway = SimulatedWireRail()
+        # The ACH operator (FedACH), simulated the same way. One file per window, not one message
+        # per payment, so it is a separate port (`ports/ach_gateway`).
+        self.ach_gateway = SimulatedFedAch()
 
     # --- stage 5 read paths (doc 19 §3 step 7) -------------------------------
     # Projections drop `_id` at the source: echoing a raw ObjectId into a response is the
@@ -860,6 +864,13 @@ class PaymentsService:
                 f"{' or '.join(allowed)}."
             )
         return payment
+
+    def ach_origination_context(self, payment: dict) -> PaymentContext:
+        """The saga context for a queued ACH payment, as `release_warehoused` rebuilds one: the
+        capture-time fields from the document, and stage 4a's routing from its snapshot."""
+        ctx = self._held_context(payment)
+        self._reattach_routing(ctx, payment)
+        return ctx
 
     def _held_context(self, payment: dict) -> PaymentContext:
         return self._context_from_doc(

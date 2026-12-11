@@ -58,9 +58,13 @@ from contexts.payment_order_initiation.domain import (
     checks,
     duplicate_detection,
     identifier_format,
+    ach_entry_checks,
     lifecycle,
     rail_viability,
 )
+from contexts.payment_order_initiation.domain.duplicate_detection import TERMINAL_FAILURE_STATES
+from contexts.payment_rail.domain import ach_config
+from shared import business_clock
 from process.exceptions import (
     CATEGORY_DUPLICATE_SIGNAL,
     SERVICE_TRANSACTIONS,
@@ -144,9 +148,13 @@ def run(ctx: PaymentContext) -> None:
     record(
         "payment_type_viable", checks.PASS,
         f"{ctx.payment_type} is viable on rail {ctx.payment_rail}"
-        + ("." if rail_viability.is_phase_1(ctx.payment_rail)
-           else f" — note {ctx.payment_rail} is not executable in Phase 1."),
+        + ("." if rail_viability.is_executable(ctx.payment_rail)
+           else f" — note {ctx.payment_rail} is not executable yet."),
     )
+
+    # --- 5b. ACH entry rules (ACH phase 4) -----------------------------------
+    if ctx.payment_rail == "ACH":
+        _validate_ach_entry(refuse, record, ctx)
 
     # --- 6. currency_consistent (R2) ---------------------------------------
     # FR-3.14: a currency mismatch is a WARN, not a refusal — the payment proceeds
@@ -260,6 +268,47 @@ def run(ctx: PaymentContext) -> None:
         actor="transactions-service",
         reason="Structural and account validation passed",
     )
+
+
+def _validate_ach_entry(refuse, record, ctx) -> None:
+    """Routing number and directory, transaction code, SEC, effective date, amount and the
+    originator exposure limit. The first failing rule refuses; each rule that ran is recorded."""
+    now_et = business_clock.to_et(business_clock.ctx_now(ctx))
+    amount_cents = int(round(ctx.instructed_amount * 100))
+    config = ach_config.AchConfig.from_env()
+    for name, field, issues in ach_entry_checks.entry_checks(
+            (ctx.payment_doc or {}).get("achDetails") or {}, amount_cents=amount_cents, today=now_et.date(),
+            exposure_used_cents=_ach_exposure_used_cents(ctx, now_et),
+            config=config):
+        if issues:
+            refuse(name, "; ".join(i.message for i in issues), field=field, code=issues[0].code)
+        record(name, checks.PASS, _ACH_PASS_DETAIL[name])
+
+
+_ACH_PASS_DETAIL = {
+    "ach_originator_valid": "Company ID, company name and entry description are present.",
+    "ach_receiver_valid": "Receiver routing number passes the checksum and is in the routing "
+                          "directory (SIMULATED); account number and type are present.",
+    "ach_transaction_code_valid": "Transaction code matches the receiver account type and the "
+                                  "credit direction; SEC code matches the receiver type.",
+    "ach_effective_date_valid": "Effective entry date is a banking day, or the current day or earlier.",
+    "ach_amount_valid": "Amount fits the 10-digit NACHA amount field.",
+    "ach_exposure_limit": "Today's ACH credits for this customer stay within the originator "
+                          "exposure limit.",
+}
+
+
+def _ach_exposure_used_cents(ctx, now_et) -> int:
+    """Cents of this customer's other ACH credits initiated today (ET business day) that are
+    not failed, rejected or cancelled."""
+    day_start = now_et.replace(hour=0, minute=0, second=0, microsecond=0)
+    others = ctx.collections.payments.find({
+        "customerId": ctx.debtor_customer_id, "rail": "ACH",
+        "paymentId": {"$ne": ctx.payment_id},
+        "status": {"$nin": list(TERMINAL_FAILURE_STATES)},
+        "initiatedAt": {"$gte": day_start},
+    })
+    return sum(int(round(float(p.get("amount") or 0) * 100)) for p in others)
 
 
 def _holds_for_funds(ctx) -> bool:

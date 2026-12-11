@@ -34,6 +34,7 @@ nothing to mark, so the error propagates untouched.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 
 from contexts.account_reconciliation import reconcile
 from contexts.fraud_evaluation import evaluate
@@ -45,6 +46,8 @@ from contexts.payment_order_initiation.domain import (
 from contexts.payment_order_initiation.domain.lifecycle import StepUpRequired
 from contexts.payment_orchestration import orchestrate
 from contexts.payment_rail import execute
+from contexts.payment_rail.application import ach_entry_store
+from contexts.payment_rail.domain import execution_documents
 from contexts.payment_settlement import settle
 from process.payment_context import PaymentContext
 
@@ -155,3 +158,12 @@ def _mark_rejected(ctx: PaymentContext, label: str, exc: ValueError) -> None:
     funds_reservation.release_for_payment(
         ctx.collections.db, ctx.payment_id, reason=f"Payment rejected at stage {label.strip()}",
     )
+    if ctx.payment_rail == "ACH":
+        # The entry execution was created QUEUED at stage 1; a payment refused before it queued
+        # must not leave a live queue entry behind. No-op once the entry has been batched.
+        ach_entry_store.advance(
+            ctx.collections.db, ctx.payment_id, execution_documents.QUEUED,
+            execution_documents.FAILED, now=datetime.now(timezone.utc),
+            rail_status={"code": "FAILED",
+                         "reason": f"Payment rejected at stage {label.strip()}: {exc}"},
+        )

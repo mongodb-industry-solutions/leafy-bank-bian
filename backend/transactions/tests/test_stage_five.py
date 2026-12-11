@@ -606,7 +606,8 @@ def test_a_missing_gateway_refuses_rather_than_pretending(service, db):  # noqa:
 
 # --- an unsupported rail is refused at stage 5, not run as a book transfer ------
 
-@pytest.mark.parametrize("rail", ["ACH", "CARD", "RTP"])
+# ACH is queued for its window (`test_ach_stage_four.py`), so only CARD and RTP are refused.
+@pytest.mark.parametrize("rail", ["CARD", "RTP"])
 def test_a_rail_with_no_execution_path_is_refused_before_any_state_change(monkeypatch, rail):
     from types import SimpleNamespace
 

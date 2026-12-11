@@ -91,6 +91,10 @@ REJECTED = "REJECTED"   # a pacs.002 RJCT record: the report itself, not an atte
 
 # ACH queue states (decision 3 in plan-ach-lifecycle): an entry execution is created QUEUED at
 # stage 1 and advances in place as it is batched, transmitted and acknowledged.
+# `approvalState` is an audit snapshot: PENDING at creation, APPROVED when the entry is batched
+# (only an APPROVED payment is batched) (the PDF puts "authorization/approval state" on the per-payment record).
+APPROVAL_PENDING = "PENDING"
+APPROVAL_APPROVED = "APPROVED"
 QUEUED = "QUEUED"
 BATCHED = "BATCHED"
 TRANSMITTED = "TRANSMITTED"
@@ -318,6 +322,11 @@ def ach_entry_execution(
         "messageFormat": ACH_MESSAGE_FORMAT,
         "secCode": ach.get("secCode"),
         "transactionCode": ach.get("transactionCode"),
+        "amountCents": _cents(payment.get("amount")),
+        "effectiveEntryDate": ach.get("effectiveEntryDate"),
+        "receiver": _receiver_summary(ach.get("receiver")),
+        "authorizationRef": ach.get("authorizationRef"),
+        "approvalState": APPROVAL_PENDING,
         "traceNumber": None,
         "achFileId": None,
         "batchNumber": None,
@@ -331,10 +340,22 @@ def ach_entry_execution(
     }
 
 
+def _cents(amount) -> Optional[int]:
+    return None if amount is None else int(round(float(amount) * 100))
+
+
+def _receiver_summary(receiver: Optional[dict]) -> Optional[dict]:
+    if not receiver:
+        return None
+    return {"routingNumber": receiver.get("routingNumber"),
+            "accountType": receiver.get("accountType"), "name": receiver.get("name")}
+
+
 def advance_ach_entry(current_status: str, new_status: str, *, now: datetime,
                       trace_number: Optional[str] = None, ach_file_id: Optional[str] = None,
                       batch_number: Optional[int] = None,
-                      rail_status: Optional[dict] = None) -> dict:
+                      rail_status: Optional[dict] = None,
+                      approval_state: Optional[str] = None) -> dict:
     """The one `$set` that moves an ACH entry execution forward in place.
 
     Raises ValueError for a transition the queue does not allow. Only the fields that belong to
@@ -347,6 +368,8 @@ def advance_ach_entry(current_status: str, new_status: str, *, now: datetime,
     if new_status == BATCHED:
         update.update({"traceNumber": trace_number, "achFileId": ach_file_id,
                        "batchNumber": batch_number})
+        if approval_state is not None:
+            update["approvalState"] = approval_state
     elif new_status == TRANSMITTED:
         update["submittedAt"] = now
     else:

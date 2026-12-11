@@ -46,6 +46,10 @@ FEDWIRE_RTGS = "FEDWIRE_RTGS"
 CHIPS_NETTED = "CHIPS_NETTED"
 SWIFT_CORRESPONDENT = "SWIFT_CORRESPONDENT"
 ACH_STANDARD_WINDOW = "ACH_STANDARD_WINDOW"
+# Stage 4 picks one of these from `ach_windows.select_window` (orchestrate); `decide` stays
+# pure and cannot, because the window depends on the clock and the amount.
+ACH_SAME_DAY_WINDOW = "ACH_SAME_DAY_WINDOW"
+ACH_NEXT_DAY_WINDOW = "ACH_NEXT_DAY_WINDOW"
 RTP_INSTANT = "RTP_INSTANT"
 
 # Relative cost, not a price. Phase 1 has no pricing service and inventing one would be a
@@ -174,13 +178,10 @@ def decide(
             wire_type=wire_type, urgent=urgent, amount=amount, currency=currency
         )
     elif rail == "ACH":
-        # Phase 2. The row exists so the shape is right and so an ACH payment is not
-        # silently unrouted; Same Day ACH window selection is deferred (doc 18 R4/§6).
+        # The placeholder row. Stage 4 (`orchestrate._select_ach_window`) replaces the label,
+        # value date and rationale with the window `ach_windows.select_window` chose.
         strategy, network, cost = ACH_STANDARD_WINDOW, None, COST_LOW
-        rationale = (
-            "ACH standard batch window. Same Day ACH selection is Phase 2 — ACH is not in "
-            "Doina's Phase 1 scope (L336)."
-        )
+        rationale = "ACH entries settle net in a FedACH window chosen at stage 4."
     elif rail == "RTP":
         strategy, network, cost = RTP_INSTANT, None, COST_MEDIUM
         rationale = "Instant rail; the network lives on `rtp.network`, not `wireDetails`."

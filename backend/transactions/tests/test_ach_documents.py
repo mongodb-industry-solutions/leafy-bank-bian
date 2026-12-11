@@ -212,3 +212,34 @@ def test_no_ach_index_repeats_a_key_pattern_on_its_collection():
                   ensure_indexes.PAYMENT_EXECUTIONS_INDEXES):
         keys = [tuple(s["keys"]) for s in specs]
         assert len(keys) == len(set(keys))
+
+
+# --- phase 4.0: what the PDF's stage 1 execution record lists ---------------------------------
+
+def test_an_entry_execution_carries_receiver_date_authorization_and_approval_state():
+    payment = {**_payment(), "amount": 1250.5, "achDetails": {
+        "secCode": "PPD", "transactionCode": "22", "effectiveEntryDate": "2026-12-11",
+        "authorizationRef": "AUTH-1",
+        "receiver": {"routingNumber": "111222337", "accountNumber": "123456789",
+                     "accountType": "CHECKING", "name": "JANE DOE"}}}
+    doc = ex.ach_entry_execution(payment=payment, now=NOW)
+    assert doc["amountCents"] == 125050
+    assert doc["effectiveEntryDate"] == "2026-12-11" and doc["authorizationRef"] == "AUTH-1"
+    assert doc["receiver"] == {"routingNumber": "111222337", "accountType": "CHECKING",
+                               "name": "JANE DOE"}          # the account number stays on the payment
+    assert doc["approvalState"] == ex.APPROVAL_PENDING
+
+
+def test_batching_restamps_the_approval_state_from_the_payment():
+    batched = ex.advance_ach_entry(ex.QUEUED, ex.BATCHED, now=NOW, trace_number="1", ach_file_id="F",
+                                   batch_number=1, approval_state=ex.APPROVAL_APPROVED)
+    assert batched["approvalState"] == "APPROVED"
+    assert "approvalState" not in ex.advance_ach_entry(ex.BATCHED, ex.TRANSMITTED, now=NOW)
+
+
+def test_the_raw_file_message_stores_the_parsed_json_beside_the_text():
+    parsed = parse(SAMPLE)
+    msg = files.raw_file_message(text=SAMPLE, ach_file_id="ACHF-1", direction=files.OUTBOUND,
+                                 now=NOW, parsed=parsed)
+    assert msg["rawText"] == SAMPLE and msg["parsed"] == parsed
+    assert parse(msg["rawText"]) == msg["parsed"]

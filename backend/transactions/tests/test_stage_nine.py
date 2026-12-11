@@ -24,6 +24,7 @@ from process.exceptions import (
     ACTION_RECHECK,
     ACTION_LINK_STATEMENT_ENTRY,
     ACTION_POST_ADJUSTMENT,
+    ACTION_REVERSE_POSTING,
     ACTION_ESCALATE_TO_CORRESPONDENT,
     ExceptionActionNotLegal,
     ExceptionConflict,
@@ -44,6 +45,7 @@ from process.exceptions import (
     SEVERITY_INFORMATIONAL,
     SOURCE_STAGE_RECONCILE,
     SOURCE_STAGE_SETTLE,
+    SOURCE_STAGE_EXECUTE,
     SOURCE_STAGE_VALIDATE,
     STATUS_DISMISSED,
     STATUS_OPEN,
@@ -94,16 +96,17 @@ def test_the_category_status_severity_action_enums_are_the_authored_set():
     assert set(p["category"]["enum"]) == {
         "SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED",
         "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT",
-        "DUPLICATE_SIGNAL", "UTA",
+        "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "UTA",
     }
     assert set(p["status"]["enum"]) == {"OPEN", "RESOLVED", "DISMISSED"}
     assert set(p["severity"]["enum"]) == {"ACTION_REQUIRED", "INFORMATIONAL"}
     assert set(p["resolution"]["properties"]["action"]["enum"]) == {
         "RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS",
         "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT",
+        "REVERSE_POSTING",
     }
     assert set(p["source"]["properties"]["stage"]["enum"]) == {
-        "3 validate", "7 settle", "8 reconcile",
+        "3 validate", "5 execute", "7 settle", "8 reconcile",
     }
     assert set(p["source"]["properties"]["service"]["enum"]) == {
         "transactions-service", "ledger-service",
@@ -205,10 +208,10 @@ def test_the_code_enum_constants_match_the_authored_stub():
     assert {
         ACTION_RETRY_SETTLEMENT, ACTION_RETURN_FUNDS, ACTION_ACCEPT_DISCREPANCY,
         ACTION_DISMISS, ACTION_REPAIR, ACTION_RETURN, ACTION_RECHECK,
-        ACTION_LINK_STATEMENT_ENTRY, ACTION_POST_ADJUSTMENT,
+        ACTION_LINK_STATEMENT_ENTRY, ACTION_POST_ADJUSTMENT, ACTION_REVERSE_POSTING,
     } == set(p["resolution"]["properties"]["action"]["enum"])
     assert {
-        SOURCE_STAGE_VALIDATE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
+        SOURCE_STAGE_VALIDATE, SOURCE_STAGE_EXECUTE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
     } == set(p["source"]["properties"]["stage"]["enum"])
     assert {SERVICE_TRANSACTIONS, SERVICE_LEDGER} == set(p["source"]["properties"]["service"]["enum"])
 

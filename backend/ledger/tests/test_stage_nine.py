@@ -23,11 +23,14 @@ from services.exceptions_service import (
     CATEGORY_SETTLEMENT_DELAYED,
     CATEGORY_SETTLEMENT_RETURNED,
     CATEGORY_SETTLEMENT_UNMATCHED,
+    CATEGORY_ACH_ENTRY_REJECTED,
+    CATEGORY_ACH_FILE_REJECTED,
     CATEGORY_UTA,
     SEVERITY_ACTION_REQUIRED,
     SEVERITY_INFORMATIONAL,
     SERVICE_LEDGER,
     SERVICE_TRANSACTIONS,
+    SOURCE_STAGE_EXECUTE,
     SOURCE_STAGE_RECONCILE,
     SOURCE_STAGE_SETTLE,
     SOURCE_STAGE_VALIDATE,
@@ -142,7 +145,8 @@ def test_the_ledger_code_enum_constants_match_the_authored_stub():
         CATEGORY_SETTLEMENT_UNMATCHED, CATEGORY_SETTLEMENT_RETURNED,
         CATEGORY_SETTLEMENT_DELAYED, CATEGORY_RECONCILIATION_DISCREPANCY,
         CATEGORY_RECONCILIATION_MISSING, CATEGORY_ORPHANED_SETTLEMENT,
-        CATEGORY_DUPLICATE_SIGNAL, CATEGORY_UTA,
+        CATEGORY_DUPLICATE_SIGNAL, CATEGORY_ACH_ENTRY_REJECTED, CATEGORY_ACH_FILE_REJECTED,
+        CATEGORY_UTA,
     } == set(p["category"]["enum"])
     assert ACTION_RECHECK in p["resolution"]["properties"]["action"]["enum"]
     assert ACTION_LINK_STATEMENT_ENTRY in p["resolution"]["properties"]["action"]["enum"]
@@ -150,7 +154,7 @@ def test_the_ledger_code_enum_constants_match_the_authored_stub():
     assert {STATUS_OPEN, STATUS_RESOLVED, STATUS_DISMISSED} == set(p["status"]["enum"])
     assert {SEVERITY_ACTION_REQUIRED, SEVERITY_INFORMATIONAL} == set(p["severity"]["enum"])
     assert {
-        SOURCE_STAGE_VALIDATE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
+        SOURCE_STAGE_VALIDATE, SOURCE_STAGE_EXECUTE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
     } == set(p["source"]["properties"]["stage"]["enum"])
     assert {SERVICE_TRANSACTIONS, SERVICE_LEDGER} == set(p["source"]["properties"]["service"]["enum"])
 

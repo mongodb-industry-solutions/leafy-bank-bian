@@ -164,12 +164,13 @@ def test_an_internal_transfer_reaches_no_clearing_network():
     assert strategy.requires_correspondent is False
 
 
-def test_ach_is_routed_to_the_standard_window_and_says_phase_two():
-    """R4 is out of scope, but an ACH payment must not be silently unrouted."""
+def test_decide_gives_ach_a_placeholder_and_stage_four_picks_the_window():
+    """`decide` is pure and cannot know the window (it depends on the clock and the amount);
+    `orchestrate._select_ach_window` replaces the placeholder. See `test_ach_stage_four.py`."""
     strategy = _decide(rail="ACH", wire_type=None)
     assert strategy.strategy == routing.ACH_STANDARD_WINDOW
     assert strategy.network is None
-    assert "Phase 2" in strategy.rationale
+    assert "window chosen at stage 4" in strategy.rationale
 
 
 # --- R2: cut-off and value date ----------------------------------------------

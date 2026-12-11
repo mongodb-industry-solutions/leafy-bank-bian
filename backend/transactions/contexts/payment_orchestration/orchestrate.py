@@ -40,11 +40,12 @@ same-day `requestedExecutionDate`, or it will look like a regression.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 from contexts.payment_order_initiation.domain import bank_identity, checks, lifecycle
-from contexts.payment_orchestration.domain import cutoff_policy, documents, routing
+from contexts.payment_orchestration.domain import ach_windows, cutoff_policy, documents, routing
 from process.payment_context import PaymentContext
 from shared import business_clock
 from shared import settlement_method as settlement_method_codes
@@ -97,6 +98,9 @@ def run(ctx: PaymentContext) -> None:
         )
     except routing.CoverUnavailable as exc:
         refuse("execution_strategy_selected", str(exc))
+    ach_block = None
+    if ctx.payment_rail == "ACH":
+        strategy, ach_block = _select_ach_window(ctx, payment, strategy, now_et, record)
     ctx.execution_strategy = strategy
 
     if strategy.strategy is None:  # pragma: no cover - `decide` is total by construction
@@ -149,7 +153,9 @@ def run(ctx: PaymentContext) -> None:
     route = _resolve_route(ctx, strategy, creditor)
 
     # --- 4. within_cutoff (R2's cut-off input) -------------------------------
-    if strategy.cutoff_hour_et is None:
+    if ctx.payment_rail == "ACH":
+        pass  # `_select_ach_window` recorded the window's own cut-off check
+    elif strategy.cutoff_hour_et is None:
         record(
             "within_cutoff", checks.SKIP,
             f"{strategy.network or strategy.strategy} has no cut-off window.",
@@ -174,7 +180,11 @@ def run(ctx: PaymentContext) -> None:
         resolved_correspondent=resolved_correspondent,
         now=now,
         route=route,
+        ach=ach_block,
     )
+    if ach_block is not None:
+        updates.update({f"achDetails.{k}": ach_block[k]
+                        for k in ("window", "settlementDate", "overLimit")})
     _insert_snapshot(ctx, snapshot)
     ctx.routing_snapshot_id = snapshot["routingSnapshotId"]
     updates["refs.routingSnapshotId"] = snapshot["routingSnapshotId"]
@@ -361,8 +371,90 @@ def _collection(ctx, attr: str, name: str):
 
 
 def _is_future_dated(ctx, now: datetime) -> bool:
+    # An ACH entry is never warehoused: its window is the warehouse. A future-dated entry is
+    # simply queued for its own date's next-day window.
+    if ctx.payment_rail == "ACH":
+        return False
     requested = ctx.requested_execution_date
     return bool(requested and requested > now.date())
+
+
+def _select_ach_window(ctx, payment: dict, strategy, now_et: datetime, record):
+    """Stage 4 for ACH: standard or Same Day, from the effective date, the amount and the clock.
+
+    An entry dated today or earlier is eligible for Same Day ACH. Over the same-day limit it is
+    NOT refused and NOT split: it settles next-day (`overLimit`). Returns the strategy carrying
+    the chosen window and the `ach` block stored on the routing snapshot and the payment.
+    """
+    ach = payment.get("achDetails") or {}
+    effective = date.fromisoformat(ach.get("effectiveEntryDate") or now_et.date().isoformat())
+    amount_cents = int(round(ctx.instructed_amount * 100))
+    pick = ach_windows.select_window(effective, amount_cents, now_et)
+    config = ach_windows.DEFAULT_CONFIG
+    window = config.window(pick["window"])
+    position = ach_windows.window_position(window, now_et, config)
+    block = ach_block(pick)
+    strategy = dataclasses.replace(
+        strategy,
+        strategy=routing.ACH_SAME_DAY_WINDOW if pick["sameDay"] else routing.ACH_NEXT_DAY_WINDOW,
+        value_date=block["settlementDate"], within_cutoff=position["status"] == ach_windows.OPEN,
+        rationale=(f"{window.label}: settles {block['settlementTime']} ET on "
+                   f"{block['settlementDate']}; Leafy cut-off {block['leafyCutoff']} ET, "
+                   f"FedACH deadline {block['fedachDeadline']} ET."),
+    )
+    detail = strategy.rationale
+    if pick["reasons"]:
+        record("ach_window_selected", checks.WARN,
+               f"{detail} Eligible for Same Day ACH but "
+               f"{', '.join(r.lower().replace('_', ' ') for r in pick['reasons'])}: next-day.")
+    else:
+        record("ach_window_selected", checks.PASS, detail)
+
+    eligible = effective <= now_et.date()
+    limit_cents = config.same_day_limit_cents(now_et.date())
+    if pick["overLimit"]:
+        record("ach_same_day_limit", checks.WARN,
+               f"{amount_cents / 100:,.2f} exceeds the same-day limit of {limit_cents / 100:,.2f}. "
+               "Not rejected and not split: the operator settles it next-day.")
+    elif eligible:
+        record("ach_same_day_limit", checks.PASS,
+               f"{amount_cents / 100:,.2f} is within the same-day limit of {limit_cents / 100:,.2f}.")
+    else:
+        record("ach_same_day_limit", checks.SKIP,
+               f"Dated {effective.isoformat()}, a future date: next-day settlement, the same-day "
+               "limit does not apply.")
+
+    if position["status"] == ach_windows.OPEN:
+        record("within_cutoff", checks.PASS,
+               f"{position['minutesToLeafyCutoff']} minute(s) before the {window.label} "
+               f"Leafy cut-off ({block['leafyCutoff']} ET).")
+    else:
+        record("within_cutoff", checks.WARN,
+               f"Past the {window.label} Leafy cut-off ({block['leafyCutoff']} ET); the entry "
+               f"settles {block['settlementDate']}.")
+    return strategy, block
+
+
+def restamp_ach_window(ctx, block: dict) -> None:
+    """Stage 5 moved an entry to a later window: record it on the payment. The routing snapshot
+    stays as stage 4 decided it (immutable); this is the payment's current window."""
+    ctx.collections.payments.update_one({"_id": ctx.payment_oid}, {"$set": {
+        "achDetails.window": block["window"],
+        "achDetails.settlementDate": block["settlementDate"],
+        "achDetails.overLimit": block["overLimit"],
+    }})
+
+
+def ach_block(pick: dict) -> dict:
+    """`select_window`'s answer in a stored, JSON-safe shape."""
+    return {
+        "window": pick["window"], "sameDay": pick["sameDay"], "overLimit": pick["overLimit"],
+        "settlementDate": pick["settlementDate"].isoformat(),
+        "settlementTime": pick["settlementTime"].strftime("%H:%M"),
+        "leafyCutoff": pick["leafyCutoff"].strftime("%H:%M"),
+        "fedachDeadline": pick["fedachDeadline"].strftime("%H:%M"),
+        "reasons": list(pick["reasons"]),
+    }
 
 
 def _cutoff_block(ctx, payment: dict, now: datetime):

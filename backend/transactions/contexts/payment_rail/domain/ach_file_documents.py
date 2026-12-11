@@ -105,9 +105,10 @@ def advance_file(current_status: str, new_status: str, *, now: datetime) -> dict
 
 
 def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: datetime,
-                     oid: Optional[ObjectId] = None) -> dict:
-    """The raw NACHA text as a `canonicalJsonStorage` message. No `paymentId`: a file carries
-    many payments. Insert-only, like every message record."""
+                     parsed: Optional[dict] = None, oid: Optional[ObjectId] = None) -> dict:
+    """The raw NACHA text as a `canonicalJsonStorage` message, with its parsed JSON (the PDF:
+    "stored with their parsed JSON"). No `paymentId`: a file carries many payments.
+    Insert-only, like every message record."""
     oid = oid or ObjectId()
     return {
         "_id": oid,
@@ -118,6 +119,7 @@ def raw_file_message(*, text: str, ach_file_id: str, direction: str, now: dateti
         "messageStandard": MESSAGE_STANDARD,
         "messageFormat": MESSAGE_FORMAT,
         "rawText": text,
+        "parsed": parsed,
         "fileHash": file_hash(text),
         "simulated": True,
         "sourceSystem": SOURCE_SYSTEM,

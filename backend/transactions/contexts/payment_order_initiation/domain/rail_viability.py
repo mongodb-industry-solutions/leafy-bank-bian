@@ -59,6 +59,9 @@ VIABLE_TYPES_BY_RAIL: dict[str, frozenset[str]] = {
 # separate from the matrix above so the two facts do not get confused: a pairing can be
 # *coherent* and still not *implemented*, and those deserve different messages.
 PHASE_1_RAILS = frozenset({"INTERNAL", "WIRE"})
+# Rails the demo executes today: phase 1 plus ACH credits (ACH phase 4). Stage 5 queues ACH for
+# its window instead of sending it per payment; CARD and RTP are still refused there.
+EXECUTABLE_RAILS = PHASE_1_RAILS | {"ACH"}
 
 
 def viability_problem(rail: Optional[str], payment_type: Optional[str]) -> Optional[str]:
@@ -81,6 +84,10 @@ def viability_problem(rail: Optional[str], payment_type: Optional[str]) -> Optio
             f"{rail} carries {', '.join(sorted(viable))}."
         )
     return None
+
+
+def is_executable(rail: Optional[str]) -> bool:
+    return rail in EXECUTABLE_RAILS
 
 
 def is_phase_1(rail: Optional[str]) -> bool:

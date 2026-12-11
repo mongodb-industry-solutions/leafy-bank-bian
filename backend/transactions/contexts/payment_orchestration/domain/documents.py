@@ -75,6 +75,7 @@ def routing_snapshot(
     now: datetime,
     oid: Optional[ObjectId] = None,
     route: Optional[list] = None,
+    ach: Optional[dict] = None,
 ) -> dict:
     """The immutable record of the routing decision, exactly as taken at this moment.
 
@@ -95,7 +96,7 @@ def routing_snapshot(
     oid = oid or ObjectId()
     creditor = payment.get("creditor") or {}
     wire = payment.get("wireDetails") or {}
-    return {
+    snapshot = {
         "_id": oid,
         "routingSnapshotId": derive_ref("RS", oid),
         "paymentId": payment.get("paymentId"),
@@ -150,6 +151,10 @@ def routing_snapshot(
         "sourceSystem": SOURCE_SYSTEM,
         "createdAt": now,
     }
+    if ach is not None:
+        # The ACH window decision (window, settlement date, same-day and limit facts), by value.
+        snapshot["ach"] = ach
+    return snapshot
 
 
 def payment_order(
