@@ -26,7 +26,7 @@ from typing import Optional
 from contexts.payment_orchestration.domain import ach_windows
 from contexts.payment_rail.application import ach_origination, ach_rejects
 from contexts.payment_rail.domain import ach_config, ach_file_documents as files
-from contexts.payment_settlement import ach_settlement
+from contexts.payment_settlement import ach_position, ach_settlement
 from shared import banking_calendar, business_clock
 
 logger = logging.getLogger(__name__)
@@ -89,7 +89,8 @@ def run_cycle(service, now: Optional[datetime] = None) -> dict:
         if _position_pending(service, file_doc["achFileId"]):
             noticed.append(ach_rejects.deliver_reject_notices(service, file_doc["achFileId"], now=now))
 
-    for position in service.db["settlementPositions"].find({"rail": "ACH", "settlementStatus": "PENDING"}):
+    for position in service.db["settlementPositions"].find(
+            {"rail": "ACH", "flow": {"$ne": ach_position.INBOUND}, "settlementStatus": "PENDING"}):
         if settlement_due(position, now_et):
             settled.append(ach_settlement.run_settlement(
                 service, window=position["window"],
@@ -99,7 +100,8 @@ def run_cycle(service, now: Optional[datetime] = None) -> dict:
     # A position settled whose payments did not all settle (one failed, or the process died):
     # re-running settles the remainder. Legacy positions have no flag and are never selected.
     for position in service.db["settlementPositions"].find(
-            {"rail": "ACH", "settlementStatus": "SETTLED", "paymentsPending": True}):
+            {"rail": "ACH", "flow": {"$ne": ach_position.INBOUND}, "settlementStatus": "SETTLED",
+             "paymentsPending": True}):
         settled.append(ach_settlement.run_settlement(
             service, window=position["window"],
             settlement_date=date.fromisoformat(position["valueDate"]),

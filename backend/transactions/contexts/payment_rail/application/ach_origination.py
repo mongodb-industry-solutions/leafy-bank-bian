@@ -236,8 +236,8 @@ def _open_position(db, built, window, settlement_date, now) -> None:
             positions.insert_one(doc)
         except DuplicateKeyError:
             positions.update_one(
-                {"rail": ach_position.RAIL, "window": window, "direction": doc["direction"],
-                 "valueDate": doc["valueDate"]},
+                ach_position.position_key(window=window, direction=doc["direction"],
+                                          value_date=doc["valueDate"]),
                 {"$addToSet": {"achFileIds": {"$each": doc["achFileIds"]},
                                "paymentIds": {"$each": doc["paymentIds"]}},
                  "$inc": {"entryCount": doc["entryCount"],

@@ -223,13 +223,18 @@ SETTLEMENT_POSITIONS_INDEXES = [
         "unique": True,
         "partialFilterExpression": {"paymentId": {"$type": "string"}},
     },
-    # ACH net positions (ACH-DR-4): one per (window, direction, value date), no `paymentId`.
-    # Partial on `rail` so wire positions stay outside this key.
+    # ACH net positions (ACH-DR-4): one per (flow, window, direction, value date), no `paymentId`.
+    # Partial on `rail` so wire positions stay outside this key. `flow` is INBOUND for the entries
+    # Leafy receives as RDFI and absent (null in the key) for outbound ones, so the two never collide
+    # (phase 6, decision 12). Rollout: the index first shipped without `flow`; `recreate_if_changed`
+    # drops and recreates it on the next run (uniqueness is unenforced between the two calls).
     {
         "name": "idx_settlement_position_ach_net_unique",
-        "keys": [("window", ASCENDING), ("direction", ASCENDING), ("valueDate", ASCENDING)],
+        "keys": [("flow", ASCENDING), ("window", ASCENDING), ("direction", ASCENDING),
+                 ("valueDate", ASCENDING)],
         "unique": True,
         "partialFilterExpression": {"rail": "ACH"},
+        "recreate_if_changed": True,
     },
 ]
 
@@ -474,19 +479,21 @@ def _ensure_payment_events(connection: MongoDBConnection, db_name: str) -> list[
     return _ensure(connection, db_name, PAYMENT_EVENTS_COLLECTION, PAYMENT_EVENTS_INDEXES)
 
 
-def _drop_if_filter_changed(coll, spec: dict) -> None:
-    """Drop an existing index whose partial filter differs from the spec's.
+def _drop_if_definition_changed(coll, spec: dict) -> None:
+    """Drop an existing index whose partial filter or key list differs from the spec's.
 
-    `create_index` raises IndexOptionsConflict when a same-named index has different
-    options, so a changed filter needs a drop first. Uniqueness is unenforced between the
-    drop and the recreate, which is acceptable only for keys that cannot collide meanwhile.
+    `create_index` raises IndexOptionsConflict (a changed filter) or IndexKeySpecsConflict (a
+    changed key list) when a same-named index differs, so either change needs a drop first.
+    Uniqueness is unenforced between the drop and the recreate, which is acceptable only for keys
+    that cannot collide meanwhile.
     """
     existing = {i["name"]: i for i in coll.list_indexes()}.get(spec["name"])
     if existing is None:
         return
-    if existing.get("partialFilterExpression") == spec.get("partialFilterExpression"):
+    key_changed = "key" in existing and list(existing["key"].items()) != list(spec["keys"])
+    if existing.get("partialFilterExpression") == spec.get("partialFilterExpression") and not key_changed:
         return
-    logger.warning("Recreating index %s: partial filter changed", spec["name"])
+    logger.warning("Recreating index %s: key or partial filter changed", spec["name"])
     coll.drop_index(spec["name"])
 
 
@@ -497,7 +504,7 @@ def _ensure(connection: MongoDBConnection, db_name: str, collection: str, specs:
         opts = {k: v for k, v in spec.items()
                 if k not in ("name", "keys", "recreate_if_changed")}
         if spec.get("recreate_if_changed"):
-            _drop_if_filter_changed(coll, spec)
+            _drop_if_definition_changed(coll, spec)
         coll.create_index(spec["keys"], name=spec["name"], **opts)
         ensured.append(spec["name"])
     return ensured

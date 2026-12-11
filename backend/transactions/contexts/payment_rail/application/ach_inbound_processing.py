@@ -2,8 +2,10 @@
 demo (returns and NOCs).
 
 `receive` is the one entry point for an inbound file's text: store it once (`ach_inbound_files`),
-then apply its returns (`ach_returns`) and NOCs (`ach_noc`), then mark it PROCESSED once no item
-failed. A duplicate of a finished file and a refused file apply nothing; a duplicate of a file still
+then apply its returns (`ach_returns`), NOCs (`ach_noc`) and payment entries (`ach_inbound_entries`),
+then mark it PROCESSED once no item failed. A payment file carries the operator's delivery envelope
+(`window`, `settlementDate`). A file stored with an explained gap (`problems`, an open
+`ACH_FILE_INCOMPLETE`) stays RECEIVED until its retransmission ties out. A duplicate of a finished file and a refused file apply nothing; a duplicate of a file still
 RECEIVED (a run that crashed or had a failed item) applies what is left, each item being idempotent. The simulation helpers build the operator's file from
 the original entries the caller names (by payment id, or by a trace number Leafy never issued, the
 orphan) and feed it through `receive`, so the demo exercises the same path a real file would.
@@ -15,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from contexts.payment_rail.application import (
-    ach_entry_store, ach_inbound_files, ach_noc, ach_returns,
+    ach_entry_store, ach_inbound_entries, ach_inbound_files, ach_noc, ach_returns,
 )
 from contexts.payment_rail.domain import (
     ach_file_documents as files, ach_return_reasons as reasons,
@@ -29,20 +31,26 @@ _ORPHAN_DEFAULTS = {"original_transaction_code": "22", "sec_code": "PPD",
                     "company_id": "0000000000", "company_name": "UNKNOWN"}
 
 
-def receive(service, text: str, *, now: Optional[datetime] = None) -> dict:
+def receive(service, text: str, *, now: Optional[datetime] = None,
+            delivery: Optional[dict] = None) -> dict:
+    """`delivery` is the operator's envelope for a payment file, `{window, settlementDate}`; a
+    return or NOC file needs none."""
     now = now or datetime.now(timezone.utc)
-    stored = ach_inbound_files.store_inbound_file(service, text, now=now)
+    stored = ach_inbound_files.store_inbound_file(service, text, now=now, delivery=delivery)
     file_doc = stored["file"]
     base = {"achFileId": file_doc["achFileId"], "duplicate": stored["duplicate"],
             "status": file_doc["status"], "problems": stored["problems"]}
     if stored["parsed"] is None or file_doc["status"] == files.REJECTED:
-        return {**base, "returns": None, "nocs": None}
+        return {**base, "returns": None, "nocs": None, "entries": None}
     returns = ach_returns.process_returns(service, file_doc, stored["parsed"], now=now)
     nocs = ach_noc.process_nocs(service, file_doc, stored["parsed"], now=now)
-    if returns["failed"] or nocs["failed"]:
-        return {**base, "status": files.RECEIVED, "returns": returns, "nocs": nocs}
+    entries = ach_inbound_entries.process_entries(
+        service, stored["parsed"], file_doc, delivery, now)
+    result = {**base, "returns": returns, "nocs": nocs, "entries": entries}
+    if returns["failed"] or nocs["failed"] or entries["failed"] or file_doc.get("problems"):
+        return {**result, "status": files.RECEIVED}
     _mark_processed(service.db, file_doc, now)
-    return {**base, "status": files.PROCESSED, "returns": returns, "nocs": nocs}
+    return {**result, "status": files.PROCESSED}
 
 
 def _mark_processed(db, file_doc: dict, now: datetime) -> None:

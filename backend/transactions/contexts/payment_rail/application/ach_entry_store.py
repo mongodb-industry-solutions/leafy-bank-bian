@@ -21,6 +21,11 @@ def find(db, payment_id: str) -> Optional[dict]:
         {"paymentId": payment_id, "messageType": ex.ACH_ENTRY})
 
 
+def insert(db, execution: dict, *, session=None) -> None:
+    """Insert a new entry execution (the one an incoming entry gets when it is parsed)."""
+    db[ex.PAYMENT_EXECUTIONS].insert_one(execution, session=session)
+
+
 def find_by_trace(db, trace_number: str, ach_file_id: Optional[str] = None, *,
                   direction: str = ex.OUTBOUND) -> Optional[dict]:
     """The entry with this trace number. Trace numbers are unique across entries (a unique

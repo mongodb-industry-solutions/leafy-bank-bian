@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 
 from bson import ObjectId
 
@@ -45,8 +46,15 @@ STAGE = "9 exceptions"
 SERVICE = "financial-gateway"
 
 
-def record(ctx, *, reason: str, stage: str) -> dict:
+def record(ctx, *, reason: str, stage: str, session=None, service: str = SERVICE,
+           detail_extra: Optional[dict] = None) -> dict:
     """Open a UTA exception for the payment on `ctx`.
+
+    An incoming ACH entry reuses this (phase 6): `session` joins the entry's transaction,
+    `service` is the writing service (the exceptions schema allows `transactions-service`, not the
+    wire's `financial-gateway`) and `detail_extra` adds keys such as `cause`. Nothing here moves
+    money or holds funds in suspense: that is `resolve._fail`'s own step for a wire, so an ACH UTA
+    leaves the payment at RECEIVED with nothing posted.
 
     Deliberately NOT `process.exceptions.record_exception`: that writer refuses any category
     outside `OUTGOING_CATEGORIES` by design (*"UTA (incoming) or a typo — neither is this
@@ -64,7 +72,7 @@ def record(ctx, *, reason: str, stage: str) -> dict:
         "paymentId": payment_id,
         "category": exc_module.CATEGORY_UTA,
         "status": exc_module.STATUS_OPEN,
-    })
+    }, session=session)
     if existing is not None:
         return existing
 
@@ -78,7 +86,7 @@ def record(ctx, *, reason: str, stage: str) -> dict:
         "category": exc_module.CATEGORY_UTA,
         "status": exc_module.STATUS_OPEN,
         "severity": exc_module.SEVERITY_ACTION_REQUIRED,
-        "source": {"stage": stage, "service": SERVICE},
+        "source": {"stage": stage, "service": service},
         "detail": {
             "reason": reason,
             # What the sender claimed, so the operator can see it without opening the
@@ -89,16 +97,19 @@ def record(ctx, *, reason: str, stage: str) -> dict:
             "closestAccountId": resolution.get("matchedAccountId"),
             "amount": ctx.instructed_amount,
             "currency": ctx.instructed_currency,
+            **(detail_extra or {}),
         },
         "resolution": None,
         "agent": None,
         "createdAt": now,
         "updatedAt": now,
-        "sourceSystem": SERVICE,
+        "sourceSystem": service,
     }
     try:
-        coll.insert_one(doc)
+        coll.insert_one(doc, session=session)
     except Exception as insert_error:  # DuplicateKeyError under the unique partial index
+        if session is not None:
+            raise  # the transaction is aborted and cannot re-read; the caller's retry finds the row
         existing = coll.find_one({
             "paymentId": payment_id,
             "category": exc_module.CATEGORY_UTA,

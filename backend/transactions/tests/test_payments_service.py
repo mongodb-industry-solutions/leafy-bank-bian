@@ -175,6 +175,14 @@ class FakeCollection:
             self._set(doc, field, (self._get(doc, field) or 0) + delta)
         for field, val in update.get("$set", {}).items():
             self._set(doc, field, val)
+        for field, val in update.get("$addToSet", {}).items():
+            existing = self._get(doc, field)
+            if existing is None:
+                existing = []
+                self._set(doc, field, existing)
+            for item in (val["$each"] if isinstance(val, dict) and "$each" in val else [val]):
+                if item not in existing:
+                    existing.append(item)
         # $push backs lifecycle.events (one at a time) and payments.checks[] (a whole
         # stage's worth via $each). No $slice — both arrays are append-only.
         for field, val in update.get("$push", {}).items():

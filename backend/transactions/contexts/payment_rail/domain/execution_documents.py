@@ -116,6 +116,18 @@ _ACH_TRANSITIONS = {
     ACKNOWLEDGED: {REJECTED},                 # the operator's entry reject notice follows the file ack
 }
 
+# The queue of an entry Leafy RECEIVES as RDFI (phase 6): RECEIVED when parsed, QUEUED when it
+# passed validation and waits for the window's settlement, HELD while an exception is open, SETTLED
+# once it posted. A held entry returns to QUEUED when an operator retries it. Returns and NOCs Leafy
+# sends are further documents, as outbound.
+HELD = "HELD"
+SETTLED = "SETTLED"
+_ACH_INBOUND_TRANSITIONS = {
+    RECEIVED_STATUS: {QUEUED, HELD},
+    QUEUED: {HELD, SETTLED},
+    HELD: {QUEUED},
+}
+
 
 def status_report_execution(
     *,
@@ -347,6 +359,26 @@ def ach_entry_execution(
     }
 
 
+def ach_inbound_entry_execution(*, payment: dict, now: datetime, trace_number: Optional[str],
+                                oid: Optional[ObjectId] = None) -> dict:
+    """The execution record of one entry Leafy received as RDFI, created RECEIVED when the entry
+    is parsed (decision 2, ACH-DR-3). Same `nacha.entry` shape as an outbound entry, `direction
+    INBOUND`. `trace_number` is None only for an entry that carries Leafy's own ODFI id (ON_US_ENTRY):
+    it would collide with the outbound entry on the global unique `traceNumber` index, so the
+    trace stays on the payment's `achDetails` alone."""
+    ach = payment.get("achDetails") or {}
+    return {
+        **ach_entry_execution(payment=payment, now=now, oid=oid),
+        "direction": INBOUND,
+        "approvalState": None,
+        "traceNumber": trace_number,
+        "achFileId": ach.get("achFileId"),
+        "window": ach.get("window"),
+        "settlementDate": ach.get("settlementDate"),
+        "status": RECEIVED_STATUS,
+    }
+
+
 def inbound_key(original_trace_number: str, code: str) -> str:
     """The idempotency key of a return (R-code) or NOC (C-code): one per original trace number and
     code. A single string so one unique partial index guards both (`idx_payment_execution_inbound_key_unique`)."""
@@ -438,15 +470,22 @@ def advance_ach_entry(current_status: str, new_status: str, *, now: datetime,
                       trace_number: Optional[str] = None, ach_file_id: Optional[str] = None,
                       batch_number: Optional[int] = None,
                       rail_status: Optional[dict] = None,
-                      approval_state: Optional[str] = None) -> dict:
+                      approval_state: Optional[str] = None,
+                      inbound: bool = False, details: Optional[dict] = None) -> dict:
     """The one `$set` that moves an ACH entry execution forward in place.
+
+    `inbound` selects the queue of an entry Leafy received (RECEIVED, QUEUED, HELD, SETTLED); its
+    `$set` is the status, a `<status>At` stamp and the caller's `details` (the decision, a pending NOC).
 
     Raises ValueError for a transition the queue does not allow. Only the fields that belong to
     the new state are set: batching sets the file, batch and trace; transmission stamps
     `submittedAt`; an acknowledgement or rejection stamps `acknowledgedAt` and `railStatus`.
     """
-    if new_status not in _ACH_TRANSITIONS.get(current_status, set()):
+    table = _ACH_INBOUND_TRANSITIONS if inbound else _ACH_TRANSITIONS
+    if new_status not in table.get(current_status, set()):
         raise ValueError(f"ACH entry cannot move from {current_status} to {new_status}")
+    if inbound:
+        return {"status": new_status, f"{new_status.lower()}At": now, **(details or {})}
     update: dict = {"status": new_status}
     if new_status == BATCHED:
         update.update({"traceNumber": trace_number, "achFileId": ach_file_id,

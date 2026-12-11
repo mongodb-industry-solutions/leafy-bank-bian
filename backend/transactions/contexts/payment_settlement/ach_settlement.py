@@ -43,8 +43,8 @@ def run_settlement(service, *, window: str, settlement_date: date, direction: st
                    config: ach_config.AchConfig = ach_config.DEFAULT_CONFIG) -> dict:
     db = service.db
     now = now or datetime.now(timezone.utc)
-    key = {"rail": ach_position.RAIL, "window": window, "direction": direction,
-           "valueDate": settlement_date.isoformat()}
+    key = ach_position.position_key(window=window, direction=direction,
+                                    value_date=settlement_date.isoformat())
     position = db["settlementPositions"].find_one(key)
     if position is None:
         raise LookupError(f"no ACH settlement position for {window} on {settlement_date}")
