@@ -61,6 +61,10 @@ CATEGORY_ACH_FILE_REJECTED = "ACH_FILE_REJECTED"
 # ACH phase 5: a settled entry came back (R-code), or a return that cannot be applied.
 CATEGORY_ACH_ENTRY_RETURNED = "ACH_ENTRY_RETURNED"
 CATEGORY_ACH_RETURN_EXCEPTION = "ACH_RETURN_EXCEPTION"
+# ACH phase 6: an incoming entry held instead of posted, and an incoming file whose controls do not
+# tie out. (Constants and schema only until the build items that write them.)
+CATEGORY_ACH_INBOUND_HELD = "ACH_INBOUND_HELD"
+CATEGORY_ACH_FILE_INCOMPLETE = "ACH_FILE_INCOMPLETE"
 # UTA is reserved for the incoming Repair/Return flow (FR-9.IN4) and is never written by
 # this outgoing path — it lives in the stub's enum so the incoming build adds no reshape.
 CATEGORY_UTA = "UTA"
@@ -78,6 +82,8 @@ OUTGOING_CATEGORIES = (
     CATEGORY_ACH_FILE_REJECTED,
     CATEGORY_ACH_ENTRY_RETURNED,
     CATEGORY_ACH_RETURN_EXCEPTION,
+    CATEGORY_ACH_INBOUND_HELD,
+    CATEGORY_ACH_FILE_INCOMPLETE,
 )
 
 STATUS_OPEN = "OPEN"
@@ -101,6 +107,11 @@ ACTION_LINK_STATEMENT_ENTRY = "LINK_STATEMENT_ENTRY"
 ACTION_POST_ADJUSTMENT = "POST_ADJUSTMENT"
 # ACH: an operator approves reversing the customer posting of a rejected entry (A-R1).
 ACTION_REVERSE_POSTING = "REVERSE_POSTING"
+# ACH phase 6: re-run the decision for a held incoming entry; ask the operator to resend an
+# incomplete file; the system's resolution once the retransmitted file ties out.
+ACTION_RETRY_POSTING = "RETRY_POSTING"
+ACTION_REQUEST_RETRANSMISSION = "REQUEST_RETRANSMISSION"
+ACTION_RETRANSMISSION_RECEIVED = "RETRANSMISSION_RECEIVED"
 # Not a resolution: recorded in `escalation{}`, the exception stays OPEN (A4 D4).
 ACTION_ESCALATE_TO_CORRESPONDENT = "ESCALATE_TO_CORRESPONDENT"
 
@@ -108,8 +119,17 @@ ACTION_ESCALATE_TO_CORRESPONDENT = "ESCALATE_TO_CORRESPONDENT"
 SUBJECT_STATEMENT_LINE = "STATEMENT_LINE"
 SUBJECT_ACH_RETURN_ITEM = "ACH_RETURN_ITEM"
 SUBJECT_ACH_FILE = "ACH_FILE"
-PAYMENTLESS_SUBJECTS = frozenset({SUBJECT_STATEMENT_LINE, SUBJECT_ACH_RETURN_ITEM, SUBJECT_ACH_FILE})
+SUBJECT_ACH_MALFORMED_ENTRY = "ACH_MALFORMED_ENTRY"
+PAYMENTLESS_SUBJECTS = frozenset({SUBJECT_STATEMENT_LINE, SUBJECT_ACH_RETURN_ITEM, SUBJECT_ACH_FILE,
+                                  SUBJECT_ACH_MALFORMED_ENTRY})
 
+# The incoming ACH saga numbers its stages from the RDFI's side, so its strings repeat the numbers
+# the outgoing ones use. `resolve.py` already writes "2 resolve beneficiary" for UTA.
+SOURCE_STAGE_ACH_RECEIVE = "1 receive"
+SOURCE_STAGE_ACH_VALIDATE = "2 validate"
+SOURCE_STAGE_RESOLVE_BENEFICIARY = "2 resolve beneficiary"
+SOURCE_STAGE_ACH_DECIDE = "4 decide"
+SOURCE_STAGE_ACH_POST = "6 post"
 SOURCE_STAGE_VALIDATE = "3 validate"
 SOURCE_STAGE_EXECUTE = "5 execute"
 SOURCE_STAGE_SETTLE = "7 settle"
@@ -138,6 +158,8 @@ _SEVERITY_FOR = {
     CATEGORY_ACH_FILE_REJECTED: SEVERITY_ACTION_REQUIRED,
     CATEGORY_ACH_ENTRY_RETURNED: SEVERITY_ACTION_REQUIRED,
     CATEGORY_ACH_RETURN_EXCEPTION: SEVERITY_ACTION_REQUIRED,
+    CATEGORY_ACH_INBOUND_HELD: SEVERITY_ACTION_REQUIRED,
+    CATEGORY_ACH_FILE_INCOMPLETE: SEVERITY_ACTION_REQUIRED,
 }
 
 

@@ -226,6 +226,10 @@ for _s in _REJECTABLE_IN_FLIGHT:
 # An incoming payment held at RECEIVED as Unable to Apply has its funds in suspense: the bank holds
 # them, so it can return them (wire returns plan D6). The only pre-acceptance edge to RETURNED.
 TRANSITIONS[RECEIVED] = TRANSITIONS[RECEIVED] | {RETURNED}
+# An incoming ACH entry the RDFI holds before posting sits in one of these states; the operator can
+# still return it (R-code), so each has the same edge. Nothing else about them changes.
+for _s in (VALIDATED, ENRICHED, FINAL_VALIDATED):
+    TRANSITIONS[_s] = TRANSITIONS[_s] | {RETURNED}
 for _t in TERMINALS:
     TRANSITIONS[_t] = frozenset()
 

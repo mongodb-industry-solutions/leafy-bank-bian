@@ -198,6 +198,12 @@ def test_ach_files_are_registered_with_unique_id_and_file_hash():
     assert names["idx_ach_file_id_unique"]["unique"] and names["idx_ach_file_hash_unique"]["unique"]
 
 
+def test_the_inbound_file_hash_key_is_partial_on_direction_and_recreated_on_change():
+    spec = _spec(ensure_indexes.ACH_FILES_INDEXES, "idx_ach_file_hash_unique")
+    assert spec["partialFilterExpression"] == {"direction": "INBOUND", "fileHash": {"$type": "string"}}
+    assert spec["recreate_if_changed"]
+
+
 def test_the_ach_files_collection_is_registered(monkeypatch):
     seen = []
     monkeypatch.setattr(ensure_indexes, "_ensure",

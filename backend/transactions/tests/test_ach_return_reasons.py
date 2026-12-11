@@ -33,6 +33,14 @@ def test_the_corporate_unauthorized_code_is_a_ccd_debit_only():
         r.resolve_return("R29", "DEBIT", "PPD")
 
 
+@pytest.mark.parametrize("direction", ["CREDIT", "DEBIT"])
+@pytest.mark.parametrize("sec_code", ["PPD", "CCD"])
+def test_account_frozen_returns_either_direction_and_either_sec_code(direction, sec_code):
+    reason = r.resolve_return("R16", direction, sec_code)
+    assert reason.code == "R16" and reason.initiator == "RDFI"
+    assert r.return_text("R16").startswith("Account frozen")
+
+
 @pytest.mark.parametrize("code", [None, "", "R99", "AC04", 3])
 def test_an_unknown_code_is_refused_and_lists_the_valid_ones(code):
     with pytest.raises(r.ReturnReasonError, match="R01"):

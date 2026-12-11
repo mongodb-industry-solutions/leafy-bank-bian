@@ -21,10 +21,13 @@ def find(db, payment_id: str) -> Optional[dict]:
         {"paymentId": payment_id, "messageType": ex.ACH_ENTRY})
 
 
-def find_by_trace(db, trace_number: str, ach_file_id: Optional[str] = None) -> Optional[dict]:
+def find_by_trace(db, trace_number: str, ach_file_id: Optional[str] = None, *,
+                  direction: str = ex.OUTBOUND) -> Optional[dict]:
     """The entry with this trace number. Trace numbers are unique across entries (a unique
-    index), so `ach_file_id` only narrows the match when a caller already knows the file."""
-    query = {"messageType": ex.ACH_ENTRY, "traceNumber": trace_number}
+    index), so `ach_file_id` only narrows the match when a caller already knows the file.
+    `direction` keeps the ODFI paths (returns, NOC, rejects) off the entries Leafy received
+    as RDFI, whose trace numbers come from other banks and can collide with ours."""
+    query = {"messageType": ex.ACH_ENTRY, "traceNumber": trace_number, "direction": direction}
     if ach_file_id is not None:
         query["achFileId"] = ach_file_id
     return db[ex.PAYMENT_EXECUTIONS].find_one(query)

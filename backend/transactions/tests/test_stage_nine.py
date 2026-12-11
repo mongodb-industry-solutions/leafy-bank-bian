@@ -31,6 +31,9 @@ from process.exceptions import (
     ACTION_REPAIR,
     ACTION_RETRY_SETTLEMENT,
     ACTION_RETURN,
+    ACTION_RETRY_POSTING,
+    ACTION_REQUEST_RETRANSMISSION,
+    ACTION_RETRANSMISSION_RECEIVED,
     ACTION_RETURN_FUNDS,
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_RECONCILIATION_DISCREPANCY,
@@ -47,6 +50,11 @@ from process.exceptions import (
     SOURCE_STAGE_SETTLE,
     SOURCE_STAGE_EXECUTE,
     SOURCE_STAGE_VALIDATE,
+    SOURCE_STAGE_ACH_RECEIVE,
+    SOURCE_STAGE_ACH_VALIDATE,
+    SOURCE_STAGE_RESOLVE_BENEFICIARY,
+    SOURCE_STAGE_ACH_DECIDE,
+    SOURCE_STAGE_ACH_POST,
     STATUS_DISMISSED,
     STATUS_OPEN,
     STATUS_RESOLVED,
@@ -97,17 +105,18 @@ def test_the_category_status_severity_action_enums_are_the_authored_set():
         "SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED",
         "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT",
         "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "ACH_ENTRY_RETURNED",
-        "ACH_RETURN_EXCEPTION", "UTA",
+        "ACH_RETURN_EXCEPTION", "ACH_INBOUND_HELD", "ACH_FILE_INCOMPLETE", "UTA",
     }
     assert set(p["status"]["enum"]) == {"OPEN", "RESOLVED", "DISMISSED"}
     assert set(p["severity"]["enum"]) == {"ACTION_REQUIRED", "INFORMATIONAL"}
     assert set(p["resolution"]["properties"]["action"]["enum"]) == {
         "RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS",
         "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT",
-        "REVERSE_POSTING",
+        "REVERSE_POSTING", "RETRY_POSTING", "REQUEST_RETRANSMISSION", "RETRANSMISSION_RECEIVED",
     }
     assert set(p["source"]["properties"]["stage"]["enum"]) == {
         "3 validate", "5 execute", "7 settle", "8 reconcile",
+        "1 receive", "2 validate", "2 resolve beneficiary", "4 decide", "6 post",
     }
     assert set(p["source"]["properties"]["service"]["enum"]) == {
         "transactions-service", "ledger-service",
@@ -214,9 +223,12 @@ def test_the_code_enum_constants_match_the_authored_stub():
         ACTION_RETRY_SETTLEMENT, ACTION_RETURN_FUNDS, ACTION_ACCEPT_DISCREPANCY,
         ACTION_DISMISS, ACTION_REPAIR, ACTION_RETURN, ACTION_RECHECK,
         ACTION_LINK_STATEMENT_ENTRY, ACTION_POST_ADJUSTMENT, ACTION_REVERSE_POSTING,
+        ACTION_RETRY_POSTING, ACTION_REQUEST_RETRANSMISSION, ACTION_RETRANSMISSION_RECEIVED,
     } == set(p["resolution"]["properties"]["action"]["enum"])
     assert {
         SOURCE_STAGE_VALIDATE, SOURCE_STAGE_EXECUTE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
+        SOURCE_STAGE_ACH_RECEIVE, SOURCE_STAGE_ACH_VALIDATE, SOURCE_STAGE_RESOLVE_BENEFICIARY,
+        SOURCE_STAGE_ACH_DECIDE, SOURCE_STAGE_ACH_POST,
     } == set(p["source"]["properties"]["stage"]["enum"])
     assert {SERVICE_TRANSACTIONS, SERVICE_LEDGER} == set(p["source"]["properties"]["service"]["enum"])
 
@@ -1104,3 +1116,14 @@ def test_f4_failed_retry_surfaces_the_original_error_when_reopen_collides(servic
         service.resolve_exception(
             exc["exceptionId"], action=ACTION_RETRY_SETTLEMENT, new_settlement_outcome="MATCHED",
         )
+
+
+def test_the_phase_six_subject_kind_and_causes_are_declared_and_the_malformed_entry_has_no_payment():
+    from process.exceptions import PAYMENTLESS_SUBJECTS, SUBJECT_ACH_MALFORMED_ENTRY
+    p = _stub_schema()["properties"]
+    assert SUBJECT_ACH_MALFORMED_ENTRY in p["subjectRef"]["properties"]["kind"]["enum"]
+    assert SUBJECT_ACH_MALFORMED_ENTRY in PAYMENTLESS_SUBJECTS
+    assert {"WRONG_RDFI", "ON_US_ENTRY", "UNSUPPORTED_ENTRY", "NO_ACCOUNT", "ACCOUNT_CLOSED",
+            "ACCOUNT_RESTRICTED", "FRAUD_REVIEW", "INSUFFICIENT_FUNDS", "DUPLICATE_CONFLICT",
+            "ORPHAN", "DUPLICATE", "OUTSIDE_WINDOW", "NOT_SETTLED", "INVALID_REASON",
+            "AMOUNT_MISMATCH"} <= set(p["detail"]["properties"]["cause"]["enum"])

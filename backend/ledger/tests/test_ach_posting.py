@@ -130,6 +130,24 @@ def test_a_debit_is_money_flowing_in_even_though_leafy_originates_it():
     assert money_flows_in({"direction": "INBOUND", "rail": "WIRE"}) is True
 
 
+def test_customer_credited_is_inbound_xor_an_ach_debit():
+    from workers.settlement_worker import customer_credited, money_flows_in
+    for direction, ach_direction, expected in [
+            ("OUTBOUND", "CREDIT", False), ("OUTBOUND", "DEBIT", True),
+            ("INBOUND", "CREDIT", True),
+            ("INBOUND", "DEBIT", False)]:       # an incoming debit takes the customer's money out
+        payment = {"rail": "ACH", "direction": direction, "achDetails": {"direction": ach_direction}}
+        assert customer_credited(payment) is expected, payment
+        assert money_flows_in(payment) is expected, payment
+
+
+def test_an_incoming_ach_debit_settles_as_an_outgoing_payment_shape():
+    from workers.settlement_worker import build_settlement_event
+    payment = {**_PAYMENT, "direction": "INBOUND", "achDetails": {"direction": "DEBIT"}}
+    event = build_settlement_event(payment, {**_TXN, "amount": 500.0}, _CLEARING, _COA)
+    assert (event["debitLeg"]["glAccountCode"], event["creditLeg"]["glAccountCode"]) == ("1132", "1121")
+
+
 def test_a_settled_debit_posts_the_inbound_mirror_and_clearing_nets_to_zero():
     customer_credit = decompose_principal_payment(           # Dr clearing / Cr customer, at settlement
         amount=500.0, currency="USD", debtor_account=_CLEARING, creditor_account=_CUSTOMER, coa=_COA)

@@ -18,8 +18,8 @@
         },
         "category": {
           "bsonType": "string",
-          "enum": ["SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED", "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT", "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "ACH_ENTRY_RETURNED", "ACH_RETURN_EXCEPTION", "UTA"],
-          "description": "ACH_ENTRY_REJECTED: the ACH operator refused one entry after its file was acknowledged (the customer posting still needs an approved reversal). ACH_FILE_REJECTED: the operator refused a whole file, or Leafy refused an inbound one. ACH_ENTRY_RETURNED: a settled entry came back with an R-code, matched by trace number (the customer posting still needs an approved reversal). ACH_RETURN_EXCEPTION: a return Leafy cannot apply (detail.cause ORPHAN, DUPLICATE, OUTSIDE_WINDOW, NOT_SETTLED, INVALID_REASON or AMOUNT_MISMATCH); nothing is posted. UTA reserved for the incoming Repair/Return flow (FR-9.IN4) — never written by the outgoing path. RECONCILIATION_MISSING (an outbound wire with no correspondent statement line by settlementPositions.expectedWindow.by) and ORPHANED_SETTLEMENT (a statement line no payment claims) are written by the ledger (reconciliation plan A3; pending Doina sign-off)."
+          "enum": ["SETTLEMENT_UNMATCHED", "SETTLEMENT_RETURNED", "SETTLEMENT_DELAYED", "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT", "DUPLICATE_SIGNAL", "ACH_ENTRY_REJECTED", "ACH_FILE_REJECTED", "ACH_ENTRY_RETURNED", "ACH_RETURN_EXCEPTION", "ACH_INBOUND_HELD", "ACH_FILE_INCOMPLETE", "UTA"],
+          "description": "ACH_ENTRY_REJECTED: the ACH operator refused one entry after its file was acknowledged (the customer posting still needs an approved reversal). ACH_FILE_REJECTED: the operator refused a whole file, or Leafy refused an inbound one. ACH_ENTRY_RETURNED: a settled entry came back with an R-code, matched by trace number (the customer posting still needs an approved reversal). ACH_RETURN_EXCEPTION: a return Leafy cannot apply (detail.cause ORPHAN, DUPLICATE, OUTSIDE_WINDOW, NOT_SETTLED, INVALID_REASON or AMOUNT_MISMATCH); nothing is posted. ACH_INBOUND_HELD: an incoming ACH entry Leafy holds instead of posting (detail.cause WRONG_RDFI, ON_US_ENTRY, UNSUPPORTED_ENTRY, ACCOUNT_CLOSED, ACCOUNT_RESTRICTED, FRAUD_REVIEW, INSUFFICIENT_FUNDS or DUPLICATE_CONFLICT); an operator retries posting or returns it before the return deadline. ACH_FILE_INCOMPLETE: an incoming file whose control totals differ from the parsed entries by exactly the malformed entries; the rest of the file is applied and the gap stays open until a retransmission ties out. UTA reserved for the incoming Repair/Return flow (FR-9.IN4) — never written by the outgoing path. RECONCILIATION_MISSING (an outbound wire with no correspondent statement line by settlementPositions.expectedWindow.by) and ORPHANED_SETTLEMENT (a statement line no payment claims) are written by the ledger (reconciliation plan A3; pending Doina sign-off)."
         },
         "status": {
           "bsonType": "string",
@@ -37,7 +37,7 @@
           "properties": {
             "stage": {
               "bsonType": "string",
-              "enum": ["3 validate", "5 execute", "7 settle", "8 reconcile"],
+              "enum": ["1 receive", "2 validate", "2 resolve beneficiary", "3 validate", "4 decide", "5 execute", "6 post", "7 settle", "8 reconcile"],
               "description": "The lifecycle stage whose detection raised the exception."
             },
             "service": {
@@ -62,7 +62,7 @@
             "achFileId": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_REJECTED / ACH_FILE_REJECTED: the file the entry was sent in."},
             "traceNumber": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_REJECTED: the entry's 15-digit trace number."},
             "originalTraceNumber": {"bsonType": ["string", "null"], "description": "ACH_ENTRY_RETURNED / ACH_RETURN_EXCEPTION: the trace number of the original entry the return names."},
-            "cause": {"bsonType": ["string", "null"], "enum": ["ORPHAN", "DUPLICATE", "OUTSIDE_WINDOW", "NOT_SETTLED", "INVALID_REASON", "AMOUNT_MISMATCH", null], "description": "ACH_RETURN_EXCEPTION: why the return was not applied."},
+            "cause": {"bsonType": ["string", "null"], "enum": ["ORPHAN", "DUPLICATE", "OUTSIDE_WINDOW", "NOT_SETTLED", "INVALID_REASON", "AMOUNT_MISMATCH", "WRONG_RDFI", "ON_US_ENTRY", "UNSUPPORTED_ENTRY", "NO_ACCOUNT", "ACCOUNT_CLOSED", "ACCOUNT_RESTRICTED", "FRAUD_REVIEW", "INSUFFICIENT_FUNDS", "DUPLICATE_CONFLICT", null], "description": "ACH_RETURN_EXCEPTION: why the return was not applied. ACH_INBOUND_HELD: why the incoming entry was held."},
             "items": {"bsonType": ["array", "null"], "description": "ACH_RETURN_EXCEPTION: every held item for this payment, so a second hold while one is OPEN is recorded rather than swallowed. Each item is {achFileId, originalTraceNumber, returnCode, cause, discrepancyReason, at}; a retried item is appended once."},
             "currency": {"bsonType": ["string", "null"]},
             "bookingDate": {"bsonType": ["string", "date", "null"], "description": "ORPHANED_SETTLEMENT: the line's booking date."}
@@ -70,9 +70,9 @@
         },
         "subjectRef": {
           "bsonType": ["object", "null"],
-          "description": "Set when the exception's subject is not a payment. ORPHANED_SETTLEMENT: the camt.053 statement line (canonicalJsonStorage, purpose ACCOUNT_STATEMENT) no internal record claims. ACH_RETURN_ITEM: a return that names no entry of ours (carries `traceNumber` and `returnCode`). ACH_FILE: an inbound ACH file Leafy refused (carries `achFileId`).",
+          "description": "Set when the exception's subject is not a payment. ORPHANED_SETTLEMENT: the camt.053 statement line (canonicalJsonStorage, purpose ACCOUNT_STATEMENT) no internal record claims. ACH_RETURN_ITEM: a return that names no entry of ours (carries `traceNumber` and `returnCode`). ACH_FILE: an inbound ACH file Leafy refused (carries `achFileId`). ACH_MALFORMED_ENTRY: an entry of an incoming file that did not parse (carries `achFileId` and `traceNumber` when readable).",
           "properties": {
-            "kind": {"bsonType": "string", "enum": ["STATEMENT_LINE", "ACH_RETURN_ITEM", "ACH_FILE"]},
+            "kind": {"bsonType": "string", "enum": ["STATEMENT_LINE", "ACH_RETURN_ITEM", "ACH_FILE", "ACH_MALFORMED_ENTRY"]},
             "paymentMessageId": {"bsonType": "string"},
             "lineNo": {"bsonType": "int"},
             "achFileId": {"bsonType": "string"},
@@ -87,8 +87,8 @@
           "properties": {
             "action": {
               "bsonType": "string",
-              "enum": ["RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS", "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT", "REVERSE_POSTING"],
-              "description": "REPAIR/RETURN reserved for incoming UTA (FR-9.IN2) — never written this stage. RECHECK: the ledger auto-resolves a RECONCILIATION_MISSING once the statement line arrives (plan A3 D2); A4 adds it as an operator action. LINK_STATEMENT_ENTRY (A4): an operator paired a statement line with a payment — closes the MISSING + ORPHANED twin together. POST_ADJUSTMENT (A4): a DEBT wire's correspondent charge booked Dr 5214 / Cr nostro; reconciliation closes the leg once the -ADJ event posts. REVERSE_POSTING (ACH): an operator approved reversing the customer posting of a rejected or returned ACH entry; it reuses the reject reversal and is idempotent. ESCALATE_TO_CORRESPONDENT is never a resolution — it is recorded in escalation{} and the exception stays OPEN."
+              "enum": ["RETRY_SETTLEMENT", "RETURN_FUNDS", "ACCEPT_DISCREPANCY", "DISMISS", "REPAIR", "RETURN", "RECHECK", "LINK_STATEMENT_ENTRY", "POST_ADJUSTMENT", "REVERSE_POSTING", "RETRY_POSTING", "REQUEST_RETRANSMISSION", "RETRANSMISSION_RECEIVED"],
+              "description": "REPAIR/RETURN reserved for incoming UTA (FR-9.IN2) — never written this stage. RECHECK: the ledger auto-resolves a RECONCILIATION_MISSING once the statement line arrives (plan A3 D2); A4 adds it as an operator action. LINK_STATEMENT_ENTRY (A4): an operator paired a statement line with a payment — closes the MISSING + ORPHANED twin together. POST_ADJUSTMENT (A4): a DEBT wire's correspondent charge booked Dr 5214 / Cr nostro; reconciliation closes the leg once the -ADJ event posts. REVERSE_POSTING (ACH): an operator approved reversing the customer posting of a rejected or returned ACH entry; it reuses the reject reversal and is idempotent. RETRY_POSTING (ACH_INBOUND_HELD): the operator re-ran the decision for a held incoming entry. REQUEST_RETRANSMISSION (ACH_FILE_INCOMPLETE): the operator asked the ACH operator to resend the file. RETRANSMISSION_RECEIVED (ACH_FILE_INCOMPLETE): the system auto-resolves once a retransmitted file ties out. ESCALATE_TO_CORRESPONDENT is never a resolution — it is recorded in escalation{} and the exception stays OPEN."
             },
             "by": {"bsonType": "string", "description": "'payments-operations' for an operator action; a service actor when the system auto-resolves (e.g. RETRY_SETTLEMENT landing MATCHED)."},
             "at": {"bsonType": "date"},

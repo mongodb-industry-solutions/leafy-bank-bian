@@ -48,6 +48,7 @@ _RETURNS: dict[str, tuple[str, frozenset, frozenset]] = {
     "R10": ("Customer advises not authorized", frozenset({DEBIT}), frozenset({PPD})),
     "R11": ("Customer advises entry not in accordance with the authorization",
             frozenset({DEBIT}), frozenset({PPD})),
+    "R16": ("Account frozen / entry returned per OFAC instruction", _BOTH_DIRECTIONS, _BOTH_SEC),
     "R29": ("Corporate customer advises not authorized", frozenset({DEBIT}), frozenset({CCD})),
 }
 

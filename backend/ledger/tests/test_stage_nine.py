@@ -20,6 +20,9 @@ from services.exceptions_service import (
     SUBJECT_STATEMENT_LINE,
     SUBJECT_ACH_RETURN_ITEM,
     SUBJECT_ACH_FILE,
+    SUBJECT_ACH_MALFORMED_ENTRY,
+    CATEGORY_ACH_INBOUND_HELD,
+    CATEGORY_ACH_FILE_INCOMPLETE,
     CATEGORY_DUPLICATE_SIGNAL,
     CATEGORY_RECONCILIATION_DISCREPANCY,
     CATEGORY_SETTLEMENT_DELAYED,
@@ -155,16 +158,18 @@ def test_the_ledger_code_enum_constants_match_the_authored_stub():
         CATEGORY_RECONCILIATION_MISSING, CATEGORY_ORPHANED_SETTLEMENT,
         CATEGORY_DUPLICATE_SIGNAL, CATEGORY_ACH_ENTRY_REJECTED, CATEGORY_ACH_FILE_REJECTED,
         CATEGORY_ACH_ENTRY_RETURNED, CATEGORY_ACH_RETURN_EXCEPTION, CATEGORY_UTA,
+        CATEGORY_ACH_INBOUND_HELD, CATEGORY_ACH_FILE_INCOMPLETE,
     } == set(p["category"]["enum"])
     assert ACTION_RECHECK in p["resolution"]["properties"]["action"]["enum"]
     assert ACTION_LINK_STATEMENT_ENTRY in p["resolution"]["properties"]["action"]["enum"]
-    assert {SUBJECT_STATEMENT_LINE, SUBJECT_ACH_RETURN_ITEM, SUBJECT_ACH_FILE} == set(
+    assert {SUBJECT_STATEMENT_LINE, SUBJECT_ACH_RETURN_ITEM, SUBJECT_ACH_FILE,
+            SUBJECT_ACH_MALFORMED_ENTRY} == set(
         p["subjectRef"]["properties"]["kind"]["enum"])
     assert {STATUS_OPEN, STATUS_RESOLVED, STATUS_DISMISSED} == set(p["status"]["enum"])
     assert {SEVERITY_ACTION_REQUIRED, SEVERITY_INFORMATIONAL} == set(p["severity"]["enum"])
     assert {
         SOURCE_STAGE_VALIDATE, SOURCE_STAGE_EXECUTE, SOURCE_STAGE_SETTLE, SOURCE_STAGE_RECONCILE,
-    } == set(p["source"]["properties"]["stage"]["enum"])
+    } <= set(p["source"]["properties"]["stage"]["enum"])      # the ledger writes only its own stages
     assert {SERVICE_TRANSACTIONS, SERVICE_LEDGER} == set(p["source"]["properties"]["service"]["enum"])
 
 

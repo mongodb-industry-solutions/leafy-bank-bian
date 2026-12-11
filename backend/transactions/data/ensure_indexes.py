@@ -235,13 +235,17 @@ SETTLEMENT_POSITIONS_INDEXES = [
 
 # `achFiles` (ACH-DR-2): one document per outbound or inbound file. `fileHash` is the
 # idempotency key for an inbound file, so a re-delivered file collides instead of posting twice.
+# The key is partial on `direction`, so an outbound file with the same bytes cannot collide with an
+# inbound one. Rollout: the index first shipped without the direction filter; `recreate_if_changed`
+# drops and recreates it on the next run (uniqueness is unenforced between the two calls).
 ACH_FILES_INDEXES = [
     {"name": "idx_ach_file_id_unique", "keys": [("achFileId", ASCENDING)], "unique": True},
     {
         "name": "idx_ach_file_hash_unique",
         "keys": [("fileHash", ASCENDING)],
         "unique": True,
-        "partialFilterExpression": {"fileHash": {"$type": "string"}},
+        "partialFilterExpression": {"direction": "INBOUND", "fileHash": {"$type": "string"}},
+        "recreate_if_changed": True,
     },
     {"name": "idx_ach_files_direction_status", "keys": [("direction", ASCENDING), ("status", ASCENDING)]},
     {"name": "idx_ach_files_window_date", "keys": [("window", ASCENDING), ("settlementDate", ASCENDING)]},

@@ -71,6 +71,16 @@ class PostedReversal(NamedTuple):
     amount: float
 
 
+def customer_credited(payment: dict) -> bool:
+    """True when the payment's original posting credited the customer: an incoming wire or ACH
+    credit, or an outgoing ACH debit. `direction INBOUND` xor (`rail ACH` and `achDetails.direction
+    DEBIT`). Mirrors `customer_credited` in ledger `workers/settlement_worker.py` (the services do
+    not import each other; `test_compensation_parity` pins the two copies)."""
+    inbound = payment.get("direction") == "INBOUND"
+    ach_debit = payment.get("rail") == "ACH" and (payment.get("achDetails") or {}).get("direction") == "DEBIT"
+    return inbound != ach_debit
+
+
 def reverse_posting(collections: Any, payment: dict, *, session, now: datetime) -> PostedReversal:
     """Move a payment's principal back: debtor up, clearing `1131` down, plus the compensating
     `transactions` doc (`reversalOf` set) the ledger posts as swapped legs via CDC.
@@ -104,11 +114,11 @@ def reverse_posting(collections: Any, payment: dict, *, session, now: datetime) 
     if c.transactions.find_one({"reversalOf": original_txn_id}, {"_id": 1}, session=session):
         raise ReversalExists(already)
 
-    # A returned outgoing ACH DEBIT is the mirror: its original posting credited the customer
-    # (payee) from the clearing account (payer), so the reversal takes the customer's credit back
-    # and refills clearing. The customer's balance is guarded: a short balance refuses (no overdraft).
-    returned_debit = payment.get("rail") == "ACH" and (
-        (payment.get("achDetails") or {}).get("direction") == "DEBIT")
+    # A payment whose original posting credited the customer (an outgoing ACH DEBIT, an incoming
+    # ACH credit) is the mirror: the customer is the payee and clearing the payer, so the reversal
+    # takes the customer's credit back and refills clearing. The customer's balance is guarded:
+    # a short balance refuses (no overdraft).
+    returned_debit = customer_credited(payment)
     if returned_debit:
         customer_id, clearing_id = clearing_id, debtor_id
         debtor_id = customer_id

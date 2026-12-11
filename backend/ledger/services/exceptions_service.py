@@ -40,6 +40,8 @@ CATEGORY_ACH_ENTRY_REJECTED = "ACH_ENTRY_REJECTED"   # written by the transactio
 CATEGORY_ACH_FILE_REJECTED = "ACH_FILE_REJECTED"     # written by the transactions service
 CATEGORY_ACH_ENTRY_RETURNED = "ACH_ENTRY_RETURNED"   # written by the transactions service
 CATEGORY_ACH_RETURN_EXCEPTION = "ACH_RETURN_EXCEPTION"  # written by the transactions service
+CATEGORY_ACH_INBOUND_HELD = "ACH_INBOUND_HELD"       # written by the transactions service
+CATEGORY_ACH_FILE_INCOMPLETE = "ACH_FILE_INCOMPLETE"  # written by the transactions service
 CATEGORY_UTA = "UTA"  # reserved for incoming; never written by the outgoing path
 
 STATUS_OPEN = "OPEN"
@@ -51,6 +53,7 @@ ACTION_LINK_STATEMENT_ENTRY = "LINK_STATEMENT_ENTRY"   # plan A4, executed here 
 SUBJECT_STATEMENT_LINE = "STATEMENT_LINE"
 SUBJECT_ACH_RETURN_ITEM = "ACH_RETURN_ITEM"          # written by the transactions service
 SUBJECT_ACH_FILE = "ACH_FILE"                        # written by the transactions service
+SUBJECT_ACH_MALFORMED_ENTRY = "ACH_MALFORMED_ENTRY"  # written by the transactions service
 
 SEVERITY_ACTION_REQUIRED = "ACTION_REQUIRED"
 SEVERITY_INFORMATIONAL = "INFORMATIONAL"

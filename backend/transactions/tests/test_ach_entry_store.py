@@ -42,6 +42,19 @@ def test_an_illegal_transition_raises_before_any_write():
     assert store.find(db, "PAY-1")["status"] == ex.QUEUED
 
 
+def test_find_by_trace_is_outbound_unless_asked_and_skips_a_colliding_inbound_entry():
+    out = ex.ach_entry_execution(payment={"paymentId": "PAY-OUT", "rail": "ACH", "amount": 1.0,
+                                          "achDetails": {}}, now=NOW)
+    inbound = {**out, "paymentId": "PAY-IN", "direction": ex.INBOUND}
+    out["traceNumber"] = inbound["traceNumber"] = "021000020000001"
+    only_inbound = FakeDb({ex.PAYMENT_EXECUTIONS: FakeCollection([inbound], key="paymentId")})
+    assert store.find_by_trace(only_inbound, "021000020000001") is None
+    assert store.find_by_trace(only_inbound, "021000020000001",
+                               direction=ex.INBOUND)["paymentId"] == "PAY-IN"
+    both = FakeDb({ex.PAYMENT_EXECUTIONS: FakeCollection([inbound, out], key="paymentId")})
+    assert store.find_by_trace(both, "021000020000001")["paymentId"] == "PAY-OUT"
+
+
 def test_the_store_has_exactly_one_update_site_and_nothing_replaces_or_deletes():
     source = (_APP / "ach_entry_store.py").read_text()
     assert source.count(".update_one(") == 1

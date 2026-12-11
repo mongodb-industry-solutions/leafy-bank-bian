@@ -81,13 +81,23 @@ def _clear_resume_token(connection: MongoDBConnection, db_name: str) -> None:
     connection.get_collection(db_name, "changeStreamTokens").delete_one({"workerId": WORKER_ID})
 
 
+def customer_credited(payment: dict) -> bool:
+    """True when the payment's money ends up IN the customer's account: an incoming wire or ACH
+    credit, or an outgoing ACH debit. `direction INBOUND` xor (`rail ACH` and `achDetails.direction
+    DEBIT`): an incoming ACH debit pulls the customer's money out, the one case that flips it.
+    Mirrored as `customer_credited` in transactions `process/compensation.py` (a parity test pins
+    the two copies; the services do not import each other)."""
+    inbound = payment.get("direction") == "INBOUND"
+    ach_debit = payment.get("rail") == "ACH" and (payment.get("achDetails") or {}).get("direction") == "DEBIT"
+    return inbound != ach_debit
+
+
 def money_flows_in(payment: dict) -> bool:
-    """True when the settlement brings money INTO the bank: an inbound wire, or an outgoing ACH
-    debit (Leafy originates it, but the funds are pulled in). It decides which side of the
-    `transactions` doc the clearing account sits on, and which settlement pair is posted."""
-    if payment.get("direction") == "INBOUND":
-        return True
-    return payment.get("rail") == "ACH" and (payment.get("achDetails") or {}).get("direction") == "DEBIT"
+    """True when the settlement brings money INTO the bank: an inbound wire or ACH credit, or an
+    outgoing ACH debit (Leafy originates it, but the funds are pulled in). Same predicate as
+    `customer_credited`. It decides which side of the `transactions` doc the clearing account sits
+    on, and which settlement pair is posted."""
+    return customer_credited(payment)
 
 
 def build_settlement_event(
@@ -120,7 +130,7 @@ def build_settlement_event(
             "(settle.py outbound, apply.py inbound)"
         )
 
-    inbound = money_flows_in(payment)
+    inbound = customer_credited(payment)
     decompose = decompose_inbound_settlement if inbound else decompose_settlement
 
     # Source the leg amount from the `transactions` doc (the clearing amount actually
@@ -346,7 +356,7 @@ def process_settlement(
     if not txn:
         raise ValueError(f"no transactions doc for paymentId={payment_id} — cannot find clearing account")
 
-    side = "payer" if money_flows_in(payment) else "payee"
+    side = "payer" if customer_credited(payment) else "payee"
     clearing_account_id = (txn.get(side) or {}).get("accountId")
     if not clearing_account_id:
         raise ValueError(
