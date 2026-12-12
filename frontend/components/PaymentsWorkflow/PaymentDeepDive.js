@@ -21,7 +21,7 @@ import { Body } from "@leafygreen-ui/typography";
 
 import styles from "./PaymentsWorkflow.module.css";
 import StatusPill from "./StatusPill";
-import GpiTracker, { TrackingPill } from "./GpiTracker";
+import GpiTracker from "./GpiTracker";
 import LensToggle, { useLens } from "./LensToggle";
 import MongoRail from "./MongoRail";
 import KeyFacts from "./KeyFacts";
@@ -432,6 +432,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
                 payment={payment}
                 position={stage.children?.find((c) => c.key === "settlementConfirm")?.data?.coverPosition}
               />
+              <GpiTracker payment={payment} lens={lens} compact />
               <FundsFlow payment={payment} position={settlementPosition} />
               <SettlementOutcomes position={settlementPosition} direction={payment?.direction} />
             </>
@@ -456,6 +457,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
                       <StageDetailBody
                         stage={{ ...c, intro: undefined, exceptions: [] }}
                         payment={payment}
+                        lens={lens}
                         {...actions}
                       />
                     </div>
@@ -464,7 +466,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
               </Tabs>
             </>
           ) : (
-            <StageDetailBody stage={{ ...stage, intro: undefined, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} {...actions} refreshKey={refreshKey} />
+            <StageDetailBody stage={{ ...stage, intro: undefined, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} lens={lens} {...actions} refreshKey={refreshKey} />
           )}
           </div>
           <div className={styles.paneRail}>
@@ -778,6 +780,27 @@ function ReconciliationTieOut({ data, payment }) {
     },
   ];
 
+  // A COVER wire's pacs.009 funds get their own row. The ledger folds that check into leg 2
+  // (a MATCH there already means the cover settled first), so the verdict is derived here from
+  // the cover position, falling back to leg 2's result.
+  const coverPosition = data?.coverPosition;
+  if (payment?.settlementMethod === "COVER" && leg2 && leg2.result !== "NOT_APPLICABLE") {
+    const coverBad = coverPosition && (
+      coverPosition.settlementStatus !== "SETTLED" ||
+      Number(coverPosition.grossAmount) !== Number(payment.amount)
+    );
+    const coverResult = !coverPosition
+      ? (leg2.result === "MISMATCH" ? "MISMATCH" : "PENDING")
+      : coverBad ? "MISMATCH" : leg2.result;
+    rows.splice(4, 0, {
+      label: "Cover (pacs.009 COV)",
+      pendingText: "awaiting cover settlement",
+      amount: coverPosition?.grossAmount,
+      leg: { result: coverResult },
+      naText: na,
+    });
+  }
+
   const verdictVariant = (result) =>
     result === "MATCH" ? "green" : result === "MISMATCH" ? "red" : "blue";
 
@@ -803,9 +826,10 @@ function ReconciliationTieOut({ data, payment }) {
           const isPending = result === "PENDING";
           // Keyed on the leg's reason, never its detail text (plan A3).
           const pendingText =
-            r.leg?.reason === "AWAITING_STATEMENT"
+            r.pendingText ||
+            (r.leg?.reason === "AWAITING_STATEMENT"
               ? "awaiting the correspondent statement"
-              : "awaiting the GL batch";
+              : "awaiting the GL batch");
           return (
             <div className={styles.reconRow} key={r.label}>
               <span className={styles.reconLabel}>{r.label}</span>
@@ -891,7 +915,8 @@ function ReturnPanel({ payment, onReturn }) {
   const link = payment.linkedReturn;
   const state = payment.lifecycle?.currentState || payment.status;
   const returnable =
-    payment.rail === "WIRE" && payment.direction !== "INBOUND" && !payment.returnOf &&
+    payment.rail === "WIRE" && payment.settlementMethod !== "COVER" &&
+    payment.direction !== "INBOUND" && !payment.returnOf &&
     ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
   if (!link && !returnable) return null;
   const r = payment.return || payment.returnReason;
@@ -1795,7 +1820,7 @@ function InitiationBody({ payment, initEvents }) {
   );
 }
 
-function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
+function StageDetailBody({ stage, payment, lens, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
   if (!stage) return null;
 
   if (!stage.reached) {
@@ -1906,6 +1931,8 @@ function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onL
         {kind === "railExecution" && (
           <div className={styles.stageStack}>
             <RailFlow payment={payment} data={stage.data} />
+            {/* gpi reports start here: the full story lives at this stage, stage 7 shows the outcome. */}
+            <GpiTracker payment={payment} lens={lens} />
             <SummaryCard label="Rail response" rows={summaryRows(stage, payment)} />
             <Card
               label={inbound ? "Business view and pacs.002" : "Canonical payment to ISO 20022"}
@@ -2803,7 +2830,6 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.settlementMethod && (
             <StatusPill family="gray" label={`${payment.settlementMethod === "COVER" ? "Cover" : "Serial"} method`} />
           )}
-          <TrackingPill tracking={payment?.tracking} />
           <LensToggle lens={lens} onChange={setLens} />
         </div>
       </div>
@@ -2837,9 +2863,6 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               selectedKey={selectedKey}
               onSelect={setSelectedKey}
             />
-            {/* gpi reports start at stage 5 and the final one lands at stage 7, but the
-                strip shows at every stage: it renders nothing until a report exists. */}
-            <GpiTracker payment={payment} lens={lens} />
             <ReturnPanel payment={payment} onReturn={returnPayment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}

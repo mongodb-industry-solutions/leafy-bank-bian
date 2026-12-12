@@ -781,6 +781,7 @@ export function buildLifecycleStages(payment, trace) {
         check: trace?.reconciliation ?? null,
         events: eventsFor("RECONCILED"),
         position,
+        coverPosition,
       },
     },
   ]

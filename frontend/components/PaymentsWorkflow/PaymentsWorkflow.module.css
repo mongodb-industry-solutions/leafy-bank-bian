@@ -2056,6 +2056,83 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+.gpiUetr {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--pw-faint);
+  font-size: 12px;
+}
+.gpiTimeline {
+  list-style: none;
+  margin: 10px 0 4px;
+  padding: 0;
+}
+.gpiStep {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 0 0 12px 0;
+}
+.gpiStep:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: 0;
+  width: 2px;
+  background: var(--pw-card-border);
+}
+.gpiDot {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 50%;
+  background: var(--pw-bg);
+  border: 2px solid var(--pw-info-bar);
+}
+.gpiStepDone .gpiDot {
+  background: var(--pw-accent);
+  border-color: var(--pw-accent);
+}
+.gpiStepBad .gpiDot {
+  background: var(--pw-danger);
+  border-color: var(--pw-danger);
+}
+.gpiStepMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.gpiStepStatus {
+  font-weight: 600;
+  color: var(--pw-text);
+}
+.gpiStepBank {
+  color: var(--pw-muted);
+}
+.gpiStepMeta {
+  color: var(--pw-faint);
+  font-size: 12px;
+}
+.gpiCover {
+  margin: 2px 0 6px;
+  padding: 6px 10px;
+  border-left: 2px dashed var(--pw-info-bar);
+  color: var(--pw-text);
+}
+.gpiCoverLabel {
+  font-weight: 600;
+  margin-right: 4px;
+}
+.gpiActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
 .gpiChain {
   display: flex;
   flex-wrap: wrap;

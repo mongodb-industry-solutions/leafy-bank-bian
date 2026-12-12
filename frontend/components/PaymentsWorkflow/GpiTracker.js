@@ -21,12 +21,6 @@ import {
   labelOf,
 } from "./gpiLabels";
 
-export function TrackingPill({ tracking }) {
-  const entry = TRACKING[tracking?.trackingStatus];
-  if (!entry) return null;
-  return <StatusPill family={entry.family} label={`gpi · ${entry.label}`} />;
-}
-
 function CopyUetr({ uetr }) {
   const [copied, setCopied] = useState(false);
 
@@ -144,23 +138,34 @@ function HopTable({ events }) {
   );
 }
 
-// One chip per report, in seq order: the bank and what it did. Hover shows role and time.
-function HopChain({ events }) {
+// One row per report on a vertical line, as bank tracker portals draw it: the bank, what it did,
+// when, and how long it held the payment. The last row of a finished payment gets the final tone.
+function HopTimeline({ events }) {
   return (
-    <ol className={styles.gpiChain}>
+    <ol className={styles.gpiTimeline}>
       {events.map((e, i) => {
         const tone =
-          e.gpiStatus === "RJCT" ? styles.gpiHopBad : e.gpiStatus === "ACCC" ? styles.gpiHopDone : "";
+          e.gpiStatus === "RJCT" ? styles.gpiStepBad : e.gpiStatus === "ACCC" ? styles.gpiStepDone : "";
+        const took = i > 0 ? elapsed(events[i - 1].at, e.at) : null;
+        const country = e.hop?.country ? ` (${e.hop.country})` : "";
         return (
-          <li key={e.seq ?? i} className={styles.gpiChainItem}>
-            {i > 0 && <span className={styles.gpiArrow} aria-hidden>→</span>}
-            <span
-              className={`${styles.gpiHop} ${tone}`}
-              title={`${labelOf(HOP_ROLE, e.hop?.role)} · ${fmtWhen(e.at)}`}
-            >
-              <span className={styles.mono}>{e.hop?.bic ?? "—"}</span>
-              <span className={styles.gpiHopStatus}>{gpiStatusLabel(e)}</span>
-            </span>
+          <li key={e.seq ?? i} className={`${styles.gpiStep} ${tone}`}>
+            <span className={styles.gpiDot} aria-hidden />
+            <div className={styles.gpiStepBody}>
+              <div className={styles.gpiStepMain}>
+                <span className={styles.gpiStepStatus}>{gpiStatusLabel(e)}</span>
+                <span className={styles.gpiStepBank}>
+                  <span className={styles.mono}>{e.hop?.bic ?? "—"}</span>
+                  {country} · {labelOf(HOP_ROLE, e.hop?.role)}
+                </span>
+              </div>
+              <div className={styles.gpiStepMeta}>
+                {fmtWhen(e.at)}
+                {took && took !== "0 s" ? ` · +${took}` : ""}
+                {e.reasonCode && !e.outcome ? ` · ${labelOf(GPI_REASON, e.reasonCode)}` : ""}
+                {e.outcome && e.reasonCode && e.gpiStatus === "RJCT" ? ` · ${labelOf(GPI_REASON, e.reasonCode)}` : ""}
+              </div>
+            </div>
           </li>
         );
       })}
@@ -204,7 +209,7 @@ function TrackerLookup({ uetr }) {
                 Tracker status: {state.data.tracking?.trackingStatus ?? "not tracked"}
                 {state.data.paymentId ? ` · ${state.data.paymentId}` : ""}
               </div>
-              {events.length > 0 && <HopChain events={events} />}
+              {events.length > 0 && <HopTimeline events={events} />}
             </>
           )}
         </div>
@@ -213,30 +218,48 @@ function TrackerLookup({ uetr }) {
   );
 }
 
-export default function GpiTracker({ payment, lens }) {
+export default function GpiTracker({ payment, lens, compact = false }) {
   const [showHops, setShowHops] = useState(false);
   if (!payment?.gpiEvents?.length) return null;
 
   const events = [...payment.gpiEvents].sort((a, b) => a.seq - b.seq);
   const tracking = payment.tracking ?? trackingFrom(events);
   const showTechnical = lens === "technical" || lens === "both";
+  const coverChain =
+    payment.settlementMethod === "COVER"
+      ? (payment.routingSnapshot?.route ?? []).filter((h) => h.role === "COVER_INTERMEDIARY")
+      : [];
+
+  const headline = TRACKING[tracking?.trackingStatus];
 
   return (
     <section className={styles.gpiTracker}>
       <div className={styles.gpiHead}>
         <span className={styles.gpiTitle}>SWIFT gpi</span>
-        <TrackingPill tracking={tracking} />
+        {headline && <StatusPill family={headline.family} label={headline.label} />}
         <StatusPill family="gray" label="Simulated" />
-        <span className={styles.gpiNarrative}>{narrative(tracking, events, payment.direction)}</span>
-        {events[0].uetr && <CopyUetr uetr={events[0].uetr} />}
+        {events[0].uetr && (
+          <span className={styles.gpiUetr}>
+            UETR <span className={styles.mono}>{events[0].uetr}</span>
+            <CopyUetr uetr={events[0].uetr} />
+          </span>
+        )}
       </div>
+      <div className={styles.gpiNarrative}>{narrative(tracking, events, payment.direction)}</div>
 
-      <HopChain events={events} />
+      {compact ? null : <HopTimeline events={events} />}
 
-      {payment.direction !== "INBOUND" && events[0].uetr && <TrackerLookup uetr={events[0].uetr} />}
+      {!compact && coverChain.length > 0 && (
+        <div className={styles.gpiCover}>
+          <span className={styles.gpiCoverLabel}>Funds (pacs.009 COV)</span>
+          via {coverChain.map((h) => h.bankName || h.bic).join(" → ")}
+          <span className={styles.muted}> · not covered by gpi, which tracks the pacs.008 only</span>
+        </div>
+      )}
 
-      {showTechnical && (
-        <>
+      {!compact && <div className={styles.gpiActions}>
+        {payment.direction !== "INBOUND" && events[0].uetr && <TrackerLookup uetr={events[0].uetr} />}
+        {showTechnical && (
           <button
             type="button"
             className={styles.disclosure}
@@ -246,9 +269,9 @@ export default function GpiTracker({ payment, lens }) {
             <Icon glyph={showHops ? "ChevronDown" : "ChevronRight"} size={12} />
             {showHops ? "Hide gpi reports" : "Show gpi reports"}
           </button>
-          {showHops && <HopTable events={events} />}
-        </>
-      )}
+        )}
+      </div>}
+      {!compact && showTechnical && showHops && <HopTable events={events} />}
     </section>
   );
 }
