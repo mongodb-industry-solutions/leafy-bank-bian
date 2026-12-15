@@ -95,7 +95,7 @@ const STATEMENT_OUTCOMES = [
 const NO_REJECTION = "NONE";
 const REJECTION_LEVERS = [
   { value: NO_REJECTION, label: "None", description: "The wire is not rejected" },
-  { value: "RAIL:RC01", label: "Rail refuses — RC01", description: "Incorrect bank identifier. Nothing is debited" },
+  { value: "RAIL:RC01", label: "Rail refuses — RC01", description: "Incorrect bank identifier, raised by the rail. Nothing is debited" },
   { value: "RAIL:FF01", label: "Rail refuses — FF01", description: "Message refused by the rail. Nothing is debited" },
   { value: "SETTLEMENT:AC03", label: "Beneficiary bank — AC03", crossBorderOnly: true, description: "Invalid beneficiary account. Posted, then reversed" },
   { value: "SETTLEMENT:RR03", label: "Beneficiary bank — RR03", crossBorderOnly: true, description: "Missing creditor name or address. Posted, then reversed" },
@@ -464,11 +464,15 @@ const AUTOFILL_SCENARIOS = [
     path: "The rail rejects the SWIFT message before any money moves; the payment ends REJECTED and the customer is never debited.",
     rail: "WIRE", bic: "DEUTDEFF", payee: "Fabrikam Logistics GmbH", address: "Hafenstrasse 8, Hamburg",
     amount: "4200.00", priority: "NORMAL", purpose: "Freight and handling", rejection: "RAIL:FF01" },
-  { group: "Rejected", label: "Rail refuses · RC01", title: "US wire refused for a bad bank identifier",
-    story: "An invoice paid to Proseware in Chicago. The rail refuses it because the bank identifier is incorrect (RC01).",
-    path: "Stays in the US. The rail rejects the message before any money moves; the payment ends REJECTED and the customer is never debited.",
-    rail: "WIRE", bic: "CHASUS33", payee: "Proseware Ltd", address: "200 Park Avenue, Chicago",
-    amount: "1850.00", priority: "NORMAL", purpose: "Invoice settlement", rejection: "RAIL:RC01" },
+  // No lever: this one fails Leafy's own stage 3 bank-directory check. The BIC is well-formed
+  // (DEUTDEMF passes the format check) but names no bank in the directory, and it carries no
+  // clearing member id, so the directory cannot resolve the bank by that either.
+  { group: "Rejected", label: "Leafy validation · RC01", title: "Wire refused for an unknown bank identifier",
+    story: "A fee paid to Proseware GmbH in Frankfurt, with the BIC DEUTDEMF. The BIC format is valid, so the form accepts it. Leafy's validation then checks it against the bank directory, finds no such bank and rejects the wire with RC01.",
+    path: "Rejected at stage 3, before anything is sent or posted. The payment ends REJECTED, the customer is never debited and RC01 is reported to the customer.",
+    rail: "WIRE", bic: "DEUTDEMF", payee: "Proseware GmbH", address: "Mainzer Landstrasse 50, Frankfurt",
+    bank: { bankName: "Deutsche Bank AG", country: "DE" },
+    amount: "1850.00", priority: "NORMAL", purpose: "Invoice settlement" },
   { group: "Rejected", label: "Beneficiary bank · AC03", title: "International wire rejected: invalid account",
     story: "A supplier payment to Northwind Traders in London. Barclays refuses it: the account number is invalid (AC03).",
     path: "Sent over SWIFT via JPMorgan Chase. After posting, Barclays rejects it before settlement; the payment ends REJECTED and the principal is reversed.",
@@ -589,7 +593,9 @@ function autofill(form, scenario, { accountsByCustomer, allAccounts, presetRejec
   };
 
   if (scenario.rail === "WIRE") {
-    const bank = EXTERNAL_BANKS.find((b) => b.bic === scenario.bic);
+    const bank = scenario.bank
+      ? { bic: scenario.bic, ...scenario.bank }
+      : EXTERNAL_BANKS.find((b) => b.bic === scenario.bic);
     // A carried-over lever must still make sense for this preset: AC03/RR03 need a foreign
     // beneficiary bank, or the review step refuses the form.
     const carried = REJECTION_LEVERS.find((o) => o.value === next.simulatedRejection);
