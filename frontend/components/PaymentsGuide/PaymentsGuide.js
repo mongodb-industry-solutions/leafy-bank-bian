@@ -28,7 +28,7 @@ const PILLARS = [
 const PHASES = [
   { name: "Customer", note: "Starts and authorizes the payment", from: 0, to: 2 },
   { name: "Payments Operations", note: "Validates, routes and sends it", from: 2, to: 5 },
-  { name: "Finance Operator", note: "Books the money and records settlement", from: 5, to: 7 },
+  { name: "Finance Operator", note: "Books the money and records settlement once it is confirmed externally", from: 5, to: 7 },
   { name: "Payments Analyst", note: "Proves the records agree and fixes breaks", from: 7, to: 9 },
 ];
 
@@ -73,8 +73,8 @@ const STAGES = [
   },
   {
     title: { out: "Clearing and Settlement", in: "Clearing and Settlement" },
-    out: "The correspondent confirms the money has moved between banks. The bank records the settlement and posts it to the ledger.",
-    in: "Incoming payments settle on arrival, so there's no clearing window to wait for.",
+    out: "Settlement happens outside Leafy Bank, in the clearing and settlement system or at the correspondent, and the funds leave the bank's settlement account. Once external settlement is confirmed, the ledger posts a second, separate event.",
+    in: "Settlement happens outside Leafy Bank, and the funds arrive in the bank's settlement account. Leafy Bank receives the settlement; it does not send it. Once external settlement is confirmed, the ledger posts a second, separate event that releases the clearing balance.",
     stored: { out: ["settlementPositions", "ledgerEvents"], in: ["ledgerEvents"] },
   },
   {
@@ -112,7 +112,7 @@ const WALKTHROUGH = [
     title: "Watch the books post",
     href: "/gl-pipeline-monitor",
     cta: "Open Live Core Banking",
-    body: "After the correspondent settles the wire, open the Ledger event, Sub-ledger and General ledger stages. Each is written by a change stream, with no connector.",
+    body: "Once external settlement is confirmed, open the Ledger event, Sub-ledger and General ledger stages. Each is written by a change stream, with no connector.",
     say: "Debits equal credits because a validator on the journals collection rejects anything else.",
   },
   {
@@ -174,9 +174,9 @@ export default function PaymentsGuide() {
             <div className={styles.sectionHead}>
               <Body className={`${styles.muted} ${styles.desc}`}>
                 Leafy Bank extends a single payment-to-ledger walkthrough into the full payments
-                lifecycle: how a payment is initiated, validated, routed, accounted for, settled and
-                reconciled, and what happens when something goes wrong. It covers domestic and
-                cross-border wires, plus internal transfers. ACH and card payments are planned for a later phase.
+                lifecycle: how a payment is initiated, validated, routed, accounted for, settled
+                outside the bank and reconciled, and what happens when something goes wrong. It covers
+                domestic and cross-border wires, plus internal transfers.
               </Body>
             </div>
             <div className={styles.grid}>
@@ -188,7 +188,7 @@ export default function PaymentsGuide() {
               ))}
             </div>
             <Body className={`${styles.muted} ${styles.desc}`}>
-              Deterministic code owns validation, posting and settlement. Two agents step in only where
+              Deterministic code owns validation and posting, and records settlement once it is confirmed externally. Two agents step in only where
               reasoning helps: the Cut-off Agent at stage 4 and the Reconciliation Agent at stage 8.
             </Body>
           </section>

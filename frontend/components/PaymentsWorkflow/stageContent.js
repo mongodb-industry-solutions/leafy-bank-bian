@@ -83,8 +83,8 @@ const COPY = {
   },
   "g:Clearing & Settlement": {
     both: {
-      business: "The money actually moves between banks and the books record the settlement.",
-      technical: "A settlementPositions document holds the expected amount; a change stream on the SETTLED flip writes the settlement ledger event.",
+      business: "Settlement happens outside Leafy Bank, between the banks. The books record it once the external settlement is confirmed.",
+      technical: "A settlementPositions document holds the expected amount; a change stream on the SETTLED flip writes the settlement ledger event. The ledger follows the external event; it does not cause it.",
       why: "The expected and actual amounts live on one document, so a shortfall is visible without a join.",
     },
   },

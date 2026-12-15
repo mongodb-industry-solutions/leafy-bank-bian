@@ -766,7 +766,8 @@ export function buildLifecycleStages(payment, trace) {
       meta: position?.modelLabel || (clearing.settledAt ? "settled" : "pending"),
       intro:
         "Simulates the external settlement response and confirms the outcome — matched, " +
-        "unmatched, delayed, or exception. The settlement status advances here, independently " +
+        "unmatched, delayed, or exception. Settlement itself happens outside Leafy Bank; this " +
+        "step records the confirmation. The settlement status advances here, independently " +
         "of the GL batch: once external settlement is confirmed, the second accounting event " +
         "posts.",
       kind: "legs",
@@ -903,18 +904,22 @@ const ACCOUNTING_INTRO =
   "outgoing's posting.";
 
 const SETTLEMENT_INTRO_INBOUND =
-  "For incoming wires, settlement also happens outside Leafy Bank. Leafy Bank receives the " +
-  "funds and records them after the external system confirms. " +
-  "expectedPosition is derived from the inbound message's instructed amount. Once " +
-  "external settlement is confirmed, a second, separate ledger event debits the settlement " +
-  "account (Nostro/Central Bank Cash) and credits the Wire Clearing Account. The cash lands " +
-  "in the bank's own account, and the clearing position from Stage 6 is cleared.";
+  "For incoming wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
+  "system or at the correspondent, and the funds arrive in Leafy Bank's settlement account. " +
+  "Leafy Bank is the party receiving external settlement, not sending it. The expected " +
+  "settlement position is derived from the inbound message's interbank settlement amount. " +
+  "Once external settlement is confirmed, a second, separate ledger event debits the " +
+  "settlement account (Nostro or central bank cash) and credits the Wire Clearing Account. " +
+  "The clearing balance created at Stage 6 is released.";
 
 const SETTLEMENT_INTRO_OUTBOUND =
-  "For outgoing wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
-  "system or at the correspondent. Leafy Bank records it after the external system confirms it. " +
-  "Once confirmed, a second, separate ledger event debits the Wire Clearing Account and credits " +
-  "the settlement account (Nostro/Central Bank Cash), clearing the position from Stage 6.";
+  "For outgoing wires, settlement also happens outside Leafy Bank, and the funds leave Leafy " +
+  "Bank's settlement account. The expected settlement position is derived from the outbound " +
+  "message's interbank settlement amount. When the payment is accepted, a ledger event debits " +
+  "the customer's account and credits the Wire Clearing Account. Once external settlement is " +
+  "confirmed, a second, separate ledger event debits the Wire Clearing Account and credits the " +
+  "settlement account (Nostro or central bank cash). The ledger follows the external event; it " +
+  "does not cause it.";
 
 function groupIntro(label, direction) {
   if (label === "Clearing & Settlement") {
