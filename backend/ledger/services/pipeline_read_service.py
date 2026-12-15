@@ -506,6 +506,23 @@ def trace_payment(
         if journal_id:
             journal_entry = jnl_coll.find_one({"journalId": journal_id}, {"_id": 0})
 
+    # The reversal (a rejected-after-posting payment, or RETURN_FUNDS) fans out to its own
+    # sub-ledger pair and journal. Kept apart from `subLedgerEntries` so the original posting
+    # and its compensating entries read as two distinct movements.
+    reversal_subledger = None
+    reversal_journal = None
+    if reversal_event and reversal_event.get("eventId"):
+        rows = list(sl_coll.find(
+            {"sourceReference.sourceId": reversal_event["eventId"]}, {"_id": 0},
+        ))
+        rows.sort(key=lambda r: 0 if r.get("side") == "DEBIT" else 1)
+        reversal_subledger = rows or None
+        reversal_journal_id = (reversal_event.get("postingResult") or {}).get("journalEntryId") or (
+            rows[0].get("journalEntryId") if rows else ""
+        )
+        if reversal_journal_id:
+            reversal_journal = jnl_coll.find_one({"journalId": reversal_journal_id}, {"_id": 0})
+
     posting_mode = (ledger_event or {}).get("postingMode", {}).get("type")
 
     # Resolve GL account codes → human-readable names for the UI T-account.
@@ -518,7 +535,7 @@ def trace_payment(
                 if leg:
                     codes.add(leg.get("glAccountCode"))
                     codes.add(leg.get("controlAccountCode"))
-    for row in (subledger_entries or []):
+    for row in (subledger_entries or []) + (reversal_subledger or []):
         codes.add(row.get("controlAccountCode"))
     codes.discard(None)
     codes.discard("")
@@ -546,6 +563,8 @@ def trace_payment(
         # Stage 9's reversal event (RETURN_FUNDS). `postingStatus` flips to POSTED once the
         # GL batch journals it — the visible "the reversal landed in the books" signal.
         "reversalEvent": reversal_event,
+        "reversalSubLedgerEntries": reversal_subledger,
+        "reversalJournalEntry": reversal_journal,
         "allLedgerEvents": all_events,
         "postingMode": posting_mode,
         "accountNames": account_names,

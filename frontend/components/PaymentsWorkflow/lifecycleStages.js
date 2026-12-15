@@ -123,6 +123,9 @@ export function buildLifecycleStages(payment, trace) {
   const le = trace?.ledgerEvent ?? null;
   const sls = trace?.subLedgerEntries ?? [];
   const jn = trace?.journalEntry ?? null;
+  const reversalEvent = trace?.reversalEvent ?? null;
+  const reversalSls = trace?.reversalSubLedgerEntries ?? [];
+  const reversalJn = trace?.reversalJournalEntry ?? null;
   const names = trace?.accountNames ?? {};
   const events = payment?.lifecycle?.events ?? [];
   const checks = payment?.checks ?? [];
@@ -646,6 +649,77 @@ export function buildLifecycleStages(payment, trace) {
           }
         : null,
     },
+    // The reversal of a payment rejected after posting (or returned): compensating entries, shown
+    // beside the original posting so the books visibly net to zero. Absent unless a `-REV` event exists.
+    ...(reversalEvent ? [
+      {
+        key: "reversalLedgerEvent",
+        label: "Reversal ledger event",
+        icon: "Copy",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: true,
+        status: "COMPLETED",
+        meta: "debit reversed",
+        intro:
+          "The posted debit was reversed. A compensating event, idempotencyKey {paymentId}-REV, " +
+          "swaps the legs of the original posting (Dr Wire Clearing / Cr Customer Deposit) so the " +
+          "clearing account nets back to zero. The original event is left unchanged.",
+        kind: "ledgerEvent",
+        data: reversalEvent,
+        legs: {
+          currency: reversalEvent.debitLeg?.currency || reversalEvent.creditLeg?.currency || "USD",
+          debits: reversalEvent.debitLeg ? [eventLeg(reversalEvent.debitLeg, names)] : [],
+          credits: reversalEvent.creditLeg ? [eventLeg(reversalEvent.creditLeg, names)] : [],
+        },
+      },
+      {
+        key: "reversalSubLedger",
+        label: "Reversal sub-ledger",
+        icon: "List",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: reversalSls.length > 0,
+        status: reversalSls.length ? "COMPLETED" : null,
+        meta: reversalSls.length ? `${reversalSls.length} entries` : null,
+        intro:
+          "The paired sub-ledger entries for the reversal: the original debit and credit, reversed.",
+        kind: "subLedger",
+        data: reversalSls,
+        legs: reversalSls.length
+          ? {
+              currency: reversalSls[0]?.currency || "USD",
+              debits: reversalSls.filter((e) => e.side === "DEBIT")
+                .map((e) => leg(e.controlAccountCode, names[e.controlAccountCode] || e.subLedgerType || "", e.amount)),
+              credits: reversalSls.filter((e) => e.side === "CREDIT")
+                .map((e) => leg(e.controlAccountCode, names[e.controlAccountCode] || e.subLedgerType || "", e.amount)),
+            }
+          : null,
+      },
+      {
+        key: "reversalGeneralLedger",
+        label: "Reversal journal",
+        icon: "Building",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: !!reversalJn,
+        status: reversalJn?.status,
+        meta: reversalJn?.periodCode,
+        intro:
+          "The reversal's sub-ledger entries aggregated into a posted journal entry, once the GL batch runs.",
+        kind: "journal",
+        data: reversalJn,
+        legs: reversalJn
+          ? {
+              currency: reversalJn.currency || "USD",
+              debits: (reversalJn.entries || []).filter((e) => e.side === "DEBIT")
+                .map((e) => leg(e.accountCode, names[e.accountCode] || e.accountName || "", e.amount)),
+              credits: (reversalJn.entries || []).filter((e) => e.side === "CREDIT")
+                .map((e) => leg(e.accountCode, names[e.accountCode] || e.accountName || "", e.amount)),
+            }
+          : null,
+      },
+    ] : []),
     // Stage 7 — Clearing & Settlement, split into two sub-steps so the rail shows the
     // progression Doina's A.1 describes: external settlement is CONFIRMED first (independent
     // of the GL batch), then the second accounting event is POSTED to the GL by the batch.
@@ -829,15 +903,17 @@ const ACCOUNTING_INTRO =
   "outgoing's posting.";
 
 const SETTLEMENT_INTRO_INBOUND =
-  "For incoming wires, Leafy Bank is the party receiving external settlement, not sending " +
-  "it. expectedPosition is derived from the inbound message's instructed amount. Once " +
+  "For incoming wires, settlement also happens outside Leafy Bank. Leafy Bank receives the " +
+  "funds and records them after the external system confirms. " +
+  "expectedPosition is derived from the inbound message's instructed amount. Once " +
   "external settlement is confirmed, a second, separate ledger event debits the settlement " +
   "account (Nostro/Central Bank Cash) and credits the Wire Clearing Account. The cash lands " +
   "in the bank's own account, and the clearing position from Stage 6 is cleared.";
 
 const SETTLEMENT_INTRO_OUTBOUND =
-  "For outgoing wires, Leafy Bank sends external settlement. Once external settlement is " +
-  "confirmed, a second, separate ledger event debits the Wire Clearing Account and credits " +
+  "For outgoing wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
+  "system or at the correspondent. Leafy Bank records it after the external system confirms it. " +
+  "Once confirmed, a second, separate ledger event debits the Wire Clearing Account and credits " +
   "the settlement account (Nostro/Central Bank Cash), clearing the position from Stage 6.";
 
 function groupIntro(label, direction) {

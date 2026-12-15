@@ -205,6 +205,18 @@ const WRITES = {
     W("ledgerEvents", "insert", "Fee event, idempotencyKey {paymentId}-FEE", ledgerEvents(["FEE"]),
       "Ledger service, change stream on transactions"),
   ],
+  reversalLedgerEvent: [
+    W("ledgerEvents", "insert", "Reversal event {paymentId}-REV: the original posting with its legs swapped",
+      ledgerEvents(["REV"]), "Ledger service, change stream on transactions"),
+  ],
+  reversalSubLedger: [
+    W("subLedgerEntries", "insert", "The reversal's debit and credit entries",
+      ({ trace }) => nonEmpty(trace?.reversalSubLedgerEntries)),
+  ],
+  reversalGeneralLedger: [
+    W("journalEntries", "insert", "The balanced journal that posts the reversal",
+      ({ trace }) => nonEmpty(trace?.reversalJournalEntry)),
+  ],
   subLedger: [
     ...inTxn(TXN.subLedger,
       W("subLedgerEntries", "insert", "One entry per debit and credit side of each event",
@@ -226,7 +238,7 @@ const WRITES = {
   ],
   settlementConfirm: [
     W("settlementPositions", "insert", "Expected amount, window and settled status", position),
-    history({ states: ["SETTLED"], stages: ["7"] }),
+    history({ states: ["SETTLED", "REJECTED"], stages: ["7"] }),
   ],
   settlementPosting: [
     W("ledgerEvents", "insert", "Settlement event {paymentId}-SETTLEMENT: clearing account to Nostro/Central Bank Cash",

@@ -388,11 +388,18 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       )}
 
       {!stage.reached ? (
-        <Body className={styles.muted}>
-          {state === "failed"
-            ? `${stage.label}: the payment was rejected here, before settlement, so no settlement position was written.`
-            : `${stage.label} — not reached yet.`}
-        </Body>
+        <>
+          <Body className={styles.muted}>
+            {state === "failed"
+              ? `${stage.label}: the payment was rejected here, before settlement, so no settlement position was written.`
+              : `${stage.label} — not reached yet.`}
+          </Body>
+          {state === "failed" && (
+            <Card label="paymentEvents">
+              <StateEvents events={(payment?.lifecycle?.events || []).filter((e) => e.state === "REJECTED")} />
+            </Card>
+          )}
+        </>
       ) : (
         <>
         {/* Full width, straight under the stage header: the agent's analysis and the resolve
@@ -887,19 +894,33 @@ const INITIATOR_LABEL = {
   BANK_VALIDATION: "Leafy Bank validation",
 };
 
+// Plain-language reasons for a rejection raised by an external party on an outgoing wire, worded
+// so they do not suggest Leafy Bank's own validation fell short.
+const EXTERNAL_REASON = {
+  AC03: "The beneficiary bank rejected it because the beneficiary account number is invalid.",
+  RR03: "The beneficiary bank rejected it for insufficient creditor details.",
+  RC01: "The network or an intermediary bank rejected it because the bank identifier is incorrect.",
+  FF01: "The network or an intermediary bank rejected it because the message format was refused.",
+};
+
 /** One line of the structured reject record (`payments.rejection`) for the failed-stage banner:
- *  the reason code and text, who refused it, and what happened to the money. */
+ *  the reason, who refused it, and what happened to the money. */
 function rejectionSummary(payment) {
   const r = payment?.rejection;
   if (!r) return null;
-  const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
-  const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
+  const outbound = payment?.direction !== "INBOUND";
+  const external = outbound && ["RECEIVING_BANK", "NETWORK_OR_INTERMEDIARY"].includes(r.initiator);
   const stage = parseInt(r.originatingStage, 10);
-  const inbound = payment?.direction === "INBOUND";
+  const inbound = !outbound;
   const money =
     stage === 7 ? "The posted debit was reversed."
     : stage <= 5 ? (inbound ? "Nothing was posted." : "Nothing was debited.")
     : null;
+  if (external && EXTERNAL_REASON[r.reasonCode]) {
+    return [`${r.reasonCode}: ${EXTERNAL_REASON[r.reasonCode]}`, money].filter(Boolean).join(" ");
+  }
+  const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
+  const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
   return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
 }
 
