@@ -913,13 +913,12 @@ const SETTLEMENT_INTRO_INBOUND =
   "The clearing balance created at Stage 6 is released.";
 
 const SETTLEMENT_INTRO_OUTBOUND =
-  "For outgoing wires, settlement also happens outside Leafy Bank, and the funds leave Leafy " +
-  "Bank's settlement account. The expected settlement position is derived from the outbound " +
-  "message's interbank settlement amount. When the payment is accepted, a ledger event debits " +
-  "the customer's account and credits the Wire Clearing Account. Once external settlement is " +
-  "confirmed, a second, separate ledger event debits the Wire Clearing Account and credits the " +
-  "settlement account (Nostro or central bank cash). The ledger follows the external event; it " +
-  "does not cause it.";
+  "For outgoing wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
+  "system or at the correspondent, and the funds leave Leafy Bank's settlement account. The " +
+  "expected settlement position is derived from the outbound message's interbank settlement " +
+  "amount. Once external settlement is confirmed, a second, separate ledger event debits the " +
+  "Wire Clearing Account and credits the settlement account (Nostro or central bank cash). " +
+  "The ledger follows the external event; it does not cause it.";
 
 function groupIntro(label, direction) {
   if (label === "Clearing & Settlement") {
