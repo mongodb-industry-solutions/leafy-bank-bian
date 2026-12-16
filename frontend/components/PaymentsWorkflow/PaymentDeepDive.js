@@ -2234,6 +2234,10 @@ function exceptionDetailText(exc) {
   return "—";
 }
 
+// Mirrors the categories reconciliation_agent.py is woken for.
+const RECONCILIATION_AGENT_CATEGORIES = new Set([
+  "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT",
+]);
 // Mirrors payment_agent MAX_ERROR_ATTEMPTS.
 const MAX_AGENT_ATTEMPTS = 5;
 
@@ -2242,8 +2246,10 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // The Reconciliation Agent writes `exceptions.agent{}` asynchronously, after the exception
   // opens. Fetch it on a dedicated refresh so the operator sees the agent's findings appear
   // without waiting for the 10s batch tick to re-pull the whole workflow.
+  // Only the stage-8 reconciliation categories are the agent's: a UTA (stage 2), a cut-off or
+  // a settlement exception is never investigated, so polling for it would show "in progress" forever.
   const { agent: agentBlock, loading: agentLoading } = useReconciliationAgent(
-    baseOpen?.exceptionId,
+    RECONCILIATION_AGENT_CATEGORIES.has(baseOpen?.category) ? baseOpen.exceptionId : null,
     refreshKey
   );
   const open = baseOpen && agentBlock ? { ...baseOpen, agent: agentBlock } : baseOpen;
