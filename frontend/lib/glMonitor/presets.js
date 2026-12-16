@@ -12,6 +12,24 @@ export const PRESETS = [
   { mode: "REALTIME", label: "Frida own-acct $250", customerId: "CUST-f88fb89e", type: "CREDIT_TRANSFER",   rail: "INTERNAL", debtor: "ACC-e0583b3a", creditor: "ACC-e0583b39", amount: 250, remittance: "" },
 ];
 
+// External US beneficiaries for the WIRE presets. A wire must leave the bank: the backend
+// rejects WIRE to a held account (api_models.py on-us rule), so these carry their own
+// name/accountNo/BIC instead of an accountId. Bank rows mirror EXTERNAL_BANKS in
+// InitiateWizard.js (real ABA routing numbers).
+const CITI = { bic: "CITIUS33", bankName: "Citibank, N.A.", bankCountry: "US", clearingSystemCode: "USABA", clearingSystemMemberId: "021000089" };
+const CHASE = { bic: "CHASUS33", bankName: "JPMorgan Chase Bank, N.A.", bankCountry: "US", clearingSystemCode: "USABA", clearingSystemMemberId: "121000248" };
+
+export const WIRE_PRESETS = [
+  { label: "Grace → Contoso $120",   customerId: "CUST-00528224", debtor: "ACC-e0583b3f", amount: 120, remittance: "Supplier payment",
+    creditor: { ...CITI,  name: "Contoso Manufacturing Inc", accountNo: "4820193756", address: "440 Industrial Way, Detroit", accountType: "Current" } },
+  { label: "Grace → Litware $90",    customerId: "CUST-00528224", debtor: "ACC-e0583b3b", amount: 90,  remittance: "Consulting services",
+    creditor: { ...CHASE, name: "Litware Inc", accountNo: "7310548826", address: "1 Market Street, San Francisco", accountType: "Current" } },
+  { label: "Frida → Proseware $150", customerId: "CUST-f88fb89e", debtor: "ACC-e0583b39", amount: 150, remittance: "Invoice settlement",
+    creditor: { ...CHASE, name: "Proseware Ltd", accountNo: "5902716483", address: "200 Park Avenue, Chicago", accountType: "Current" } },
+  { label: "Frida → Wide World $75", customerId: "CUST-f88fb89e", debtor: "ACC-205afd64", amount: 75,  remittance: "Quarterly rent",
+    creditor: { ...CITI,  name: "Wide World Importers", accountNo: "2648390175", address: "350 Fifth Avenue, New York", accountType: "Current" } },
+];
+
 // Seeded customer accounts (accountId → owning customerId), used to synthesize a
 // randomized bulk batch. Amounts are kept small so several debits from the same
 // account within one batch stay within the seeded balances.
