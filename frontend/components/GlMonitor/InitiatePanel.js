@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import styles from "./GlMonitor.module.css";
 import Button from "@leafygreen-ui/button";
-import { PRESETS, generateBulkItems } from "@/lib/glMonitor/presets";
+import { PRESETS, WIRE_PRESETS, generateBulkItems } from "@/lib/glMonitor/presets";
 import { coreApi, pipelineApi } from "@/lib/api/client";
 import BatchTimer from "./BatchTimer";
 
@@ -74,6 +74,19 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
     };
     if (p.remittance) payload.remittance = { unstructured: p.remittance };
     await fireTransaction(payload);
+    setBusy(null);
+  }
+
+  async function fireWirePreset(idx) {
+    const p = WIRE_PRESETS[idx];
+    const key = `wire-${idx}`;
+    setBusy(key);
+    await fireTransaction({
+      customerId: p.customerId, type: "CREDIT_TRANSFER", rail: "WIRE",
+      debtor: { accountId: p.debtor }, creditor: p.creditor,
+      instructedAmount: p.amount, instructedCurrency: "USD",
+      remittance: { unstructured: p.remittance },
+    });
     setBusy(null);
   }
 
@@ -151,7 +164,7 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
           <div className={styles["panel-body"]}>
             <div style={{ marginBottom: 4 }}>
               <div className={styles["field-label"]} style={{ marginBottom: 8 }}>
-                Real-time presets <span style={{ textTransform: "none", fontWeight: 400, color: "var(--text-xs)" }}>— rail WIRE/INTERNAL</span>
+                Internal presets <span style={{ textTransform: "none", fontWeight: 400, color: "var(--text-xs)" }}>— rail INTERNAL</span>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
                 {PRESETS.map((p, i) => [p, i]).filter(([p]) => p.mode === "REALTIME").map(([p, i]) => (
@@ -164,7 +177,18 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
                 ))}
               </div>
 
+              <div className={styles["field-label"]} style={{ marginBottom: 8 }}>
+                Wire presets <span style={{ textTransform: "none", fontWeight: 400, color: "var(--text-xs)" }}>— rail WIRE · external US beneficiary</span>
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {WIRE_PRESETS.map((p, i) => (
+                  <button
+                    key={`wire-${i}`}
+                    className={styles["preset-btn"]}
+                    disabled={busy === `wire-${i}`}
+                    onClick={() => fireWirePreset(i)}
+                  >🏦 {p.label}{busy === `wire-${i}` ? " …" : ""}</button>
+                ))}
                 <button
                   className={`${styles["preset-btn"]} ${styles["preset-btn-action"]}`}
                   onClick={() => setShowCustom((s) => !s)}
@@ -225,9 +249,6 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
                     <div className={styles["field-label"]}>Rail</div>
                     <select className={styles["form-input"]} value={custom.rail} onChange={(e) => setField("rail", e.target.value)}>
                       <option value="INTERNAL">INTERNAL</option>
-                      <option value="WIRE">WIRE</option>
-                      <option value="CARD">CARD</option>
-                      <option value="RTP">RTP</option>
                     </select>
                   </div>
                 </div>
