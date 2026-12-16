@@ -1334,6 +1334,21 @@ function RailViews({ data, inbound }) {
   const business = data?.business;
   const iso = data?.iso;
   const xml = data?.xml;
+  // Inbound's own ISO VIEW already is its pacs.002; its reports stay in the block below.
+  const statusTabs = [
+    ...(inbound ? [] : statusMessageTabs("pacs.002", data?.statusReports)),
+    ...statusMessageTabs("pacs.004", data?.returnMessages),
+  ];
+
+  if (!iso && statusTabs.length) {
+    // A return payment has no pacs.008 of its own: its only stage-5 artifact is the pacs.004.
+    return (
+      <>
+        <Tabs aria-label="Payment messages" setSelected={() => {}}>{statusTabs}</Tabs>
+        {inbound && <StatusReports reports={data?.statusReports} />}
+      </>
+    );
+  }
 
   if (!iso) {
     return (
@@ -1489,9 +1504,7 @@ function RailViews({ data, inbound }) {
           </div>
         </Tab>
       )}
-      {/* Inbound's own ISO VIEW already is its pacs.002; its reports stay in the block below. */}
-      {!inbound && statusMessageTabs("pacs.002", data?.statusReports)}
-      {statusMessageTabs("pacs.004", data?.returnMessages)}
+      {statusTabs}
     </Tabs>
     {inbound && <StatusReports reports={data?.statusReports} />}
     </>

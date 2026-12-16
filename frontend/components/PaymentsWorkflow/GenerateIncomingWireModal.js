@@ -41,16 +41,22 @@ const BENEFICIARY_CURRENCIES = ["CAD", "USD", "EUR", "GBP"];
 
 const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
-// Wire rejects plan R6: the scenario picker is back, limited to the accept path and the three
-// incoming rejects. Each reject answers the sender with a pacs.002 RJCT carrying the ISO code
-// and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth. Rejects
-// are cross-border only: a domestic wire arrives already settled, so the backend 422s them.
+// Wire rejects plan R6: the scenario picker is back, limited to the accept path, the three
+// incoming rejects and Unable to apply. Each reject answers the sender with a pacs.002 RJCT
+// carrying the ISO code and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the
+// source of truth. Rejects are cross-border only: a domestic wire arrives already settled, so
+// the backend 422s them. A domestic wire uses Unable to apply instead: the funds are held in
+// suspense and the wire is returned to the sender with a pacs.004 from the exception queue.
+// `wireTypes` limits where a scenario is offered; omitted means both.
 const SCENARIOS = [
   { value: "HAPPY", label: "Accept normally" },
-  { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)" },
-  { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)" },
-  { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)" },
+  { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)", wireTypes: ["INTERNATIONAL"] },
+  { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)", wireTypes: ["INTERNATIONAL"] },
+  { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)", wireTypes: ["INTERNATIONAL"] },
+  { value: "MISMATCH", label: "Unable to apply: beneficiary not matched", wireTypes: ["DOMESTIC"] },
 ];
+
+const offeredFor = (wireType) => SCENARIOS.filter((s) => !s.wireTypes || s.wireTypes.includes(wireType));
 
 const INITIAL = {
   wireType: "INTERNATIONAL",
@@ -103,7 +109,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
     setForm((f) => ({
       ...f,
       wireType,
-      scenario: wireType === "DOMESTIC" ? "HAPPY" : f.scenario,
+      scenario: offeredFor(wireType).some((s) => s.value === f.scenario) ? f.scenario : "HAPPY",
       // A domestic wire has one currency: the beneficiary's wins, as on the backend.
       originatorCurrency: wireType === "DOMESTIC" ? f.beneficiaryCurrency : f.originatorCurrency,
       // Keep a typed BIC that still fits; otherwise fall back to the type's default sender.
@@ -193,7 +199,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
             differ from the {form.originatorCurrency} amount above.
           </div>
         )}
-        {form.scenario !== "HAPPY" && (
+        {form.scenario !== "HAPPY" && form.scenario !== "MISMATCH" && (
           <div className={styles.wireHint}>
             This wire is rejected before posting, so nothing is credited.
           </div>
@@ -222,13 +228,21 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
           onChange={(v) => set({ scenario: v })}
           allowDeselect={false}
         >
-          {SCENARIOS.filter((s) => !domestic || s.value === "HAPPY").map((s) => (
+          {offeredFor(form.wireType).map((s) => (
             <Option key={s.value} value={s.value}>{s.label}</Option>
           ))}
         </Select>
-        {domestic && (
+        {domestic && form.scenario === "HAPPY" && (
           <div className={styles.wireHint}>
-            Domestic incoming wires arrive already settled, so they cannot be rejected.
+            Domestic incoming wires arrive already settled, so they cannot be rejected. Use
+            Unable to apply to see one returned to the sender.
+          </div>
+        )}
+        {form.scenario === "MISMATCH" && (
+          <div className={styles.wireHint}>
+            The beneficiary is not matched, so the funds are held in suspense and an exception
+            opens in the Unable to apply queue. Resolve it with Return to send the wire back with a
+            pacs.004.
           </div>
         )}
 
