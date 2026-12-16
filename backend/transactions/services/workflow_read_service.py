@@ -90,6 +90,7 @@ _LIST_PROJECTION = {
     # Wire returns: the list marks a returned original and the return payment itself.
     "refs.returnPaymentId": 1,
     "returnOf.paymentId": 1,
+    "returnReason.reasonCode": 1,
 }
 
 

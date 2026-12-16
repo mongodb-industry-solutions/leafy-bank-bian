@@ -928,6 +928,28 @@ function rejectionSummary(payment) {
 /** Wire returns: the original/return link, and the "return this settled payment" action.
  *  A settled outgoing wire can be sent back once, in full (simulated pacs.004 from the beneficiary
  *  bank); the customer is credited when the funds arrive. Incoming returns come from the UTA queue. */
+/** Header chip linking a returned original and its return payment, same glyphs as the list. */
+function ReturnLinkChip({ payment, onOpen }) {
+  const link = payment?.linkedReturn;
+  if (!link) return null;
+  const r = payment.return || payment.returnReason;
+  const isOriginal = link.role === "RETURN";
+  const text = `${isOriginal ? "Returned by" : "Return of"} ${link.paymentId}${r?.reasonCode ? ` · ${r.reasonCode}` : ""}`;
+  const detail = [r?.reasonText, r?.additionalText, link.status].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      className={styles.returnChip}
+      title={detail ? `${detail} · open ${link.paymentId}` : `Open ${link.paymentId}`}
+      onClick={() => onOpen?.(link.paymentId)}
+      disabled={!onOpen}
+    >
+      <Icon glyph={isOriginal ? "Link" : "Return"} size={14} />
+      <span>{text}</span>
+    </button>
+  );
+}
+
 function ReturnPanel({ payment, onReturn }) {
   const [reason, setReason] = useState("AC04");
   const [text, setText] = useState("");
@@ -940,25 +962,11 @@ function ReturnPanel({ payment, onReturn }) {
     payment.rail === "WIRE" && payment.paymentMethod !== "COVER" &&
     payment.direction !== "INBOUND" && !payment.returnOf &&
     ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
-  if (!link && !returnable) return null;
-  const r = payment.return || payment.returnReason;
+  // A linked payment is shown as a header chip (ReturnLinkChip), not here.
+  if (link || !returnable) return null;
   return (
     <div className={styles.stageIntro} data-testid="return-panel">
-      {link && (
-        <>
-          <div className={styles.stageIntroLabel}>
-            {link.role === "RETURN" ? "Returned" : "Return of an earlier payment"}
-          </div>
-          <div className={styles.stageIntroText}>
-            {link.role === "RETURN"
-              ? `This payment was returned by ${link.paymentId} (${link.status}).`
-              : `This payment returns ${link.paymentId} (${link.status}).`}
-            {r?.reasonCode && ` Reason ${r.reasonCode}${r.reasonText ? `: ${r.reasonText}` : ""}.`}
-            {r?.additionalText && ` ${r.additionalText}`}
-          </div>
-        </>
-      )}
-      {returnable && !link && (
+      {returnable && (
         <>
           <div className={styles.stageIntroLabel}>Return this settled payment</div>
           <div className={styles.resolveField}>
@@ -2639,7 +2647,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   );
 }
 
-export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataChanged }) {
+export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataChanged, onOpenPayment }) {
   // 2026-09-09 (Kiran): the step-up approval happens HERE, at stage 2, not at initiate. A held
   // payment is resumed from this view; `nudge` bumps into the hook's refresh key so the
   // lifecycle re-renders once the resume advances it past INITIATED.
@@ -2922,6 +2930,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.status && (
             <StatusPill status={payment.status} />
           )}
+          <ReturnLinkChip payment={payment} onOpen={onOpenPayment} />
           {payment?.paymentMethod && (
             <StatusPill family="gray" label={`Payment method: ${payment.paymentMethod === "COVER" ? "Cover" : "Serial"}`} />
           )}

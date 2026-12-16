@@ -345,7 +345,19 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
             <th>Created</th>
             <th className={styles.numeric}>Amount</th>
             <th>Rail</th>
-            <th>Status</th>
+            <th>
+              <span className={styles.statusHeader}>
+                Status
+                <span
+                  className={styles.statusLegend}
+                  role="img"
+                  aria-label="Status icons: warning, open exception. Checkmark, exception resolved. Return arrow, this payment returns another. Link, this payment was returned."
+                  title={"⚠ Open exception\n✓ Exception resolved\n↩ Return of another payment\n🔗 Returned, opens the return"}
+                >
+                  <Icon glyph="InfoWithCircle" size={14} />
+                </span>
+              </span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -438,16 +450,28 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                         <Icon glyph="Checkmark" size={16} />
                       </span>
                     )}
-                    {(p.refs?.returnPaymentId || p.returnOf?.paymentId) && (
-                      <span
-                        className={styles.muted}
-                        title={p.returnOf?.paymentId
-                          ? `Return of ${p.returnOf.paymentId}`
-                          : `Returned by ${p.refs.returnPaymentId}`}
-                      >
-                        {p.returnOf?.paymentId ? "Return" : "Returned"}
-                      </span>
-                    )}
+                    {(p.refs?.returnPaymentId || p.returnOf?.paymentId) && (() => {
+                      const isReturn = Boolean(p.returnOf?.paymentId);
+                      const linkedId = isReturn ? p.returnOf.paymentId : p.refs.returnPaymentId;
+                      const code = p.returnReason?.reasonCode;
+                      const label = isReturn
+                        ? `Return of ${linkedId}${code ? ` · ${code}` : ""}`
+                        : `Returned by ${linkedId}`;
+                      return (
+                        <button
+                          type="button"
+                          className={styles.returnLinkIcon}
+                          title={`${label} · open`}
+                          aria-label={label}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelect(linkedId);
+                          }}
+                        >
+                          <Icon glyph={isReturn ? "Return" : "Link"} size={16} />
+                        </button>
+                      );
+                    })()}
                   </div>
                 </td>
               </tr>
@@ -504,6 +528,7 @@ export default function PaymentsLens({
           // also fires from inside the deep-dive right after a resolve/review/resume, so
           // the queue is fresh the moment the operator returns to it.
           onDataChanged={onRefresh}
+          onOpenPayment={onSelect}
           onBack={() => {
             if (onRefresh) onRefresh();
             onSelect(null);
