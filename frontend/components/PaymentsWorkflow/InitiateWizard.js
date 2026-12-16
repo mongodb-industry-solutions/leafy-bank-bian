@@ -93,6 +93,9 @@ const STATEMENT_OUTCOMES = [
 // RAIL:RC01 is left out on purpose: "Leafy validation · RC01" is rejected at stage 3 with no
 // pacs.002, which only the DEUTDEMF preset reproduces faithfully.
 const NO_REJECTION = "NONE";
+// A well-formed BIC that is absent from the bank directory: the wire fails Leafy's stage 3 check
+// with no lever set. The "Leafy validation · RC01" preset uses it.
+const UNKNOWN_BANK_BIC = "DEUTDEMF";
 const REJECTION_LEVERS = [
   { value: NO_REJECTION, label: "None", description: "The wire is not rejected" },
   { value: "RAIL:FF01", label: "Rail refuses — FF01", description: "pacs.002 from the rail. Nothing posted, hold released",
@@ -1118,7 +1121,7 @@ export default function InitiateWizard({ onInitiated }) {
                   <div style={{ width: 420, maxWidth: "100%" }}>
                     <Select
                       label="Simulated rejection"
-                      description="Presenter lever. For Leafy validation · RC01, use the Rejected preset."
+                      description="Presenter lever. Leafy validation · RC01 needs no lever: use the Rejected preset, it stays None."
                       value={form.simulatedRejection}
                       onChange={(v) => set("simulatedRejection", v)}
                       allowDeselect={false}
@@ -1160,6 +1163,13 @@ export default function InitiateWizard({ onInitiated }) {
                 <div className={styles.infoBox} style={{ marginTop: 16 }}>
                   The wire settles, then the beneficiary bank returns it in full: the original ends RETURNED
                   and the customer is credited through new entries.
+                </div>
+              )}
+              {isWire(form) && form.simulatedRejection === NO_REJECTION && (form.bic || "").trim().toUpperCase() === UNKNOWN_BANK_BIC && (
+                <div className={styles.infoBox} style={{ marginTop: 16 }}>
+                  This wire will be rejected even though no rejection is selected. The BIC {UNKNOWN_BANK_BIC} is
+                  well-formed but names no bank in the directory, so Leafy validation refuses it at stage 3 with
+                  RC01. Nothing is sent or posted, and there is no pacs.002.
                 </div>
               )}
               {isWire(form) && form.simulatedRejection !== NO_REJECTION && !errors.simulatedRejection && (
