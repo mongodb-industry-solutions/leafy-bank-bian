@@ -164,18 +164,7 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
                 ))}
               </div>
 
-              <div className={styles["field-label"]} style={{ marginBottom: 8 }}>
-                Batch presets <span style={{ textTransform: "none", fontWeight: 400, color: "var(--text-xs)" }}>— rail ACH</span>
-              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                {PRESETS.map((p, i) => [p, i]).filter(([p]) => p.mode === "BATCH").map(([p, i]) => (
-                  <button
-                    key={i}
-                    className={styles["preset-btn"]}
-                    disabled={busy === i}
-                    onClick={() => firePreset(i)}
-                  >🏦 {p.label}{busy === i ? " …" : ""}</button>
-                ))}
                 <button
                   className={`${styles["preset-btn"]} ${styles["preset-btn-action"]}`}
                   onClick={() => setShowCustom((s) => !s)}
@@ -236,7 +225,6 @@ export default function InitiatePanel({ onFired, onRefresh, nextBatchAt, batchIn
                     <div className={styles["field-label"]}>Rail</div>
                     <select className={styles["form-input"]} value={custom.rail} onChange={(e) => setField("rail", e.target.value)}>
                       <option value="INTERNAL">INTERNAL</option>
-                      <option value="ACH">ACH</option>
                       <option value="WIRE">WIRE</option>
                       <option value="CARD">CARD</option>
                       <option value="RTP">RTP</option>
