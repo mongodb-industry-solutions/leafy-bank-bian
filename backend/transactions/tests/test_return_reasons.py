@@ -20,7 +20,9 @@ def test_ms03_requires_text_and_unknown_codes_are_refused():
 
 
 def test_legacy_unable_to_apply_codes_stay_valid_for_incoming_only():
-    assert rr.resolve("AC01", rr.INCOMING) and rr.resolve("RR04", rr.INCOMING)
+    assert rr.resolve("AC01", rr.INCOMING)
+    with pytest.raises(rr.ReturnReasonError, match="Unknown"):
+        rr.resolve("RR04", rr.INCOMING)
     with pytest.raises(rr.ReturnReasonError, match="cannot return"):
         rr.resolve("AC01", rr.OUTGOING)
     assert set(rr.codes_for(rr.OUTGOING)) == {"AC04", "AC03", "MS03"}

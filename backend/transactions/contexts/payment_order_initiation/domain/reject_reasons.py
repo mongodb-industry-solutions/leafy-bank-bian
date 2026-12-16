@@ -8,9 +8,9 @@ being stored.
 The PDF names four codes (AC03, RC01, RR03, RR04). AC01, AC04 and FF01 are already emitted by
 the code (inbound acceptance, rail NACK) and stay valid so nothing regresses (plan decision D1).
 
-A DOMESTIC outgoing wire cannot be rejected by the receiving bank: a domestic refusal arrives
-after settlement and is a return (PDF "Rules"), handled by the returns step. So AC03 and RR03
-raised by a receiving bank apply to INTERNATIONAL outgoing wires only.
+An outgoing wire cannot be rejected by the receiving bank: that refusal arrives after
+settlement and is a return (PDF "Rules", Dec 15), handled by the returns step. So AC03 and RR03
+are incoming cross-border validation rejects only.
 """
 
 from __future__ import annotations
@@ -56,19 +56,17 @@ _CATALOG: dict[str, _Entry] = {
     entry.code: entry
     for entry in (
         _Entry("AC03", "Invalid beneficiary account number", {
-            OUTGOING: (RECEIVING_BANK, _CROSS_BORDER),
-            INCOMING: (BANK_VALIDATION, _ANY_WIRE),
+            INCOMING: (BANK_VALIDATION, _CROSS_BORDER),
         }),
         _Entry("RC01", "Incorrect bank identifier", {
             OUTGOING: (NETWORK_OR_INTERMEDIARY, _ANY_WIRE),
         }),
         _Entry("RR03", "Missing creditor name or address", {
-            OUTGOING: (RECEIVING_BANK, _CROSS_BORDER),
-            INCOMING: (BANK_VALIDATION, _ANY_WIRE),
+            INCOMING: (BANK_VALIDATION, _CROSS_BORDER),
         }),
         _Entry("RR04", "Compliance hold", {
             OUTGOING: (OWN_COMPLIANCE, _ANY_WIRE),
-            INCOMING: (OWN_COMPLIANCE, _ANY_WIRE),
+            INCOMING: (OWN_COMPLIANCE, _ANY_WIRE),  # demo lever is cross-border only (InboundSimulateRequest); a screened real message is rejected whatever its type
         }),
         _Entry("AC01", "Beneficiary account number is incorrect or unknown", {
             INCOMING: (BANK_VALIDATION, _ANY_WIRE),
@@ -136,6 +134,13 @@ def resolve(code: Optional[str], direction: str, wire_type: str) -> RejectReason
             )
         )
     return RejectReason(code=entry.code, text=entry.text, initiator=rule[0])
+
+
+def leafy_validation_rc01() -> RejectReason:
+    """RC01 raised by our own bank-directory check before anything is sent, not by the network."""
+    return RejectReason(
+        code="RC01", text=_CATALOG["RC01"].text, initiator=BANK_VALIDATION,
+    )
 
 
 # --- the simulation lever (`simulatedRejection`, plan D3) ---------------------------------

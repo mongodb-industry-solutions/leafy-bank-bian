@@ -968,38 +968,6 @@ function ReturnPanel({ payment }) {
   );
 }
 
-/** The pacs.002 status reports on a payment (`statusReports[]`): received from the rail about
- *  our pacs.008, or sent by us about an incoming payment. Not execution attempts. */
-function StatusReports({ reports }) {
-  if (!reports?.length) return null;
-  return (
-    <>
-      {reports.map((r) => (
-        <div key={r.paymentExecutionId}>
-          <div className={styles.detailBlockTitle}>
-            pacs.002 {r.railStatus?.code ?? "status report"} —{" "}
-            {r.direction === "RECEIVED" ? "received from the rail" : "sent to the sending bank"}
-          </div>
-          <KeyValues
-            rows={filled([
-              ["Reason code", r.reasonCode],
-              ["Reason", r.railStatus?.reason],
-              ["Message ID", r.railStatus?.messageRef],
-              ["Answers message", r.originalMessageRef],
-              ["Answers attempt", r.originalPaymentExecutionId],
-            ])}
-          />
-          {r.messageXml && (
-            <div className={styles.codeScroll}>
-              <Code language="xml" copyButtonAppearance="hover">{r.messageXml}</Code>
-            </div>
-          )}
-        </div>
-      ))}
-    </>
-  );
-}
-
 /** Key facts of a pacs.002 / pacs.004 record, for its ISO VIEW tab. */
 function statusMessageRows(r) {
   const grp = Object.values(r.message?.Document ?? {})[0]?.GrpHdr;
@@ -1019,12 +987,13 @@ function statusMessageRows(r) {
   ]);
 }
 
-/** ISO VIEW + XML tabs for pacs.002 status reports or pacs.004 returns. */
-function statusMessageTabs(label, records) {
+/** ISO VIEW + XML tabs for pacs.002 status reports or pacs.004 returns. `xmlOnly` is for an
+ *  incoming payment, whose own ISO VIEW already is its pacs.002: only the XML is added. */
+function statusMessageTabs(label, records, { xmlOnly = false } = {}) {
   if (!records?.length) return [];
   const title = (r) =>
     `${label} ${r.railStatus?.code ?? ""} — ${r.direction === "RECEIVED" ? "received" : "sent"}`;
-  const tabs = [
+  const tabs = xmlOnly ? [] : [
     <Tab key={`${label}-iso`} name={`${label.toUpperCase()} ISO VIEW`}>
       <div className={styles.tabBody}>
         {records.map((r) => (
@@ -1334,20 +1303,15 @@ function RailViews({ data, inbound }) {
   const business = data?.business;
   const iso = data?.iso;
   const xml = data?.xml;
-  // Inbound's own ISO VIEW already is its pacs.002; its reports stay in the block below.
+  // Inbound's own ISO VIEW already is its pacs.002, so only the XML of the sent report is added.
   const statusTabs = [
-    ...(inbound ? [] : statusMessageTabs("pacs.002", data?.statusReports)),
+    ...statusMessageTabs("pacs.002", data?.statusReports, { xmlOnly: !!inbound }),
     ...statusMessageTabs("pacs.004", data?.returnMessages),
   ];
 
   if (!iso && statusTabs.length) {
     // A return payment has no pacs.008 of its own: its only stage-5 artifact is the pacs.004.
-    return (
-      <>
-        <Tabs aria-label="Payment messages" setSelected={() => {}}>{statusTabs}</Tabs>
-        {inbound && <StatusReports reports={data?.statusReports} />}
-      </>
-    );
+    return <Tabs aria-label="Payment messages" setSelected={() => {}}>{statusTabs}</Tabs>;
   }
 
   if (!iso) {
@@ -1506,7 +1470,6 @@ function RailViews({ data, inbound }) {
       )}
       {statusTabs}
     </Tabs>
-    {inbound && <StatusReports reports={data?.statusReports} />}
     </>
   );
 }
@@ -2094,18 +2057,16 @@ const EXCEPTION_ACTIONS = {
   RECONCILIATION_MISSING: ["RECHECK", "LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT"],
   ORPHANED_SETTLEMENT: ["LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT", "DISMISS"],
   DUPLICATE_SIGNAL: ["DISMISS"],
-  // Inbound only (FR-9.IN2). Structurally different from every action above: REPAIR
-  // resumes the payment at stage 3 after an operator confirms the beneficiary, RETURN
-  // sends a pacs.004 back to the sender. They post to a different route (`/uta`) because
-  // each needs a field none of the outbound actions has.
-  UTA: ["REPAIR", "RETURN"],
+  // Inbound only (FR-9.IN2). RETURN sends a pacs.004 back to the sender and posts to `/uta`.
+  // REPAIR (resume at stage 3 after confirming the beneficiary) is out of the demo: no UTA
+  // queue, Dec 15. The backend route stays.
+  UTA: ["RETURN"],
 };
 const ACTION_LABELS = {
   RETRY_SETTLEMENT: "Retry settlement",
   RETURN_FUNDS: "Return funds",
   ACCEPT_DISCREPANCY: "Accept discrepancy",
   DISMISS: "Dismiss",
-  REPAIR: "Repair — confirm match",
   RETURN: "Return via pacs.004",
   RECHECK: "Re-check statement",
   LINK_STATEMENT_ENTRY: "Link statement line",
@@ -2157,10 +2118,10 @@ function withUnclaimedStatementLines(twins, open, payment) {
 
 // The UTA actions post to `/workflow/exceptions/{id}/uta`, not `/resolve`. Named here so
 // the panel routes by data rather than by a hardcoded category check at the call site.
-const UTA_ACTIONS = new Set(["REPAIR", "RETURN"]);
+const UTA_ACTIONS = new Set(["RETURN"]);
 
 // ISO 20022 ExternalReturnReason1Code. Mirrors `return_reasons` (backend): the three PDF reasons for a
-// return of either direction, plus AC01 and RR04 which only an incoming (unable-to-apply) return uses.
+// return of either direction, plus AC01 which only an incoming (unable-to-apply) return uses.
 const OUTGOING_RETURN_REASONS = [
   ["AC04", "AC04 — Closed beneficiary account"],
   ["AC03", "AC03 — Invalid beneficiary account number"],
@@ -2169,7 +2130,6 @@ const OUTGOING_RETURN_REASONS = [
 const RETURN_REASONS = [
   ...OUTGOING_RETURN_REASONS,
   ["AC01", "AC01 — Incorrect account number"],
-  ["RR04", "RR04 — Regulatory reason"],
 ];
 const SEVERITY_LABEL = {
   ACTION_REQUIRED: "Action required",
@@ -2208,8 +2168,7 @@ const EXCEPTION_EXPLANATION = {
   UTA:
     "An incoming payment arrived that cannot be credited as instructed — the beneficiary " +
     "could not be confirmed, or acceptance was refused. The funds are held in the wire " +
-    "clearing account: confirm the correct beneficiary to apply them, or return them to " +
-    "the sending bank.",
+    "clearing account until they are returned to the sending bank.",
 };
 
 function exceptionDetailText(exc) {
@@ -2263,11 +2222,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // The approve route resumes the agent graph but persists nothing on the exception, so
   // track acknowledgement locally to stop the button being offered twice.
   const [acknowledged, setAcknowledged] = useState(() => new Set());
-  // UTA only. The account an operator confirms as the true beneficiary (Repair), and the
-  // ISO reason the sending bank will see (Return). Pre-filled from the exception's own
-  // `closestAccountId` so the common case — confirming the match the system already found —
-  // is one click, which is exactly what her demo panel shows.
-  const [repairAccount, setRepairAccount] = useState("");
+  // UTA only: the ISO reason the sending bank will see on the return (pacs.004).
   const [returnReason, setReturnReason] = useState("AC01");
   const [returnText, setReturnText] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
@@ -2290,9 +2245,6 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   const canLink = actions.includes("LINK_STATEMENT_ENTRY");
   const needsOutcome = actions.includes("RETRY_SETTLEMENT");
   const isUta = open?.category === "UTA";
-  // The account the system found but could not confirm. Offered as the default so the
-  // operator confirms a specific suggestion rather than typing an id from memory.
-  const suggestedAccount = open?.detail?.closestAccountId || "";
 
   async function doResolve(action) {
     if (!open) return;
@@ -2320,10 +2272,8 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
       // Different route, different fields — see `UTA_ACTIONS`.
       if (onResolveUta) {
         err = await onResolveUta(open.exceptionId, action, {
-          matchedAccountId:
-            action === "REPAIR" ? repairAccount || suggestedAccount : undefined,
-          returnReasonCode: action === "RETURN" ? returnReason : undefined,
-          returnAdditionalText: action === "RETURN" && returnReason === "MS03" ? returnText.trim() || undefined : undefined,
+          returnReasonCode: returnReason,
+          returnAdditionalText: returnReason === "MS03" ? returnText.trim() || undefined : undefined,
           note: note || undefined,
         });
       }
@@ -2364,20 +2314,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
           {isUta && (
             <>
               <div className={styles.calloutMuted}>
-                Confirm the beneficiary to apply the funds, or return them to the sending bank
-                with a pacs.004.
-              </div>
-              <div className={styles.resolveField}>
-                <label className={styles.resolveFieldLabel} htmlFor="uta-account">
-                  Beneficiary account to credit
-                </label>
-                <TextInput
-                  id="uta-account"
-                  size="small"
-                  placeholder={suggestedAccount || "Account id"}
-                  value={repairAccount}
-                  onChange={(e) => setRepairAccount(e.target.value)}
-                />
+                Return the funds to the sending bank with a pacs.004.
               </div>
               <div className={styles.resolveField}>
                 <label className={styles.resolveFieldLabel} htmlFor="uta-reason">
@@ -2462,11 +2399,8 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                 size="small"
                 // See primaryAction: exactly one solid button in the panel.
                 variant={a === primaryAction ? "primary" : "default"}
-                // Repair needs an account: either the operator typed one or the system
-                // suggested one. Without this the button posts an empty id and 422s.
                 disabled={
                   busy ||
-                  (a === "REPAIR" && !repairAccount && !suggestedAccount) ||
                   (a === "LINK_STATEMENT_ENTRY" && !linkTarget) ||
                   (a === "ESCALATE_TO_CORRESPONDENT" && (open.awaitingCounterparty || open.awaitingCorrectedStatement))
                 }

@@ -4,9 +4,9 @@ Wire Processing Extensions PDF, "Rejects & Returns". Pure: no I/O, no clock. The
 return record and the `simulatedReturn` lever resolve their code through `resolve()`, so an unknown
 code, or one that cannot return this payment, is refused at the contract instead of being stored.
 
-The PDF names AC04, AC03 and MS03 (MS03 "with additional text"). AC01 and RR04 are already
-emitted by the unable-to-apply return (`pacs004.py`), so they stay valid for INCOMING only, the same
-"stay valid so nothing regresses" rule `reject_reasons` applies.
+The PDF names AC04, AC03 and MS03 (MS03 "with additional text"). AC01 is already emitted by the
+unable-to-apply return (`pacs004.py`), so it stays valid for INCOMING only, the same "stay valid
+so nothing regresses" rule `reject_reasons` applies. RR04 was dropped from returns (Dec 15).
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ _CATALOG: dict[str, tuple[str, frozenset]] = {
     "AC03": ("Invalid beneficiary account number", frozenset({OUTGOING, INCOMING})),
     "MS03": ("Unable to apply (no reason specified)", frozenset({OUTGOING, INCOMING})),
     "AC01": ("Beneficiary account number is incorrect or unknown", frozenset({INCOMING})),
-    "RR04": ("Regulatory reason", frozenset({INCOMING})),
 }
 
 _INITIATOR = {OUTGOING: BENEFICIARY_BANK, INCOMING: OWN_BANK}

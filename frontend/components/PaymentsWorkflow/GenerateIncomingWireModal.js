@@ -41,12 +41,12 @@ const BENEFICIARY_CURRENCIES = ["CAD", "USD", "EUR", "GBP"];
 
 const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
-// Wire rejects plan R6: the scenario picker is back, limited to the accept path, the three
-// incoming rejects and Unable to apply. Each reject answers the sender with a pacs.002 RJCT
-// carrying the ISO code and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the
-// source of truth. Rejects are cross-border only: a domestic wire arrives already settled, so
-// the backend 422s them. A domestic wire uses Unable to apply instead: the funds are held in
-// suspense and the wire is returned to the sender with a pacs.004 from the exception queue.
+// Wire rejects plan R6: the scenario picker is limited to the accept path, the three incoming
+// rejects and Unable to apply. Each reject answers the sender with a pacs.002 RJCT carrying the
+// ISO code and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth.
+// Rejects are cross-border only: a domestic wire arrives already settled, so the backend 422s
+// them. A domestic wire uses Unable to apply instead: the funds are held in suspense and the
+// wire is returned to the sender with a pacs.004 (no Repair path in the demo).
 // `wireTypes` limits where a scenario is offered; omitted means both.
 const SCENARIOS = [
   { value: "HAPPY", label: "Accept normally" },

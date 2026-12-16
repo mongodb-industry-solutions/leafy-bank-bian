@@ -200,11 +200,13 @@ def _final_validate(ctx: PaymentContext, now: datetime, *, directory_miss: bool 
                 f"Beneficiary bank {creditor.get('bic')} is not in the bank directory. "
                 "Incorrect bank identifier (RC01); nothing was sent or posted."
             )
+            validation_reject = reject_reasons.leafy_validation_rc01()
             refuse(
                 "beneficiary_bank_in_directory", detail,
-                field="creditor.bic", code="RC01",
+                field="creditor.bic", code=validation_reject.code,
                 exc=reject_reasons.PaymentRejected(
-                    detail, reason_code="RC01", initiator=reject_reasons.BANK_VALIDATION),
+                    detail, reason_code=validation_reject.code,
+                    initiator=validation_reject.initiator),
             )
 
         domestic = (

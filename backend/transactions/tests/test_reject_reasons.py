@@ -15,13 +15,10 @@ def test_catalog_holds_the_pdf_four_plus_the_codes_already_emitted():
 
 
 @pytest.mark.parametrize("code,direction,wire_type,initiator", [
-    ("AC03", OUTGOING, INTERNATIONAL, RECEIVING_BANK),
-    ("AC03", INCOMING, DOMESTIC, BANK_VALIDATION),
     ("AC03", INCOMING, INTERNATIONAL, BANK_VALIDATION),
     ("RC01", OUTGOING, INTERNATIONAL, NETWORK_OR_INTERMEDIARY),
     ("RC01", OUTGOING, DOMESTIC, NETWORK_OR_INTERMEDIARY),
-    ("RR03", OUTGOING, INTERNATIONAL, RECEIVING_BANK),
-    ("RR03", INCOMING, DOMESTIC, BANK_VALIDATION),
+    ("RR03", INCOMING, INTERNATIONAL, BANK_VALIDATION),
     ("RR04", OUTGOING, DOMESTIC, OWN_COMPLIANCE),
     ("RR04", OUTGOING, INTERNATIONAL, OWN_COMPLIANCE),
     ("RR04", INCOMING, INTERNATIONAL, OWN_COMPLIANCE),
@@ -43,9 +40,18 @@ def test_unknown_code_is_refused(code):
 
 
 @pytest.mark.parametrize("code", ["AC03", "RR03"])
-def test_domestic_outgoing_cannot_be_rejected_by_the_receiving_bank(code):
+def test_outgoing_cannot_be_rejected_by_the_receiving_bank(code):
     with pytest.raises(RejectReasonError, match="return after settlement"):
         resolve(code, OUTGOING, DOMESTIC)
+    with pytest.raises(RejectReasonError, match="cannot reject"):
+        resolve(code, OUTGOING, INTERNATIONAL)
+
+
+@pytest.mark.parametrize("code", ["AC03", "RR03"])
+def test_incoming_validation_rejects_are_cross_border_only(code):
+    assert resolve(code, INCOMING, INTERNATIONAL).initiator == BANK_VALIDATION
+    with pytest.raises(RejectReasonError, match="cannot reject"):
+        resolve(code, INCOMING, DOMESTIC)
 
 
 @pytest.mark.parametrize("code,direction", [
@@ -61,8 +67,15 @@ def test_code_that_does_not_apply_to_the_direction_is_refused(code, direction):
 
 def test_codes_for_lists_what_a_selector_may_offer():
     assert set(rr.codes_for(OUTGOING, DOMESTIC)) == {"RC01", "RR04", "FF01"}
-    assert set(rr.codes_for(OUTGOING, INTERNATIONAL)) == {"AC03", "RC01", "RR03", "RR04", "FF01"}
-    assert set(rr.codes_for(INCOMING, DOMESTIC)) == {"AC03", "RR03", "RR04", "AC01", "AC04"}
+    assert set(rr.codes_for(OUTGOING, INTERNATIONAL)) == {"RC01", "RR04", "FF01"}
+    assert set(rr.codes_for(INCOMING, DOMESTIC)) == {"RR04", "AC01", "AC04"}
+    assert set(rr.codes_for(INCOMING, INTERNATIONAL)) == {"AC03", "RR03", "RR04", "AC01", "AC04"}
+
+
+def test_leafy_validation_rc01_is_raised_by_our_own_bank():
+    reason = rr.leafy_validation_rc01()
+    assert (reason.code, reason.initiator) == ("RC01", BANK_VALIDATION)
+    assert reason.text == resolve("RC01", OUTGOING, DOMESTIC).text
 
 
 def test_catalog_agrees_with_the_inbound_pacs002_reason_text():
