@@ -6,6 +6,7 @@
 import { useState } from "react";
 import Button from "@leafygreen-ui/button";
 import Icon from "@leafygreen-ui/icon";
+import Tooltip from "@leafygreen-ui/tooltip";
 import Banner from "@leafygreen-ui/banner";
 import TextInput from "@leafygreen-ui/text-input";
 import { Select, Option } from "@leafygreen-ui/select";
@@ -326,6 +327,64 @@ function InboundTrigger({ onRefresh, onJump }) {
   );
 }
 
+const LEGEND_GLYPHS = [
+  ["Warning", "Open exception", "Needs an operator decision. The payment is parked until it is resolved."],
+  ["Checkmark", "Exception resolved", "An exception was raised and has been resolved or dismissed. This is not a status: the pill still shows where the payment is."],
+  ["Return", "Return of another payment", "This row is the return payment that sends an earlier wire's funds back. Click to open the original."],
+  ["Link", "Returned by another payment", "This row is the original wire that was returned. Click to open its return payment."],
+];
+
+const LEGEND_STAGES = [
+  ["Intake", "DRAFT, INITIATED (outgoing), RECEIVED (incoming)"],
+  ["Checks", "VALIDATED, ENRICHED, FINAL_VALIDATED, ROUTED"],
+  ["Authorisation", "AUTHORISED, APPROVED"],
+  ["Waiting on a person", "PENDING_APPROVAL, PENDING_FUNDS, CUTOFF_EXCEPTION, PENDING_SCREENING, MANUAL_FRAUD_REVIEW"],
+  ["Execution", "SUBMITTED (sent to the rail), ACCEPTED (incoming, pacs.002 sent back), IN_PROGRESS, POSTED, SETTLED"],
+  ["Done", "RECONCILED: books and rail statement agree. A wire with no icon went straight through."],
+  ["Stopped", "REJECTED (before settlement, nothing settled), FAILED, CANCELLED, REVERSED, REFUNDED"],
+  ["Returned", "RETURNED: settled, then sent back. The original stays RETURNED and nets to zero with its return payment, which reconciles as its own row."],
+];
+
+function StatusLegend() {
+  return (
+    <Tooltip
+      align="bottom"
+      justify="end"
+      trigger={
+        <span
+          className={styles.statusLegend}
+          role="img"
+          tabIndex={0}
+          aria-label="Status legend: what the status pills and icons mean"
+        >
+          <Icon glyph="InfoWithCircle" size={14} />
+        </span>
+      }
+    >
+      <div className={styles.legendBody}>
+        <div className={styles.legendHeading}>Status pill: where the payment is</div>
+        <dl className={styles.legendList}>
+          {LEGEND_STAGES.map(([name, text]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className={styles.legendHeading}>Icons beside the pill</div>
+        <dl className={styles.legendList}>
+          {LEGEND_GLYPHS.map(([glyph, name, text]) => (
+            <div key={glyph}>
+              <dt><Icon glyph={glyph} size={14} /> {name}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </Tooltip>
+  );
+}
+
 function PaymentsTable({ items, selectedPaymentId, onSelect }) {
   return (
     <div className={styles.tableWrap}>
@@ -348,14 +407,7 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
             <th>
               <span className={styles.statusHeader}>
                 Status
-                <span
-                  className={styles.statusLegend}
-                  role="img"
-                  aria-label="Status icons: warning, open exception. Checkmark, exception resolved. Return arrow, this payment returns another. Link, this payment was returned."
-                  title={"⚠ Open exception\n✓ Exception resolved\n↩ Return of another payment\n🔗 Returned, opens the return"}
-                >
-                  <Icon glyph="InfoWithCircle" size={14} />
-                </span>
+                <StatusLegend />
               </span>
             </th>
           </tr>

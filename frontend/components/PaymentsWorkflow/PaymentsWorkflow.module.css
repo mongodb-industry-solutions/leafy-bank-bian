@@ -439,6 +439,39 @@
   cursor: help;
 }
 
+.legendBody {
+  max-width: 380px;
+  font-size: 12px;
+  line-height: 16px;
+  text-transform: none;
+  font-weight: 400;
+  text-align: left;
+}
+
+.legendHeading {
+  font-weight: 600;
+  margin: 4px 0;
+}
+
+.legendList {
+  margin: 0 0 8px;
+}
+
+.legendList > div {
+  margin-bottom: 6px;
+}
+
+.legendList dt {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legendList dd {
+  margin: 0;
+}
+
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
