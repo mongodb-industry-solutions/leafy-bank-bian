@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { H2, H3, Body } from "@leafygreen-ui/typography";
 import Button from "@leafygreen-ui/button";
 import Icon from "@leafygreen-ui/icon";
+import Banner from "@leafygreen-ui/banner";
 import styles from "./SendMoneyModal.module.css";
 import { useUser } from "@/lib/context/UserContext";
 import { useAccounts, useBeneficiaryAccounts, useSubmitKey } from "@/lib/api/hooks";
@@ -37,6 +38,12 @@ const RAIL_BY_PAYMENT_METHOD = {
 // returns the caller's entitlement; until then, say what is true.
 const TRANSACTION_LIMIT_LABEL = "Subject to your account's payment entitlement";
 
+// Front-office demo cap. Customer personas (Grace, Frida) are held to this in the UI so a
+// demo payment never trips step-up, dual approval, or a funds hold that this screen cannot
+// resolve. Back-office personas and the GL monitor are unaffected — they only meet the
+// backend's PAYMENT_LIMIT_USD and segment entitlements.
+const FRONT_OFFICE_LIMIT_USD = 500;
+
 const TRANSFER_METHODS = [
   { id: "internal", label: "Internal Transfer" },
 ];
@@ -60,11 +67,10 @@ export default function SendMoneyModal({
   const [paymentOriginator, setPaymentOriginator] = useState("");
   const [paymentBeneficiary, setPaymentBeneficiary] = useState("");
 
-  // R8 — "Requested execution date: Today" is an entry-screen field for every rail.
-  // ISO YYYY-MM-DD, which is what the API expects.
+  // R8 — "Requested execution date: Today" is shown but locked: a future-dated payment is
+  // warehoused at ROUTED and nothing releases it yet (orchestrate.py), so it would never
+  // reach the GL. UTC date, matching the backend's `now.date()` comparison.
   const today = new Date().toISOString().slice(0, 10);
-  const [paymentExecutionDate, setPaymentExecutionDate] = useState(today);
-  const [transferExecutionDate, setTransferExecutionDate] = useState(today);
 
   const [transferAmount, setTransferAmount] = useState("");
   const [transferMethod, setTransferMethod] = useState("internal");
@@ -86,6 +92,19 @@ export default function SendMoneyModal({
   }, [isOpen, initialView]);
 
   if (!isOpen) return null;
+
+  const isCustomer = selectedUser?.section !== "backoffice";
+  const activeAmount = Number(view === "transfer" ? transferAmount : paymentAmount);
+  const overLimit = isCustomer && activeAmount > FRONT_OFFICE_LIMIT_USD;
+  const limitLabel = isCustomer
+    ? `Limit $${FRONT_OFFICE_LIMIT_USD} per payment · executes today`
+    : TRANSACTION_LIMIT_LABEL;
+  const limitBanner = overLimit && (
+    <Banner variant="warning" style={{ margin: "0 24px 12px" }}>
+      Payments from this account are limited to ${FRONT_OFFICE_LIMIT_USD}. Enter an amount of
+      ${FRONT_OFFICE_LIMIT_USD} or less to continue.
+    </Banner>
+  );
 
   // Originator is always one of the logged-in customer's own accounts.
   // Beneficiary can be ANY bank account — prefetched bank-wide with owner
@@ -110,6 +129,7 @@ export default function SendMoneyModal({
 
     if (!customerId) { setError("No customer selected."); return; }
     if (!amount || amount <= 0) { setError("Enter a valid amount."); return; }
+    if (overLimit) return;
     if (!originator || !beneficiary) { setError("Select an originator and beneficiary account."); return; }
     if (originator === beneficiary) {
       setError("Originator and beneficiary must differ.");
@@ -130,7 +150,7 @@ export default function SendMoneyModal({
         // spec's type enum (doc 13 §2 B2).
         type: "CREDIT_TRANSFER",
         rail,
-        requestedExecutionDate: isTransfer ? transferExecutionDate : paymentExecutionDate,
+        requestedExecutionDate: today,
         debtor: { accountId: originator },
         creditor: { accountId: beneficiary },
         instructedAmount: amount,
@@ -240,7 +260,8 @@ export default function SendMoneyModal({
 
         {view === "digital-payment" && (
           <>
-            <Body className={styles.modalSubtext}>{TRANSACTION_LIMIT_LABEL}</Body>
+            <Body className={styles.modalSubtext}>{limitLabel}</Body>
+            {limitBanner}
             <div className={styles.modalBody}>
               <div className={styles.formGroup}>
                 <label className={styles.formLabel} htmlFor="payment-amount">Transaction amount</label>
@@ -259,9 +280,9 @@ export default function SendMoneyModal({
                   id="payment-execution-date"
                   className={styles.formInput}
                   type="date"
-                  min={today}
-                  value={paymentExecutionDate}
-                  onChange={(e) => setPaymentExecutionDate(e.target.value)}
+                  value={today}
+                  disabled
+                  readOnly
                 />
               </div>
               <div className={styles.formGroup}>
@@ -297,7 +318,7 @@ export default function SendMoneyModal({
             <div className={styles.modalActions}>
               {error && <Body style={{ color: "#DB3030" }}>{error}</Body>}
               <Button variant="default" onClick={handleClose} disabled={submitting}>Cancel</Button>
-              <Button variant="primary" onClick={handleSubmit} disabled={submitting}>
+              <Button variant="primary" onClick={handleSubmit} disabled={submitting || overLimit}>
                 {submitting ? "Sending…" : "Submit"}
               </Button>
             </div>
@@ -306,7 +327,8 @@ export default function SendMoneyModal({
 
         {view === "transfer" && (
           <>
-            <Body className={styles.modalSubtext}>{TRANSACTION_LIMIT_LABEL}</Body>
+            <Body className={styles.modalSubtext}>{limitLabel}</Body>
+            {limitBanner}
             <div className={styles.modalBody}>
               <div className={styles.formGroup}>
                 <label className={styles.formLabel} htmlFor="transfer-amount">Transaction amount</label>
@@ -325,9 +347,9 @@ export default function SendMoneyModal({
                   id="transfer-execution-date"
                   className={styles.formInput}
                   type="date"
-                  min={today}
-                  value={transferExecutionDate}
-                  onChange={(e) => setTransferExecutionDate(e.target.value)}
+                  value={today}
+                  disabled
+                  readOnly
                 />
               </div>
               <div className={styles.formGroup}>
@@ -362,7 +384,7 @@ export default function SendMoneyModal({
             <div className={styles.modalActions}>
               {error && <Body style={{ color: "#DB3030" }}>{error}</Body>}
               <Button variant="default" onClick={handleClose} disabled={submitting}>Cancel</Button>
-              <Button variant="primary" onClick={handleSubmit} disabled={submitting}>
+              <Button variant="primary" onClick={handleSubmit} disabled={submitting || overLimit}>
                 {submitting ? "Sending…" : "Submit"}
               </Button>
             </div>
