@@ -950,55 +950,20 @@ function ReturnLinkChip({ payment, onOpen }) {
   );
 }
 
-function ReturnPanel({ payment, onReturn }) {
-  const [reason, setReason] = useState("AC04");
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(null);
-  if (!payment) return null;
-  const link = payment.linkedReturn;
-  const state = payment.lifecycle?.currentState || payment.status;
-  const returnable =
-    payment.rail === "WIRE" && payment.paymentMethod !== "COVER" &&
-    payment.direction !== "INBOUND" && !payment.returnOf &&
-    ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
-  // A linked payment is shown as a header chip (ReturnLinkChip), not here.
-  if (link || !returnable) return null;
+// Returns are chosen at initiation (or forced by an EXCEPTION settlement); a wire without a
+// scheduled return is a happy path, so there is no manual return here — only the pending notice.
+function ReturnPanel({ payment }) {
+  const lever = payment?.simulatedReturn;
+  if (!lever || lever.refusedReason || payment.return || payment.linkedReturn) return null;
+  const label = OUTGOING_RETURN_REASONS.find(([code]) => code === lever.reasonCode)?.[1] ?? lever.reasonCode;
   return (
     <div className={styles.stageIntro} data-testid="return-panel">
-      {returnable && (
-        <>
-          <div className={styles.stageIntroLabel}>Return this settled payment</div>
-          <div className={styles.resolveField}>
-            <label className={styles.resolveFieldLabel} htmlFor="wire-return-reason">
-              Return reason (pacs.004 from the beneficiary bank)
-            </label>
-            <Select id="wire-return-reason" size="small" value={reason} onChange={setReason} allowDeselect={false}>
-              {OUTGOING_RETURN_REASONS.map(([code, label]) => (
-                <Option key={code} value={code}>{label}</Option>
-              ))}
-            </Select>
-          </div>
-          {reason === "MS03" && (
-            <TextInput label="Additional text" value={text} onChange={(e) => setText(e.target.value)} />
-          )}
-          <Button
-            size="small"
-            variant="primary"
-            disabled={busy || (reason === "MS03" && !text.trim())}
-            onClick={async () => {
-              setBusy(true);
-              setErr(null);
-              const e = await onReturn(reason, text.trim() || undefined);
-              setErr(e || null);
-              setBusy(false);
-            }}
-          >
-            Return payment
-          </Button>
-          {err && <div className={styles.muted}>{String(err)}</div>}
-        </>
-      )}
+      <div className={styles.stageIntroLabel}>Return scheduled</div>
+      <div className={styles.muted}>
+        {label}
+        {lever.additionalText ? ` · ${lever.additionalText}` : ""} — the beneficiary bank&apos;s pacs.004
+        arrives shortly after settlement.
+      </div>
     </div>
   );
 }
@@ -2783,17 +2748,6 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
   // because REPAIR and RETURN carry fields none of the outbound actions has — see
   // `UTA_ACTIONS`. Same refresh discipline (defect 2026-09-28 B6): bump BOTH the detail's
   // nudge and the list's shared key, or hitting Back shows the stale OPEN row.
-  // Wire returns: send a settled outgoing wire back in full. Returns the error text, or undefined.
-  async function returnPayment(reasonCode, additionalText) {
-    const { error: err } = await coreApi(
-      `workflow/payments/${paymentId}/return`,
-      { method: "POST", body: { reasonCode, additionalText } }
-    );
-    if (err) return err;
-    setNudge((n) => n + 1);
-    if (onDataChanged) onDataChanged();
-  }
-
   async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, returnAdditionalText, note } = {}) {
     if (!excId) return;
     const { error: err } = await coreApi(
@@ -2967,7 +2921,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               selectedKey={selectedKey}
               onSelect={setSelectedKey}
             />
-            <ReturnPanel payment={payment} onReturn={returnPayment} />
+            <ReturnPanel payment={payment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}
