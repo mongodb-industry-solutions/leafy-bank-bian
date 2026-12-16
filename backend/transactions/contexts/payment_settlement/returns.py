@@ -31,6 +31,7 @@ from contexts.payment_order_initiation.domain import (
 from contexts.payment_rail.application import gpi_tracking
 from contexts.payment_rail.domain import execution_documents, gpi
 from process.payment_context import PaymentContext
+from shared import payment_method as payment_method_codes
 from shared.refs import derive_ref
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,8 @@ def check_returnable_outgoing(original: dict) -> None:
         raise ReturnRefused(f"{pid} was rejected; a rejected payment cannot be returned.")
     if original.get("return") or state == lifecycle.RETURNED:
         raise ReturnRefused(f"{pid} has already been returned; a wire is returned once.")
+    if payment_method_codes.of(original) == payment_method_codes.COVER:
+        raise ReturnRefused(f"{pid} is a COVER wire; cover wires cannot be returned.")
     settled = (original.get("lifecycle") or {}).get("settlementStatus") == "SETTLED"
     if state not in _RETURNABLE_STATES or not settled:
         raise ReturnRefused(f"{pid} is {state}, not settled; a return is allowed only after settlement.")
@@ -251,7 +254,7 @@ def _return_document(ctx: PaymentContext, original: dict, reason, now: datetime)
     doc["uetr"] = original.get("uetr")
     doc["customerId"] = original.get("customerId")
     doc["direction"] = ctx.direction
-    doc["settlementMethod"] = None
+    doc["paymentMethod"] = None
     doc["idempotency"]["idempotencyKey"] = idempotency_key(original["paymentId"])
     doc["initiation"]["initiatedBy"] = "FINANCIAL-GATEWAY"
     doc["initiation"]["channel"] = "GATEWAY"

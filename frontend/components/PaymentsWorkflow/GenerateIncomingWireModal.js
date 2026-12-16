@@ -43,13 +43,13 @@ const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
 // Wire rejects plan R6: the scenario picker is back, limited to the accept path and the three
 // incoming rejects. Each reject answers the sender with a pacs.002 RJCT carrying the ISO code
-// and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth.
+// and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth. Rejects
+// are cross-border only: a domestic wire arrives already settled, so the backend 422s them.
 const SCENARIOS = [
   { value: "HAPPY", label: "Accept normally" },
   { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)" },
   { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)" },
   { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)" },
-  { value: "MISMATCH", label: "Unable to apply: beneficiary not matched (UTA queue)" },
 ];
 
 const INITIAL = {
@@ -103,6 +103,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
     setForm((f) => ({
       ...f,
       wireType,
+      scenario: wireType === "DOMESTIC" ? "HAPPY" : f.scenario,
       // A domestic wire has one currency: the beneficiary's wins, as on the backend.
       originatorCurrency: wireType === "DOMESTIC" ? f.beneficiaryCurrency : f.originatorCurrency,
       // Keep a typed BIC that still fits; otherwise fall back to the type's default sender.
@@ -221,10 +222,15 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
           onChange={(v) => set({ scenario: v })}
           allowDeselect={false}
         >
-          {SCENARIOS.map((s) => (
+          {SCENARIOS.filter((s) => !domestic || s.value === "HAPPY").map((s) => (
             <Option key={s.value} value={s.value}>{s.label}</Option>
           ))}
         </Select>
+        {domestic && (
+          <div className={styles.wireHint}>
+            Domestic incoming wires arrive already settled, so they cannot be rejected.
+          </div>
+        )}
 
         {error && <Banner variant="danger">{error}</Banner>}
       </div>

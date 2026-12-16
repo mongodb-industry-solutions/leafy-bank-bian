@@ -46,31 +46,31 @@ def _request(**over):
 
 
 def test_the_method_is_wire_only_and_serial_or_cover():
-    assert _request(settlementMethod="COVER").settlementMethod == "COVER"
-    assert _request().settlementMethod is None
+    assert _request(paymentMethod="COVER").paymentMethod == "COVER"
+    assert _request().paymentMethod is None
     with pytest.raises(ValueError):
-        _request(settlementMethod="PARALLEL")
+        _request(paymentMethod="PARALLEL")
     with pytest.raises(ValueError, match="WIRE rail only"):
         _request(rail="INTERNAL", creditor={"accountId": "ACC-creditor"},
-                 settlementMethod="COVER")
+                 paymentMethod="COVER")
 
 
 def test_a_wire_always_stores_its_method_and_other_rails_store_none(service, db):  # noqa: F811
-    assert _initiate_to_gb(service)["settlementMethod"] == "SERIAL"
-    assert _initiate(service)["settlementMethod"] is None
+    assert _initiate_to_gb(service)["paymentMethod"] == "SERIAL"
+    assert _initiate(service)["paymentMethod"] is None
 
 
 # --- routing -------------------------------------------------------------------
 
 def test_a_serial_route_is_what_it_was_before_the_method_existed():
-    assert _decide() == _decide(settlement_method="SERIAL")
+    assert _decide() == _decide(payment_method="SERIAL")
     roles = [h.role for h in _decide().route]
     assert roles == ["DEBTOR_AGENT", "SENDER_CORRESPONDENT", "INTERMEDIARY", "CREDITOR_AGENT"]
 
 
 def test_a_cross_border_cover_route_carries_the_funds_through_the_correspondents():
-    strategy = _decide(settlement_method="COVER")
-    assert strategy.settlement_method == "COVER"
+    strategy = _decide(payment_method="COVER")
+    assert strategy.payment_method == "COVER"
     assert [(h.role, h.bic) for h in strategy.route] == [
         ("DEBTOR_AGENT", "LEAFUS33"),
         ("COVER_INTERMEDIARY", "CHASUS33"),
@@ -82,7 +82,7 @@ def test_a_cross_border_cover_route_carries_the_funds_through_the_correspondents
 
 def test_a_domestic_cover_route_funds_through_our_usd_correspondent():
     strategy = _decide(wire_type="DOMESTIC", creditor_country="US", creditor_bic="CITIUS33",
-                       settlement_method="COVER")
+                       payment_method="COVER")
     assert [(h.role, h.bic) for h in strategy.route] == [
         ("DEBTOR_AGENT", "LEAFUS33"),
         ("COVER_INTERMEDIARY", "CHASUS33"),
@@ -95,21 +95,21 @@ def test_a_domestic_cover_route_funds_through_our_usd_correspondent():
 def test_a_domestic_cover_to_the_funding_correspondent_itself_is_refused():
     with pytest.raises(routing.CoverUnavailable, match="Send it SERIAL"):
         _decide(wire_type="DOMESTIC", creditor_country="US", creditor_bic="CHASUS33",
-                settlement_method="COVER")
+                payment_method="COVER")
 
 
 def test_a_cross_border_cover_with_no_bank_between_is_refused():
     with pytest.raises(routing.CoverUnavailable):
-        _decide(creditor_country="XX", creditor_bic="CHASUS33", settlement_method="COVER")
+        _decide(creditor_country="XX", creditor_bic="CHASUS33", payment_method="COVER")
 
 
 def test_the_method_is_ignored_off_the_wire_rail():
-    strategy = _decide(rail="INTERNAL", wire_type=None, settlement_method="COVER")
-    assert strategy.settlement_method == "SERIAL" and strategy.route == ()
+    strategy = _decide(rail="INTERNAL", wire_type=None, payment_method="COVER")
+    assert strategy.payment_method == "SERIAL" and strategy.route == ()
 
 
 def test_gpi_follows_the_pacs008_path_only_and_renumbers_it():
-    route = [dict(h.__dict__) for h in _decide(settlement_method="COVER").route]
+    route = [dict(h.__dict__) for h in _decide(payment_method="COVER").route]
     path = gpi.path_of(route, "SWIFT")
     assert [(h["seq"], h["bic"]) for h in path] == [(1, "LEAFUS33"), (2, "NWBKGB2L")]
     assert gpi.path_of(route, "FEDWIRE") == [], "a domestic wire is never tracked"
@@ -118,7 +118,7 @@ def test_gpi_follows_the_pacs008_path_only_and_renumbers_it():
 # --- the two messages ------------------------------------------------------------
 
 _SNAPSHOT = {
-    "valueDate": "2026-12-10", "clearingNetwork": "SWIFT", "settlementMethod": "COVER",
+    "valueDate": "2026-12-10", "clearingNetwork": "SWIFT", "paymentMethod": "COVER",
     "instructingAgent": {"bic": "LEAFUS33", "bankName": "Leafy Bank"},
     "beneficiaryAgent": {"bic": "NWBKGB2L", "bankName": "NatWest"},
     "route": [
@@ -206,8 +206,8 @@ def _positions(db):
 
 
 def test_a_cover_wire_leaves_two_linked_executions_with_one_uetr(service, db):  # noqa: F811
-    payment = _initiate_to_gb(service, settlement_method="COVER")
-    assert payment["settlementMethod"] == "COVER"
+    payment = _initiate_to_gb(service, payment_method="COVER")
+    assert payment["paymentMethod"] == "COVER"
 
     executions = db["paymentExecutions"].docs
     attempts = [e for e in executions if e["messageType"] != "pacs.002"]
@@ -233,7 +233,7 @@ def test_a_cover_wire_leaves_two_linked_executions_with_one_uetr(service, db):  
 
 
 def test_the_cover_settles_before_the_beneficiary_credit(service, db):  # noqa: F811
-    _initiate_to_gb(service, settlement_method="COVER")
+    _initiate_to_gb(service, payment_method="COVER")
 
     positions = _positions(db)
     assert set(positions) == {"COVER", "PRIMARY"}
@@ -249,7 +249,7 @@ def test_the_cover_settles_before_the_beneficiary_credit(service, db):  # noqa: 
 
 def test_a_retry_after_a_delay_keeps_one_cover_position_and_rewrites_the_primary(
         service, db):  # noqa: F811
-    _initiate_to_gb(service, settlement_method="COVER", settlement_outcome="DELAYED")
+    _initiate_to_gb(service, payment_method="COVER", settlement_outcome="DELAYED")
     assert [p["leg"] for p in db["settlementPositions"].docs] == ["COVER", "PRIMARY"]
     cover_id = _positions(db)["COVER"]["settlementPositionId"]
 
@@ -265,7 +265,7 @@ def test_a_retry_after_a_delay_keeps_one_cover_position_and_rewrites_the_primary
 
 def test_a_serial_wire_is_unchanged_by_the_method(service, db):  # noqa: F811
     payment = _initiate_to_gb(service)
-    assert payment["settlementMethod"] == "SERIAL"
+    assert payment["paymentMethod"] == "SERIAL"
     attempts = [e for e in db["paymentExecutions"].docs if e["messageType"] != "pacs.002"]
     assert [(e["leg"], e["messageType"]) for e in attempts] == [("PRIMARY", "pacs.008")]
     assert [p["leg"] for p in db["settlementPositions"].docs] == ["PRIMARY"]
@@ -274,7 +274,7 @@ def test_a_serial_wire_is_unchanged_by_the_method(service, db):  # noqa: F811
 
 
 def test_gpi_tracks_a_cover_wire_along_the_pacs008_path(service, db):  # noqa: F811
-    _initiate_to_gb(service, settlement_method="COVER")
+    _initiate_to_gb(service, payment_method="COVER")
     events = sorted((e for e in db["paymentEvents"].docs if e.get("kind") == "GPI"),
                     key=lambda e: e["seq"])
     assert [e["hop"]["bic"] for e in events] == ["LEAFUS33"], "the creditor agent reports at credit"
@@ -287,7 +287,7 @@ def test_gpi_tracks_a_cover_wire_along_the_pacs008_path(service, db):  # noqa: F
 
 def test_a_domestic_cover_wire_is_not_tracked_by_gpi(service, db):  # noqa: F811
     _initiate(
-        service, settlement_method="COVER", creditor_account_ref=None, payment_rail="WIRE",
+        service, payment_method="COVER", creditor_account_ref=None, payment_rail="WIRE",
         creditor_party={"accountNo": "9876543210", "name": "Contoso", "bic": "CITIUS33",
                         "bankName": "Citibank", "bankCountry": "US"},
         wire_details={"wireType": "DOMESTIC", "messageDefinitionIdentifier": "pain.001.001.09",
@@ -299,5 +299,5 @@ def test_a_domestic_cover_wire_is_not_tracked_by_gpi(service, db):  # noqa: F811
 
 def test_a_cover_wire_with_no_funding_chain_is_refused_at_routing(service, db):  # noqa: F811
     with pytest.raises(ValueError, match="Send it SERIAL"):
-        _initiate_external(service, settlement_method="COVER")  # CHASUS33 beneficiary, domestic
+        _initiate_external(service, payment_method="COVER")  # CHASUS33 beneficiary, domestic
     assert db["paymentExecutions"].docs == []

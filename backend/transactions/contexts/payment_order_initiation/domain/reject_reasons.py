@@ -139,19 +139,38 @@ def resolve(code: Optional[str], direction: str, wire_type: str) -> RejectReason
 
 
 # --- the simulation lever (`simulatedRejection`, plan D3) ---------------------------------
-# `RAIL`: the rail refuses the pacs.008 at stage 5, before any money moves. `SETTLEMENT`: at
-# stage 7, after posting and before the settlement position is written, the receiving bank, an
-# intermediary or our own compliance rejects. The codes each point can raise:
+# `COMPLIANCE`: our own compliance hold stops the wire after authorisation and before release
+# (stage 5, before any pacs.008 is built): nothing is posted, the funds hold is released, no
+# interbank message is sent. `RAIL`: the rail refuses the pacs.008 at stage 5, before any money
+# moves. `SETTLEMENT`: at stage 7, after posting and before the settlement position is written,
+# the correspondent refuses (a received pacs.002 RJCT) and the posting is reversed.
+# A refusal by the beneficiary bank is not a reject lever: it is a return (pacs.004,
+# `simulatedReturn`), Dec 15 wire extensions.
+COMPLIANCE = "COMPLIANCE"
 RAIL = "RAIL"
 SETTLEMENT = "SETTLEMENT"
 LEVER_POINTS = {
+    COMPLIANCE: frozenset({"RR04"}),
     RAIL: frozenset({"FF01", "RC01"}),
-    SETTLEMENT: frozenset({"AC03", "RC01", "RR03", "RR04"}),
+    SETTLEMENT: frozenset({"RC01"}),
 }
 
-# The gpi hop that reports a rejection, by code: `None` is the creditor agent, 1 is our own hop,
-# 2 the first agent after us (the sender correspondent, or the creditor agent without one).
-GPI_REJECT_AT = {"AC03": None, "RR03": None, "RC01": 2, "RR04": 1, "FF01": 2}
+# The gpi hop that reports a rejection, by code: 2 is the first agent after us (the sender
+# correspondent, or the creditor agent without one). RR04 has no entry on purpose: a compliance
+# hold stops the wire before any interbank message, so no gpi RJCT event is recorded at all.
+GPI_REJECT_AT = {"RC01": 2, "FF01": 2}
+
+
+def normalize_lever(point: Optional[str], code: Optional[str]) -> Optional[str]:
+    """The point a lever really fires at. The legacy `SETTLEMENT:RR04` is the compliance hold."""
+    if point == SETTLEMENT and code == "RR04":
+        return COMPLIANCE
+    return point
+
+
+def is_compliance_hold(lever: Optional[dict]) -> bool:
+    lever = lever or {}
+    return normalize_lever(lever.get("point"), lever.get("reasonCode")) == COMPLIANCE
 
 
 def validate_lever(point: Optional[str], code: Optional[str], wire_type: Optional[str]) -> RejectReason:
@@ -160,6 +179,7 @@ def validate_lever(point: Optional[str], code: Optional[str], wire_type: Optiona
     The code must be one this point can raise AND one that may reject this wire type
     (a domestic wire cannot be refused by the receiving bank).
     """
+    point = normalize_lever(point, code)
     if point not in LEVER_POINTS:
         raise RejectReasonError(
             f"Unknown rejection point {point!r}; valid points: {', '.join(LEVER_POINTS)}."

@@ -335,6 +335,11 @@ def test_the_list_projection_carries_the_gpi_pill_and_uetr():
         assert key in svc._LIST_PROJECTION, f"{key} dropped from the list projection"
 
 
+def test_the_list_projection_carries_the_return_link():
+    for key in ("refs.returnPaymentId", "returnOf.paymentId"):
+        assert key in svc._LIST_PROJECTION, f"{key} dropped from the list projection"
+
+
 # --- deep dive ----------------------------------------------------------------
 
 def test_get_payment_returns_lifecycle_events(conn):

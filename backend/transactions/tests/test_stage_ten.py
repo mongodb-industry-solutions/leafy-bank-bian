@@ -1185,6 +1185,18 @@ def test_the_simulate_request_model_keeps_its_contract():
     assert (international.originatorCurrency, international.beneficiaryCurrency) == ("CAD", "USD")
 
 
+@pytest.mark.parametrize("scenario", ["SANCTIONS", "INVALID_ACCOUNT", "MISSING_CREDITOR"])
+def test_an_incoming_reject_scenario_is_cross_border_only(scenario):
+    from pydantic import ValidationError
+
+    from api_models import InboundSimulateRequest
+
+    with pytest.raises(ValidationError, match="only an INTERNATIONAL incoming wire"):
+        InboundSimulateRequest(scenario=scenario, wireType="DOMESTIC")
+    assert InboundSimulateRequest(scenario=scenario).wireType == "INTERNATIONAL"
+    assert InboundSimulateRequest(scenario="HAPPY", wireType="DOMESTIC").wireType == "DOMESTIC"
+
+
 def test_the_duplicate_scenario_is_one_payment_not_two(service, db):
     """The same message sent twice is one payment and one credit — the demo beat the
     DUPLICATE scenario exists for, asserted on the balance rather than on an id."""

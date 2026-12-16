@@ -416,21 +416,14 @@ def test_completion_on_a_clock_behind_the_hops_still_ends_last(service, db):
     assert gaps == {timedelta(seconds=gpi.HOP_SPACING_SECONDS)}, "forwards visibly spaced"
 
 
-def test_a_cross_border_settlement_exception_is_a_rejection_with_ac03(service, db):
-    """Nothing was credited: the tracker reads REJECTED and so does the lifecycle (wire rejects
-    plan R5: a cross-border EXCEPTION is a reject with AC03 and a reversing entry, not RETURNED)."""
+def test_a_cross_border_settlement_exception_is_not_a_gpi_rejection(service, db):
+    """Dec 15 extensions: a beneficiary-bank refusal is a return after settlement (pacs.004),
+    so a cross-border EXCEPTION is no longer a gpi RJCT."""
     _initiate_to_gb(service, settlement_outcome="EXCEPTION")
     payment = db["payments"].docs[0]
-    last = _gpi(db)[-1]
-    assert (last["gpiStatus"], last["outcome"], last["hop"]["role"]) == (
-        gpi.RJCT, gpi.REJECTED, "CREDITOR_AGENT")
-    assert last["reasonCode"] == "AC03"
-    assert last["reportable"] is True
-    assert gpi.ACCC not in {e["gpiStatus"] for e in _gpi(db)}
-    assert _tracking(db)["trackingStatus"] == gpi.REJECTED
-    assert _tracking(db)["hopsConfirmed"] == 3, "the refusing creditor agent is not counted"
-    assert payment["lifecycle"]["currentState"] == "REJECTED"
-    assert payment["rejection"]["reasonCode"] == "AC03"
+    assert gpi.RJCT not in {e["gpiStatus"] for e in _gpi(db)}
+    assert "rejection" not in payment
+    assert payment["simulatedReturn"] == {"reasonCode": "AC04"}
 
 
 @pytest.mark.parametrize("creditor_bic,route", [

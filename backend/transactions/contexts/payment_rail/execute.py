@@ -102,7 +102,7 @@ from contexts.payment_rail.application import gpi_tracking
 from contexts.payment_rail.domain import execution_documents, gpi, pacs008, pacs009
 from contexts.payment_rail.ports.rail import RailAck
 from shared import business_clock
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 from shared.refs import derive_ref
 from process.payment_context import PaymentContext
 
@@ -177,6 +177,22 @@ def run(ctx: PaymentContext) -> None:
             "rail_supported",
             f"Rail {ctx.payment_rail} has no execution path yet; only "
             f"{INTERNAL_RAIL} and {', '.join(sorted(RAIL_BOUND))} payments can be executed.",
+        )
+
+    if reject_reasons.is_compliance_hold(ctx.simulated_rejection):
+        # Our own compliance hold (RR04) stops the wire before release: no pacs.008 is built,
+        # nothing is posted and no interbank message or gpi event exists. The saga rejects the
+        # payment and frees the stage 3 funds hold (`payment_lifecycle._mark_rejected`).
+        text = reject_reasons.text_for("RR04")
+        record(
+            "compliance_hold", checks.FAIL,
+            f"RR04 {text} (OWN_COMPLIANCE) — the wire is stopped before release. Nothing is "
+            "posted and no message is sent to another bank.",
+        )
+        _flush(ctx, recorded)
+        raise reject_reasons.PaymentRejected(
+            f"Compliance hold — RR04 {text}",
+            reason_code="RR04", initiator=reject_reasons.OWN_COMPLIANCE,
         )
 
     _execute_rail_bound(ctx, record, recorded, now)
@@ -416,7 +432,7 @@ def _execute_rail_bound(ctx: PaymentContext, record, recorded: list,
     )
     _flush(ctx, recorded)
 
-    if settlement_method_codes.of(payment) == settlement_method_codes.COVER:
+    if payment_method_codes.of(payment) == payment_method_codes.COVER:
         _execute_cover(ctx, record, recorded, payment, snapshot, execution, now)
         _flush(ctx, recorded)
 

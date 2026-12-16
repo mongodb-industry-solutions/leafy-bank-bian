@@ -47,7 +47,7 @@ from contexts.payment_order_initiation.domain import bank_identity, checks, life
 from contexts.payment_orchestration.domain import cutoff_policy, documents, routing
 from process.payment_context import PaymentContext
 from shared import business_clock
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 
 STAGE = "4 orchestrate"
 
@@ -93,7 +93,7 @@ def run(ctx: PaymentContext) -> None:
             requested_execution_date=ctx.requested_execution_date,
             now=now_et.date(),
             now_hour_et=now_et.hour,
-            settlement_method=settlement_method_codes.of(payment),
+            payment_method=payment_method_codes.of(payment),
         )
     except routing.CoverUnavailable as exc:
         refuse("execution_strategy_selected", str(exc))
@@ -133,7 +133,7 @@ def run(ctx: PaymentContext) -> None:
     # A COVER wire's pacs.008 goes direct to the beneficiary bank: no intermediary agent and
     # no instructed correspondent on it. The correspondents appear on the pacs.009 chain, which
     # reads the snapshot's COVER_INTERMEDIARY hops.
-    cover = strategy.settlement_method == settlement_method_codes.COVER
+    cover = strategy.payment_method == payment_method_codes.COVER
     if strategy.correspondent_bic:
         updates["correspondent.correspondentBic"] = strategy.correspondent_bic
         # An intermediary hop exists only when our correspondent is NOT the beneficiary's

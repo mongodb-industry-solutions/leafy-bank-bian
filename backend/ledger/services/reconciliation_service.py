@@ -28,7 +28,7 @@ from typing import Optional
 
 from database.connection import MongoDBConnection
 from services import payment_events
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 from shared.settlement_legs import COVER as COVER_LEG, PRIMARY_LEG_FILTER, RETURN as RETURN_LEG
 from services.exceptions_service import (
     ACTION_RECHECK,
@@ -744,7 +744,7 @@ def compute_reconciliation(
     # adds no GL event (one `-SETTLEMENT` event per payment), so it is checked here, on the leg
     # that already tied the PRIMARY position to the ledger, and only once that leg matched.
     if (legs[-1].leg == LEG_RAIL_SETTLEMENT and legs[-1].result == LEG_MATCH
-            and settlement_method_codes.of(payment) == settlement_method_codes.COVER):
+            and payment_method_codes.of(payment) == payment_method_codes.COVER):
         legs[-1] = _check_cover_position(
             legs[-1], sp_coll.find_one({"paymentId": payment_id, "leg": COVER_LEG}, {"_id": 0}),
             position, payment_amount_minors)

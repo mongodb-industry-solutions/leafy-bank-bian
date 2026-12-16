@@ -480,11 +480,13 @@ export function buildLifecycleStages(payment, trace) {
         // pacs.002 status reports (received from the rail, or sent about an incoming payment),
         // kept apart from the attempts so "the last attempt" stays an attempt.
         statusReports: payment?.statusReports ?? [],
+        // pacs.004 returns — on the return payment and on the original it sends back.
+        returnMessages: payment?.returnMessages ?? [],
         // The pacs.009 COV of a COVER wire, with the correspondents that carry its funds.
         cover: coverExecution
           ? { execution: coverExecution, message: coverMessage, chain: coverChain }
           : null,
-        settlementMethod: payment?.settlementMethod ?? null,
+        paymentMethod: payment?.paymentMethod ?? null,
         // BUSINESS VIEW (her L550-553) and ISO VIEW (L555-563) — the two tabs. Outbound's
         // business view is the pacs.008 payload (`message.payload`, shaped by
         // `execution_documents.canonical_payload`). Inbound's `message` is the pacs.002
@@ -827,6 +829,10 @@ export function buildLifecycleStages(payment, trace) {
         : (trace?.reconciliation?.overallResult || undefined),
       meta: rejectedAtStage4
         ? "not applicable"
+        : trace?.reconciliation?.overallResult === "CLOSED_RETURNED" ||
+          (payment?.lifecycle?.reconciliationStatus === "RECONCILED" &&
+            (payment?.refs?.returnPaymentId || payment?.returnOf))
+        ? "Reconciled as returned — original and return net to zero"
         : payment?.lifecycle?.reconciliationStatus === "RECONCILED"
         ? (trace?.reconciliation?.overallResult === "DISCREPANT"
             ? "discrepancy accepted"

@@ -169,7 +169,7 @@ class PaymentContext:
     # settles normally; `returns.run_due` then returns it. Validated at capture.
     simulated_return: Optional[dict] = None
     # `SERIAL` | `COVER` from the request (WIRE only); None reads as SERIAL. Read by stage 4.
-    settlement_method: Optional[str] = None
+    payment_method: Optional[str] = None
     # Stage 4b operator-review override (FR-4.13 resume). Set by `resolve_review` when an
     # operator approves/declines a payment held at MANUAL_FRAUD_REVIEW. "APPROVED" makes
     # `evaluate.run` skip the fraud re-score and commit the authorisation the model withheld;

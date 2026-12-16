@@ -25,7 +25,7 @@ service's** `settlement_worker` via CDC on `payments` — never by the transacti
 
 MATCHED → captured at `PENDING`, then flipped to `SETTLED` by `complete_due` after a short
 deferred window (default 30s) · DELAYED → `PENDING` (stays at `IN_PROGRESS`, operator-retried)
-· UNMATCHED → settles like MATCHED (an alias for a fee-deducted statement line) · EXCEPTION → a cross-border wire is rejected (AC03); a domestic one settles and is then returned after settlement (`returns.run_due`, wire returns plan D7). Every value comes from the spec's
+· UNMATCHED → settles like MATCHED (an alias for a fee-deducted statement line) · EXCEPTION → the wire settles and is then returned after settlement (AC04; a COVER wire just settles) (`returns.run_due`, wire returns plan D7). Every value comes from the spec's
 `settlementStatus` enum — no invented states. The `outcome` classification itself is an enum on
 `settlementPositions` (`MATCHED`/`UNMATCHED`/`DELAYED`/`EXCEPTION`), matched to the spec's
 `settlementStatus` enum via `_OUTCOME_TO_STATUS`. Doina (Sep 17): the four outcomes must be
@@ -62,9 +62,10 @@ from typing import Optional
 from bson import ObjectId
 from pymongo.errors import DuplicateKeyError
 
+from contexts.financial_gateway.domain import pacs002
 from contexts.payment_order_initiation.domain import checks, lifecycle, reject_reasons
 from contexts.payment_rail.application import gpi_tracking
-from contexts.payment_rail.domain import gpi
+from contexts.payment_rail.domain import execution_documents, gpi
 from process.exceptions import (
     CATEGORY_SETTLEMENT_DELAYED,
     CATEGORY_SETTLEMENT_RETURNED,
@@ -75,7 +76,7 @@ from process import compensation
 from process.payment_context import PaymentContext
 from shared import business_clock
 from shared import settlement_legs as leg_codes
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 from shared.refs import derive_ref
 
 logger = logging.getLogger(__name__)
@@ -421,26 +422,54 @@ def _record_check(ctx: PaymentContext, name: str, result: str, detail: str) -> N
 
 
 def _settlement_rejection(ctx: PaymentContext, outcome: str) -> Optional[dict]:
-    """The rejection to raise at settlement, or None.
+    """The request's `SETTLEMENT` lever (the correspondent refuses, RC01), or None.
 
-    Either the request's `SETTLEMENT` lever, or the legacy EXCEPTION outcome on a cross-border
-    wire, which now means "the beneficiary bank refused before settlement" (AC03). A domestic
-    EXCEPTION keeps the RETURNED path until returns exist: a domestic refusal is a return after
-    settlement (PDF), so it must not become a reject.
+    A beneficiary-bank refusal is no longer a reject: an EXCEPTION outcome settles and is then
+    returned (pacs.004), cross-border or domestic. The compliance hold (RR04) never reaches
+    stage 7; it stops the wire in stage 5 before release.
     """
     lever = ctx.simulated_rejection
-    if lever and lever.get("point") == reject_reasons.SETTLEMENT:
+    if (lever and lever.get("point") == reject_reasons.SETTLEMENT
+            and not reject_reasons.is_compliance_hold(lever)):
         return lever
-    wire_type = ((ctx.payment_doc or {}).get("wireDetails") or {}).get("wireType")
-    if outcome == EXCEPTION and wire_type == "INTERNATIONAL":
-        return {"point": reject_reasons.SETTLEMENT, "reasonCode": "AC03"}
     return None
+
+
+# The correspondent that refuses a wire at settlement (the demo's USD sender correspondent).
+_REFUSING_CORRESPONDENT_BIC = "CHASUS33"
+_REFUSING_CORRESPONDENT_NAME = "JPMorgan Chase"
+
+
+def _record_received_rejection(ctx: PaymentContext, code: str, text: str) -> None:
+    """Store the correspondent's pacs.002 RJCT about our pacs.008, as the rail reject does."""
+    executions = ctx.collections.db["paymentExecutions"]
+    original = executions.find_one(
+        {"paymentId": ctx.payment_id, "messageType": {"$nin": ["pacs.002", "pacs.009", "pacs.004"]},
+         "leg": {"$in": [None, "PRIMARY"]}},
+        sort=[("attempt", -1)],
+    ) or {}
+    payment = ctx.payment_doc or {}
+    now = datetime.now(timezone.utc)
+    received = pacs002.build_received(
+        payment=payment, original_message=original.get("message") or {},
+        reason_code=code,
+        rejecting_bic=_REFUSING_CORRESPONDENT_BIC, rejecting_name=_REFUSING_CORRESPONDENT_NAME,
+        additional_info=text, now=now,
+    )
+    executions.insert_one(execution_documents.status_report_execution(
+        payment=payment, direction=execution_documents.RECEIVED, message=received,
+        reason_code=code, reason_text=text,
+        message_id=pacs002.body(received)["GrpHdr"]["MsgId"],
+        attempt=original.get("attempt", 1), original_execution=original or None,
+        original_message_ref=original.get("paymentMessageId"), now=now,
+    ))
 
 
 def _reject_at_settlement(ctx: PaymentContext, code: str) -> None:
     """Reject a posted-but-unsettled wire: REJECTED, reversing entry, gpi RJCT. Ends the saga."""
     wire_type = ((ctx.payment_doc or {}).get("wireDetails") or {}).get("wireType")
     reason = reject_reasons.resolve(code, reject_reasons.OUTGOING, wire_type)
+    _record_received_rejection(ctx, code, reason.text)
     _record_check(
         ctx, "settlement_rejected", checks.FAIL,
         f"Rejected before settlement — {code} {reason.text} ({reason.initiator}). "
@@ -544,11 +573,12 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
         _reject_at_settlement(ctx, rejection["reasonCode"])
         return
     if outcome == EXCEPTION:
-        # Only a domestic wire reaches here (a cross-border EXCEPTION was rejected above). A
-        # domestic beneficiary-bank refusal arrives AFTER settlement, as a return (PDF, plan D7):
-        # settle like MATCHED and let the return service send it back.
+        # A beneficiary-bank refusal arrives AFTER settlement, as a return (PDF, plan D7; Dec 15
+        # extensions): settle like MATCHED and let the return service send it back. A COVER wire
+        # cannot be returned, so it simply settles.
         outcome = MATCHED
-        if not ctx.simulated_return:
+        is_cover = payment_method_codes.of(ctx.payment_doc) == payment_method_codes.COVER
+        if not ctx.simulated_return and not is_cover:
             ctx.simulated_return = {"reasonCode": "AC04"}
             ctx.collections.payments.update_one(
                 {"_id": ctx.payment_oid}, {"$set": {"simulatedReturn": ctx.simulated_return}})
@@ -565,7 +595,7 @@ def run(ctx: PaymentContext, defer: bool = True) -> None:
     # non-matched settlement leaves a stored record for stage-8 reconciliation
     # (otherwise legs 2/3 sit PENDING forever with no signal). FR-7.6 records the FX
     # exchange on the doc when stage 3 levied an FX rate.
-    if settlement_method_codes.of(ctx.payment_doc) == settlement_method_codes.COVER:
+    if payment_method_codes.of(ctx.payment_doc) == payment_method_codes.COVER:
         _settle_cover(ctx, model)
     _write_settlement_position(ctx, response, model)
 

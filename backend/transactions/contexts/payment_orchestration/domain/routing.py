@@ -28,7 +28,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from contexts.payment_order_initiation.domain import bank_identity
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 
 # --- the enums we may emit ----------------------------------------------------
 # Sourced from the spec, never hand-rolled (defect 2026-04-28). `wireDetails.network`:
@@ -144,7 +144,7 @@ class ExecutionStrategy:
     # reconstructed strategy carries no route.
     route: tuple = ()
     sender_correspondent_bic: Optional[str] = None
-    settlement_method: str = settlement_method_codes.SERIAL
+    payment_method: str = payment_method_codes.SERIAL
 
 
 def decide(
@@ -159,7 +159,7 @@ def decide(
     requested_execution_date: Optional[date],
     now: date,
     now_hour_et: int,
-    settlement_method: str = settlement_method_codes.SERIAL,
+    payment_method: str = payment_method_codes.SERIAL,
 ) -> ExecutionStrategy:
     """Pick the execution strategy. Total: every rail returns something, except a COVER wire
     with no funding chain, which raises `CoverUnavailable`.
@@ -244,7 +244,7 @@ def decide(
             creditor_bic=creditor_bic,
         )
 
-    cover = rail == "WIRE" and settlement_method == settlement_method_codes.COVER
+    cover = rail == "WIRE" and payment_method == payment_method_codes.COVER
     if cover:
         chain = _cover_chain(
             network=network, currency=currency, creditor_country=creditor_country,
@@ -259,7 +259,7 @@ def decide(
                 "Send it SERIAL."
             )
         rationale += (
-            " Settlement method COVER: the pacs.008 goes direct to the beneficiary bank and a "
+            " Payment method COVER: the pacs.008 goes direct to the beneficiary bank and a "
             "pacs.009 COV carries the funds through "
             + ", ".join(bic for bic, _ in chain) + " (SIMULATED cover chain)."
         )
@@ -282,8 +282,8 @@ def decide(
         rationale=rationale,
         route=route,
         sender_correspondent_bic=sender_correspondent_bic,
-        settlement_method=settlement_method_codes.COVER if cover
-        else settlement_method_codes.SERIAL,
+        payment_method=payment_method_codes.COVER if cover
+        else payment_method_codes.SERIAL,
     )
 
 

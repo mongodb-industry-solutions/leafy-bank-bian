@@ -38,7 +38,7 @@ def _cover_position(**over):
 def _wire(method, positions):
     c = FakeConnection()
     payment = _payment(rail="WIRE", amount=25000.0, state="SETTLED", journal_ref=_JNL)
-    payment["settlementMethod"] = method
+    payment["paymentMethod"] = method
     c.seed("payments", [payment])
     c.seed("paymentExecutions", [_execution()])
     c.seed("settlementPositions", positions)

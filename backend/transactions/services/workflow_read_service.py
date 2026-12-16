@@ -86,7 +86,10 @@ _LIST_PROJECTION = {
     # The gpi pill on the list row, and the UETR the tracker lookup starts from.
     "tracking.trackingStatus": 1,
     "uetr": 1,
-    "settlementMethod": 1,
+    "paymentMethod": 1,
+    # Wire returns: the list marks a returned original and the return payment itself.
+    "refs.returnPaymentId": 1,
+    "returnOf.paymentId": 1,
 }
 
 
@@ -249,11 +252,8 @@ def get_payment(connection: MongoDBConnection, db_name: str, payment_id: str) ->
         if e.get("messageType") not in (execution_documents.PACS002, execution_documents.PACS004)
         and e.get("leg") not in (leg_codes.COVER, leg_codes.RETURN)
     ]
-    # Wire returns: the pacs.004 of a RETURN payment, in its own list for the same reason.
-    payment["returnMessages"] = [
-        _with_xml(e) for e in all_executions
-        if e.get("messageType") == execution_documents.PACS004
-    ]
+    # Wire returns: the pacs.004, in its own list for the same reason.
+    payment["returnMessages"] = _return_messages(connection, db_name, payment, all_executions)
     payment["linkedReturn"] = _linked_return(connection, db_name, payment)
     # A COVER wire's pacs.009 COV: the same attempt, its own list so "the last attempt" stays the
     # customer pacs.008. Empty for a SERIAL wire.
@@ -374,6 +374,21 @@ def _linked_return(connection: MongoDBConnection, db_name: str, payment: dict) -
         return None
     role = "ORIGINAL" if payment.get("returnOf") else "RETURN"
     return {"role": role, **other}
+
+
+def _return_messages(connection: MongoDBConnection, db_name: str, payment: dict,
+                     executions: list) -> list:
+    """The pacs.004 records about this payment.
+
+    The record lives on the RETURN payment; a returned original reads it from there, so both
+    halves of the link show the same message.
+    """
+    source = executions
+    return_id = (payment.get("refs") or {}).get("returnPaymentId")
+    if return_id and not payment.get("returnOf"):
+        source = connection.get_collection(db_name, "paymentExecutions").find(
+            {"paymentId": return_id, "messageType": execution_documents.PACS004}, {"_id": 0})
+    return [_with_xml(e) for e in source if e.get("messageType") == execution_documents.PACS004]
 
 
 def _with_xml(execution: dict) -> dict:

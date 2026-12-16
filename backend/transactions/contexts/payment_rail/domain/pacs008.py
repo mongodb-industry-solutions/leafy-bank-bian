@@ -41,7 +41,7 @@ from __future__ import annotations
 from typing import Optional
 
 from contexts.payment_order_initiation.domain import bank_identity
-from shared import settlement_method as settlement_method_codes
+from shared import payment_method as payment_method_codes
 
 MESSAGE_FORMAT = "pacs.008.001.08"
 MESSAGE_STANDARD = "ISO20022"
@@ -206,7 +206,7 @@ def build(payment: dict, *, settlement_mtd: Optional[str] = None,
     # instruct and the one whose books we settle across (INDA). A snapshot without `route`
     # (pre-routeVersion 1), or a route with no such hop (non-USD), keeps the old behaviour.
     sender_hop = sender_correspondent(snap)
-    cover = snap.get("settlementMethod") == settlement_method_codes.COVER
+    cover = snap.get("paymentMethod") == payment_method_codes.COVER
     resolved_settlement_mtd = settlement_mtd or (
         SETTLEMENT_COVER if cover else
         SETTLEMENT_INSTRUCTED_AGENT if sender_hop else settlement_method(

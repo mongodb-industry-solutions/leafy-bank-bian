@@ -38,6 +38,7 @@ from contexts.payment_order_initiation.domain import (
 )
 from process.payment_context import PaymentContext
 from shared import business_clock
+from shared import payment_method as payment_method_codes
 from shared.refs import derive_ref
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,9 @@ def run(ctx: PaymentContext) -> None:
         except reject_reasons.RejectReasonError as exc:
             raise ValueError(f"simulatedRejection: {exc}") from exc
     if ctx.simulated_return:
+        if payment_method_codes.of(ctx.payment_doc) == payment_method_codes.COVER:
+            raise ValueError(
+                "simulatedReturn is not allowed on a COVER wire; cover wires cannot be returned.")
         try:
             return_reasons.resolve(
                 ctx.simulated_return.get("reasonCode"), return_reasons.OUTGOING,

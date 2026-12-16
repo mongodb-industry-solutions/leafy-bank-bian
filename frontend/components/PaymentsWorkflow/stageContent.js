@@ -6,6 +6,7 @@
 
 import { fmtAmount, fmtWhen } from "@/lib/paymentsWorkflow/status";
 import { legTotals } from "./lifecycleStages";
+import { TRACKING } from "./gpiLabels";
 import {
   paymentDoc, nonEmpty, position, statements, ledgerEvents, historyDocs,
 } from "../Showcase/stepWrites";
@@ -509,6 +510,14 @@ function factsFor(stage, payment) {
         ["Charge bearer", d?.chargeBearer],
         ["Execution date", d?.requestedExecutionDate],
         ["Channel", d?.initiation?.channel],
+        // Wire-only payment-level facts; initiation is the summary every reader opens first.
+        ...(payment?.rail === "WIRE"
+          ? [
+              ["Payment method", { SERIAL: "Serial", COVER: "Cover" }[payment.paymentMethod] || payment.paymentMethod],
+              ["UETR", payment.uetr],
+              ["gpi tracking status", TRACKING[payment.tracking?.trackingStatus]?.label],
+            ]
+          : []),
       ];
     case "authentication": {
       if (stage.kind === "beneficiaryResolution") {

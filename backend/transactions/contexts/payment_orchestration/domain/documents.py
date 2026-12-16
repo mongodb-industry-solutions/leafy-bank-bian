@@ -138,7 +138,7 @@ def routing_snapshot(
             "nostroAccountRef": None,
             "simulated": True,
         },
-        "settlementMethod": strategy.settlement_method if payment.get("rail") == "WIRE" else None,
+        "paymentMethod": strategy.payment_method if payment.get("rail") == "WIRE" else None,
         "route": list(route or []),
         "routeVersion": ROUTE_VERSION,
         "messageStandard": wire.get("messageDefinitionIdentifier"),

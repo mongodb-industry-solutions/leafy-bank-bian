@@ -206,7 +206,7 @@ class PaymentsService:
         statement_outcome: Optional[str] = None,
         simulated_rejection: Optional[dict] = None,
         simulated_return: Optional[dict] = None,
-        settlement_method: Optional[str] = None,
+        payment_method: Optional[str] = None,
         clock_run_id: Optional[str] = None,
         simulate_dual_approval: bool = False,
         before_reserve: Optional[Callable] = None,
@@ -258,7 +258,7 @@ class PaymentsService:
                                else statement_outcome),
             simulated_rejection=simulated_rejection,
             simulated_return=simulated_return,
-            settlement_method=settlement_method,
+            payment_method=payment_method,
             clock_run_id=clock_run_id,
             simulate_dual_approval=simulate_dual_approval,
             before_reserve=before_reserve,
@@ -710,8 +710,8 @@ class PaymentsService:
             # Wire rejects D3: same hold-and-resume rule for the rejection lever.
             simulated_rejection=payment.get("simulatedRejection"),
             simulated_return=payment.get("simulatedReturn"),
-            # Same rule for the settlement method: a resumed COVER wire stays COVER.
-            settlement_method=payment.get("settlementMethod"),
+            # Same rule for the payment method: a resumed COVER wire stays COVER.
+            payment_method=payment.get("paymentMethod"),
         )
         ctx.payment_oid = payment["_id"]
         ctx.payment_id = payment["paymentId"]

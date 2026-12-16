@@ -758,7 +758,7 @@ export function RouteMap({ snapshot, payment }) {
   const corr = snapshot.correspondent || {};
   const bene = payment?.creditor;
   const beneDetail = [bene?.bankName, bene?.bankCountry].filter(Boolean).join(" · ") || bene?.bic || "—";
-  if (snapshot.settlementMethod === "COVER") {
+  if (snapshot.paymentMethod === "COVER") {
     // Two lanes: the customer pacs.008 goes straight to the beneficiary bank, the funds ride the
     // pacs.009 COV through the correspondents (SIMULATED chain).
     const chain = (snapshot.route || []).filter((h) => h.role === "COVER_INTERMEDIARY");
@@ -919,10 +919,12 @@ export function RailFlow({ payment, data }) {
 
 /** Stage 7 of a COVER wire: the cover settles first, the beneficiary credit follows. */
 export function CoverSettlement({ payment, position }) {
-  if (payment?.settlementMethod !== "COVER") return null;
+  if (payment?.paymentMethod !== "COVER") return null;
   const settledState = payment?.lifecycle?.settlementStatus;
   const credited = settledState === "SETTLED";
   return (
+    <>
+    <p className={styles.coverNote}>In the demo, the cover leg settles first, then the beneficiary credit follows.</p>
     <div className={styles.chain} role="group" aria-label="Cover settlement">
       <Node
         label="Cover settled"
@@ -936,6 +938,7 @@ export function CoverSettlement({ payment, position }) {
         done={credited}
       />
     </div>
+    </>
   );
 }
 

@@ -791,7 +791,7 @@ function ReconciliationTieOut({ data, payment }) {
   // (a MATCH there already means the cover settled first), so the verdict is derived here from
   // the cover position, falling back to leg 2's result.
   const coverPosition = data?.coverPosition;
-  if (payment?.settlementMethod === "COVER" && leg2 && leg2.result !== "NOT_APPLICABLE") {
+  if (payment?.paymentMethod === "COVER" && leg2 && leg2.result !== "NOT_APPLICABLE") {
     const coverBad = coverPosition && (
       coverPosition.settlementStatus !== "SETTLED" ||
       Number(coverPosition.grossAmount) !== Number(payment.amount)
@@ -893,13 +893,14 @@ const INITIATOR_LABEL = {
   OWN_COMPLIANCE: "Leafy Bank compliance",
   BANK_VALIDATION: "Leafy Bank validation",
 };
+const INTERNAL_REJECTORS = ["OWN_COMPLIANCE", "BANK_VALIDATION"];
 
 // Plain-language reasons for a rejection raised by an external party on an outgoing wire, worded
 // so they do not suggest Leafy Bank's own validation fell short.
 const EXTERNAL_REASON = {
   AC03: "The beneficiary bank rejected it because the beneficiary account number is invalid.",
   RR03: "The beneficiary bank rejected it for insufficient creditor details.",
-  RC01: "The network or an intermediary bank rejected it because the bank identifier is incorrect.",
+  RC01: "The network or our correspondent bank rejected it because the bank identifier is incorrect.",
   FF01: "The network or an intermediary bank rejected it because the message format was refused.",
 };
 
@@ -936,7 +937,7 @@ function ReturnPanel({ payment, onReturn }) {
   const link = payment.linkedReturn;
   const state = payment.lifecycle?.currentState || payment.status;
   const returnable =
-    payment.rail === "WIRE" && payment.settlementMethod !== "COVER" &&
+    payment.rail === "WIRE" && payment.paymentMethod !== "COVER" &&
     payment.direction !== "INBOUND" && !payment.returnOf &&
     ["SETTLED", "RECONCILED"].includes(state) && payment.lifecycle?.settlementStatus === "SETTLED";
   if (!link && !returnable) return null;
@@ -1026,6 +1027,69 @@ function StatusReports({ reports }) {
   );
 }
 
+/** Key facts of a pacs.002 / pacs.004 record, for its ISO VIEW tab. */
+function statusMessageRows(r) {
+  const grp = Object.values(r.message?.Document ?? {})[0]?.GrpHdr;
+  const amt = r.messageType === "pacs.004" && r.amount != null
+    ? `${r.amount} ${r.currency ?? ""}`.trim() : null;
+  return filled([
+    ["Reason code", r.reasonCode],
+    ["Reason", r.railStatus?.reason],
+    ["From BIC", grp?.InstgAgt?.FinInstnId?.BICFI],
+    ["To BIC", grp?.InstdAgt?.FinInstnId?.BICFI],
+    ["Message ID", r.railStatus?.messageRef],
+    ["Answers message", r.originalMessageRef],
+    ["Answers attempt", r.originalPaymentExecutionId],
+    ["UETR", r.uetr],
+    ["Returned amount", amt],
+    ["Payment", r.paymentId],
+  ]);
+}
+
+/** ISO VIEW + XML tabs for pacs.002 status reports or pacs.004 returns. */
+function statusMessageTabs(label, records) {
+  if (!records?.length) return [];
+  const title = (r) =>
+    `${label} ${r.railStatus?.code ?? ""} — ${r.direction === "RECEIVED" ? "received" : "sent"}`;
+  const tabs = [
+    <Tab key={`${label}-iso`} name={`${label.toUpperCase()} ISO VIEW`}>
+      <div className={styles.tabBody}>
+        {records.map((r) => (
+          <div key={r.paymentExecutionId}>
+            <div className={styles.detailBlockTitle}>{title(r)}</div>
+            <KeyValues rows={statusMessageRows(r)} />
+            <div className={styles.isoRows}>
+              {isoRowsOf(r.message).map((row) => (
+                <div key={row.element} className={styles.isoRow}>
+                  <span className={styles.isoElement}>{row.element}</span>
+                  <span className={styles.isoValue}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Tab>,
+  ];
+  if (records.some((r) => r.messageXml)) {
+    tabs.push(
+      <Tab key={`${label}-xml`} name={`${label.toUpperCase()} XML`}>
+        <div className={styles.tabBody}>
+          {records.filter((r) => r.messageXml).map((r) => (
+            <div key={r.paymentExecutionId}>
+              <div className={styles.detailBlockTitle}>{title(r)}</div>
+              <div className={styles.codeScroll}>
+                <Code language="xml" copyButtonAppearance="hover">{r.messageXml}</Code>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Tab>,
+    );
+  }
+  return tabs;
+}
+
 function StateEvents({ events }) {
   if (!events?.length) return <Body className={styles.muted}>No transitions recorded.</Body>;
   return (
@@ -1039,6 +1103,12 @@ function StateEvents({ events }) {
               {e.actor ? ` · ${e.actor}` : ""}
               {e.actorType ? ` (${e.actorType})` : ""}
             </span>
+            {/* Refused inside Leafy Bank: no pacs.002 exists, so the event itself is the RJCT. */}
+            {e.rejection && INTERNAL_REJECTORS.includes(e.rejection.initiator) && (
+              <span className={styles.eventState}>
+                {" "}RJCT · {e.rejection.reasonCode} · {INITIATOR_LABEL[e.rejection.initiator]}
+              </span>
+            )}
             {e.rejection && (
               <span className={styles.eventReason}>
                 {" "}
@@ -1270,6 +1340,7 @@ function isoRowsOf(iso) {
     iso?.Document?.FIToFICstmrCdtTrf ??
     iso?.Document?.FICdtTrf ??
     iso?.Document?.FIToFIPmtStsRpt ??
+    iso?.Document?.PmtRtr ??
     iso;
   const rows = [];
   Object.entries(body || {}).forEach(([group, children]) => {
@@ -1445,8 +1516,11 @@ function RailViews({ data, inbound }) {
           </div>
         </Tab>
       )}
+      {/* Inbound's own ISO VIEW already is its pacs.002; its reports stay in the block below. */}
+      {!inbound && statusMessageTabs("pacs.002", data?.statusReports)}
+      {statusMessageTabs("pacs.004", data?.returnMessages)}
     </Tabs>
-    <StatusReports reports={data?.statusReports} />
+    {inbound && <StatusReports reports={data?.statusReports} />}
     </>
   );
 }
@@ -1588,7 +1662,7 @@ function summaryRows(stage, payment) {
       // The rest (message, network, status, attempt, ref, simulated) is in the key facts.
       const e = d?.execution;
       return [
-        ["Settlement method", d?.settlementMethod],
+        ["Payment method", d?.paymentMethod],
         ["Cover execution", d?.cover?.execution?.paymentExecutionId],
         ["Cover message", d?.cover?.execution?.paymentMessageId],
         ["Rail status", d?.railStatus?.code ? `${d.railStatus.code} — ${d.railStatus.reason || ""}` : null],
@@ -1678,7 +1752,7 @@ function summaryRows(stage, payment) {
       const clr = d?.clearing;
       const outcome = pos?.outcome;
       const rows = [
-        ["Settlement method", payment?.settlementMethod],
+        ["Payment method", payment?.paymentMethod],
         ["Cover settled", d?.coverPosition ? `${d.coverPosition.batchRef} · ${fmtWhen(d.coverPosition.settledAt)}` : null],
         ["Settlement model", pos?.modelLabel],
         // FR-7.1 (Doina Sep 18) — the event is named to read as the external-settlement posting
@@ -1732,7 +1806,7 @@ function InitEnvelope({ payment }) {
       // Inbound arrives as a pacs.008 and is stored in the canonical format; the pain.001
       // identifier the backend stamps there describes an outbound customer instruction.
       ["Message definition", inbound ? "canonical payment format" : w.messageDefinitionIdentifier],
-      ["Payment method", w.paymentMethod],
+      ["ISO payment method (PmtMtd)", w.isoPaymentMethod],
       ["Wire type", w.wireType],
       ["Payment info id", w.paymentInformationId],
       ["Service level", w.paymentTypeInformation?.serviceLevel?.code],
@@ -2848,8 +2922,8 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.status && (
             <StatusPill status={payment.status} />
           )}
-          {payment?.settlementMethod && (
-            <StatusPill family="gray" label={`${payment.settlementMethod === "COVER" ? "Cover" : "Serial"} method`} />
+          {payment?.paymentMethod && (
+            <StatusPill family="gray" label={`Payment method: ${payment.paymentMethod === "COVER" ? "Cover" : "Serial"}`} />
           )}
           <LensToggle lens={lens} onChange={setLens} />
         </div>

@@ -51,7 +51,7 @@ InternalTransferTypeLiteral = Literal["OWN_ACCOUNT", "THIRD_PARTY"]
 # settlement outcomes (FR-7.3 / Doina Sep 17). Mirrors the `settlementPositions.outcome`
 # enum declared in the consolidated spec. Sourced from the spec, not memory.
 SettlementOutcomeLiteral = Literal["MATCHED", "UNMATCHED", "DELAYED", "EXCEPTION"]
-SettlementMethodLiteral = Literal["SERIAL", "COVER"]
+PaymentMethodLiteral = Literal["SERIAL", "COVER"]
 
 # Reconciliation plan A1. How the correspondent's camt.053 line for this wire differs from our
 # books. A simulation control, authored here (not a spec enum); mirrors
@@ -164,7 +164,7 @@ class WirePaymentTypeInformationBody(BaseModel):
 
 class WireDetailsBody(BaseModel):
     """pain.001 initiation fields a caller may supply. `network`,
-    `messageDefinitionIdentifier`, `paymentMethod` and `paymentInformationId` are
+    `messageDefinitionIdentifier`, `isoPaymentMethod` and `paymentInformationId` are
     NOT accepted — the first is a routing decision made in stage 4, the rest are
     derived. See `domain/initiation_envelope.py`."""
 
@@ -221,13 +221,15 @@ class SimulatedRejectionBody(BaseModel):
     capture, before anything is stored.
     """
 
-    point: Literal["RAIL", "SETTLEMENT"]
+    point: Literal["COMPLIANCE", "RAIL", "SETTLEMENT"]
     reasonCode: str = Field(min_length=1)
 
     model_config = ConfigDict(extra="forbid")
 
     @model_validator(mode="after")
     def _code_fits_point(self):
+        # Legacy `SETTLEMENT:RR04` is accepted and stored as the pre-release compliance hold.
+        self.point = reject_reasons.normalize_lever(self.point, self.reasonCode)
         if self.reasonCode not in reject_reasons.LEVER_POINTS[self.point]:
             raise ValueError(
                 f"reasonCode {self.reasonCode!r} cannot be raised at {self.point}; valid codes: "
@@ -290,7 +292,7 @@ class PaymentOrderInitiateRequest(BaseModel):
     # How the wire's funds reach the beneficiary bank: SERIAL (one pacs.008 along the route, the
     # default) or COVER (a pacs.008 direct plus a pacs.009 COV through the correspondents).
     # WIRE only. Whether a COVER wire has a funding chain is a stage 4 routing question.
-    settlementMethod: Optional[SettlementMethodLiteral] = None
+    paymentMethod: Optional[PaymentMethodLiteral] = None
 
     model_config = ConfigDict(extra="forbid")
 
@@ -302,8 +304,10 @@ class PaymentOrderInitiateRequest(BaseModel):
             raise ValueError("simulatedReturn applies to the WIRE rail only.")
         if self.simulatedReturn is not None and self.simulatedRejection is not None:
             raise ValueError("A wire cannot be both rejected and returned; set one lever.")
-        if self.settlementMethod is not None and self.rail != "WIRE":
-            raise ValueError("settlementMethod applies to the WIRE rail only.")
+        if self.simulatedReturn is not None and self.paymentMethod == "COVER":
+            raise ValueError("simulatedReturn is not allowed on a COVER wire; cover wires cannot be returned.")
+        if self.paymentMethod is not None and self.rail != "WIRE":
+            raise ValueError("paymentMethod applies to the WIRE rail only.")
         supplied = [n for n in _ENVELOPE_RAIL if getattr(self, n) is not None]
         if len(supplied) > 1:
             raise ValueError(
@@ -585,6 +589,10 @@ class UtaResolveRequest(BaseModel):
         return self
 
 
+# The incoming scenarios that end in a pacs.002 RJCT (RR04, AC03, RR03).
+_INCOMING_REJECT_SCENARIOS = frozenset({"SANCTIONS", "INVALID_ACCOUNT", "MISSING_CREDITOR"})
+
+
 class InboundSimulateRequest(BaseModel):
     """`POST /FinancialGateway/{id}/Inbound/Simulate` — the manual inbound trigger.
 
@@ -617,6 +625,20 @@ class InboundSimulateRequest(BaseModel):
     def _normalise_bic(cls, value):
         # A typed BIC arrives in whatever case the presenter used; the pattern is upper-case.
         return value.strip().upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _rejects_are_cross_border(self):
+        # Dec 15 wire extensions: an incoming wire is rejected (RR04, AC03, RR03) only when it
+        # is cross-border. No wire type means "cross-border" for a reject scenario.
+        if self.scenario not in _INCOMING_REJECT_SCENARIOS:
+            return self
+        if self.wireType == "DOMESTIC":
+            raise ValueError(
+                f"Scenario {self.scenario} rejects the wire, and only an INTERNATIONAL incoming "
+                "wire can be rejected; use wireType INTERNATIONAL."
+            )
+        self.wireType = "INTERNATIONAL"
+        return self
 
     @model_validator(mode="after")
     def _domestic_has_one_currency(self):

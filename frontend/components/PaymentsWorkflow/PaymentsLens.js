@@ -410,7 +410,7 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                 <td>
                   <span className={styles.railTag}>
                     {p.rail || "—"}
-                    {p.settlementMethod === "COVER" && " · COVER"}
+                    {p.paymentMethod === "COVER" && " · COVER"}
                   </span>
                 </td>
                 <td>
@@ -431,11 +431,21 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                     {p.exception && excClosed && (
                       <span
                         className={styles.exceptionIconResolved}
-                        title={resolvedLine(p.exception)}
-                        aria-label={resolvedLine(p.exception)}
+                        title={`Exception resolved · ${resolvedLine(p.exception)}`}
+                        aria-label="Exception resolved"
                         role="img"
                       >
                         <Icon glyph="Checkmark" size={16} />
+                      </span>
+                    )}
+                    {(p.refs?.returnPaymentId || p.returnOf?.paymentId) && (
+                      <span
+                        className={styles.muted}
+                        title={p.returnOf?.paymentId
+                          ? `Return of ${p.returnOf.paymentId}`
+                          : `Returned by ${p.refs.returnPaymentId}`}
+                      >
+                        {p.returnOf?.paymentId ? "Return" : "Returned"}
                       </span>
                     )}
                   </div>

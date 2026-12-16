@@ -117,7 +117,12 @@ function HopTable({ events }) {
                 {e.fromBic ?? "—"} → {e.toBic ?? "—"}
               </td>
               <td>
-                <span className={styles.mono}>{e.gpiStatus}</span> {gpiStatusLabel(e)}
+                <span className={styles.mono}>{e.gpiStatus}</span>{" "}
+                {e.gpiStatus === "RJCT" && e.outcome === "RETURNED" ? (
+                  <span title="Leafy Bank's label; gpi reports RJCT">Returned (Leafy label)</span>
+                ) : (
+                  gpiStatusLabel(e)
+                )}
               </td>
               <td>
                 {e.reasonCode ? (
@@ -226,7 +231,7 @@ export default function GpiTracker({ payment, lens, compact = false }) {
   const tracking = payment.tracking ?? trackingFrom(events);
   const showTechnical = lens === "technical" || lens === "both";
   const coverChain =
-    payment.settlementMethod === "COVER"
+    payment.paymentMethod === "COVER"
       ? (payment.routingSnapshot?.route ?? []).filter((h) => h.role === "COVER_INTERMEDIARY")
       : [];
 

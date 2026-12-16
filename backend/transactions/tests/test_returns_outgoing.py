@@ -186,6 +186,34 @@ def test_the_lever_is_validated_at_capture(service, db):  # noqa: F811
     assert db["payments"].docs == []
 
 
+def test_a_cover_wire_cannot_carry_the_return_lever(service, db):  # noqa: F811
+    with pytest.raises(ValueError, match="COVER wire"):
+        _initiate_external(service, payment_method="COVER", simulated_return={"reasonCode": "AC04"})
+    assert db["payments"].docs == []
+
+
+def test_the_request_model_refuses_a_return_on_a_cover_wire():
+    from pydantic import ValidationError
+
+    from api_models import PaymentOrderInitiateRequest
+
+    with pytest.raises(ValidationError, match="COVER wire"):
+        PaymentOrderInitiateRequest(
+            customerId="CUST-1", type="CREDIT_TRANSFER", rail="WIRE",
+            debtor={"accountId": "ACC-debtor"},
+            creditor={"accountNo": "123", "name": "Ext", "bic": "NWBKGB2L"},
+            instructedAmount=100.0, instructedCurrency="USD",
+            paymentMethod="COVER", simulatedReturn={"reasonCode": "AC04"},
+        )
+
+
+def test_a_settled_cover_wire_cannot_be_returned(service, db):  # noqa: F811
+    original = _settled_wire(service, db)
+    db["payments"].update_one({"_id": original["_id"]}, {"$set": {"paymentMethod": "COVER"}})
+    with pytest.raises(returns.ReturnRefused, match="COVER wire"):
+        _return(db, db["payments"].find_one({"_id": original["_id"]}))
+
+
 def test_the_service_returns_by_payment_id_and_refuses_an_unknown_one(service, db):  # noqa: F811
     original = _settled_wire(service, db)
     ret = service.return_payment(original["paymentId"], reason_code="AC03")
@@ -215,6 +243,17 @@ def test_the_read_model_links_the_original_and_its_return_both_ways(service, db)
     assert to_original["role"] == "ORIGINAL" and to_original["paymentId"] == original["paymentId"]
     pacs004 = [e for e in db["paymentExecutions"].docs if e["messageType"] == "pacs.004"][0]
     assert "PmtRtr" in workflow_read_service._with_xml(dict(pacs004))["messageXml"]
+
+    # The pacs.004 is stored on the return, and shown on both halves of the link.
+    def _own(pid):
+        return [dict(e) for e in db["paymentExecutions"].docs if e["paymentId"] == pid]
+    on_return = workflow_read_service._return_messages(
+        conn, "leafy_bank_bian", stored_return, _own(ret["paymentId"]))
+    on_original = workflow_read_service._return_messages(
+        conn, "leafy_bank_bian", stored_original, _own(original["paymentId"]))
+    assert [m["paymentExecutionId"] for m in on_original] == \
+        [m["paymentExecutionId"] for m in on_return] == [pacs004["paymentExecutionId"]]
+    assert "PmtRtr" in on_original[0]["messageXml"]
 
 
 def test_the_resume_sweep_records_a_pacs004_a_crash_never_wrote(service, db):  # noqa: F811

@@ -135,7 +135,7 @@ def test_the_message_is_wrapped_in_the_iso_envelope(wire_payment, db):  # noqa: 
 def test_no_pain001_only_element_appears_in_the_pacs008(wire_payment, db):  # noqa: F811
     """The element-name guard the value guard cannot be.
 
-    `PmtMtd` is `pain.001 PmtInf/PmtMtd` — our own canonical spec's `wireDetails.paymentMethod`
+    `PmtMtd` is `pain.001 PmtInf/PmtMtd` — our own canonical spec's `wireDetails.isoPaymentMethod`
     description says so — and it does not exist in pacs.008. The first build put it inside
     `CdtTrfTxInf` with the legal-looking value `"TRF"`, so
     `test_every_iso_value_comes_from_the_canonical_payment` passed: the value was fine, the

@@ -273,7 +273,7 @@ def _initiate_kwargs(body) -> dict:
             body.simulatedRejection.model_dump() if body.simulatedRejection else None),
         "simulated_return": (
             body.simulatedReturn.model_dump() if body.simulatedReturn else None),
-        "settlement_method": body.settlementMethod,
+        "payment_method": body.paymentMethod,
     }
 
 
