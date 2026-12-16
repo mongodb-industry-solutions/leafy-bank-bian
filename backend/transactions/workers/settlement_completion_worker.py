@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 
-from contexts.payment_settlement import settle
+from contexts.payment_settlement import returns, settle
 from database.connection import MongoDBConnection
 
 logger = logging.getLogger(__name__)
@@ -56,6 +56,13 @@ def run(connection: MongoDBConnection, db_name: str,
                     "settlement_completion_worker: completed %d payment(s) this cycle",
                     completed,
                 )
+            # Wire returns: a settled wire with a `simulatedReturn` is sent back after a short
+            # visible SETTLED window; a half-built return (crash) is finished.
+            sent_back = returns.run_due(connection, db_name)
+            finished = returns.resume_unfinished(connection, db_name)
+            if sent_back or finished:
+                logger.info("settlement_completion_worker: returned %d wire(s), resumed %d",
+                            sent_back, finished)
         except Exception:
             logger.exception("settlement_completion_worker error")
         time.sleep(poll_interval)

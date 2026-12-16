@@ -21,14 +21,14 @@ import { Body } from "@leafygreen-ui/typography";
 
 import styles from "./PaymentsWorkflow.module.css";
 import StatusPill from "./StatusPill";
-import GpiTracker, { TrackingPill } from "./GpiTracker";
+import GpiTracker from "./GpiTracker";
 import LensToggle, { useLens } from "./LensToggle";
 import MongoRail from "./MongoRail";
 import KeyFacts from "./KeyFacts";
 import {
   PostingChain, FundsFlow, CategoryTable, FxProvenance, CutoffClock, PartyFlow, EnvelopeChips,
   StatePath, IntakeOrder, BianStrip, Card, StageStates, GateCards, DualApprovalCallout, LimitGauge, ResolutionOutcome,
-  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, SettlementOutcomes, PostingDirection,
+  RouteMap, FraudMeter, AcceptanceRollup, RailFlow, CoverSettlement, SettlementOutcomes, PostingDirection,
   InboundResolutionChecks, InboundValidationChecks,
 } from "./StageVisuals";
 import { stageBian, stageCapabilities, stageCopy, stageFacts, stageQueries, stageWrites, settlementDelta } from "./stageContent";
@@ -46,8 +46,6 @@ const FAILED_STATES = new Set([
   "REJECTED", "FAILED", "RETURNED", "REVERSED", "REFUNDED", "CANCELLED",
 ]);
 const SUCCESS_TERMINAL = new Set(["SETTLED", "RECONCILED", "POSTED", "COMPLETED"]);
-// Stages that write SWIFT gpi reports: 5 (rail execution, sent) and 7 (settlement, final).
-const GPI_STAGES = new Set([5, 7]);
 
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -57,7 +55,7 @@ const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 // settles or reconciles early shows a ✓ while the neighbouring axis is still in flight, which
 // reads as "this axis is done" — not as a sequencing claim about the stage beside it.
 const nodeGlyph = (state) =>
-  state === "failed" ? "×" : state === "completed" ? "✓" : "";
+  state === "failed" ? "×" : state === "completed" ? "✓" : state === "closed" ? "–" : "";
 
 /**
  * Per-stage node state for the stage stepper.
@@ -77,7 +75,7 @@ const nodeGlyph = (state) =>
  * The independent axis stages carry their own `status` (le.postingStatus, jn.status,
  * lifecycle.settlementStatus, reconciliation.overallResult, …). We key off that directly.
  */
-function nodeStates(stages, paymentStatus) {
+function nodeStates(stages, paymentStatus, rejection) {
   if (!stages?.length) return [];
   let lastReached = -1;
   for (let i = stages.length - 1; i >= 0; i--) {
@@ -89,20 +87,30 @@ function nodeStates(stages, paymentStatus) {
   const status = (paymentStatus || "").toUpperCase();
   const failed = FAILED_STATES.has(status);
   const done = SUCCESS_TERMINAL.has(status);
+  // A rejection raised after posting (stage 6+) fails the stage that raised it, which the
+  // linear rule below cannot see: the saga had already moved past stage 5.
+  const rejectedAt = parseInt(rejection?.originatingStage, 10);
   return stages.map((s, i) => {
     // Independent axis (stage ≥ 6): completion is the stage's own terminal fact.
     if (s.stage >= 6) {
       const ownStatus = (s.status || "").toUpperCase();
+      if (failed && rejectedAt >= 6 && s.stage === rejectedAt) return "failed";
       if (FAILED_STATES.has(ownStatus)) return "failed";
       if (SUCCESS_TERMINAL.has(ownStatus)) return "completed";
+      // A rejected payment's reconciliation closes with nothing settled: finished, but not a success.
+      if (ownStatus === "CLOSED_REJECTED" || ownStatus === "CLOSED_RETURNED") return "closed";
       // Reached but not terminal (PENDING, etc.): in flight. Never reached: not started.
       return s.reached ? "current" : "pending";
     }
     // Linear saga (stages 1-5): order is the fact.
+    // The stage that raised the rejection is the failed one, even when a later stage still ran:
+    // an inbound refusal is decided at stage 4, and stage 5 then sends the pacs.002 RJCT.
+    if (failed && rejectedAt === s.stage) return "failed";
     if (i < lastReached) return "completed";
     if (i === lastReached) {
-      // An inbound RJCT status report that went out is a completed stage, not a failure.
-      if (failed && s.rejectionCommunicated) return "completed";
+      // An inbound RJCT status report that went out finished the stage, but the payment was
+      // refused: a neutral "closed" marker, not a tick (a tick means success).
+      if (failed && s.rejectionCommunicated) return "closed";
       return failed ? "failed" : done ? "completed" : "current";
     }
     return "pending";
@@ -157,7 +165,7 @@ function MiniStepper({ stages, states, selectedKey, onSelect }) {
       <div className={styles.miniStepperTrack} onKeyDown={onKeyDown}>
         {stages.map((s, i) => {
           const issue = attentionLabel(stageAttention(s));
-          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6;
+          const dimmed = failedIdx >= 0 && i > failedIdx && s.stage < 6 && !s.rejectionCommunicated;
           return (
             <Fragment key={s.key}>
               {i > 0 && (
@@ -334,7 +342,9 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
   const actions = { onApprove, onResolve, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent };
   const panelSource = grouped ? stage.children.find((c) => (c.exceptions || []).length) : stage;
   const copy = stageCopy(stage, payment?.direction);
-  const outcome = lens === "technical" ? copy?.technical : copy?.business;
+  const outcome = payment?.rejection && stage.key === "reconciliation"
+    ? "The payment was rejected before settlement. The bank checks that it closed with nothing settled and the posting reversed."
+    : lens === "technical" ? copy?.technical : copy?.business;
   const writes = stageWrites(stage, payment?.direction);
   const sources = { payment, trace };
   const bian = stageBian(stage, payment?.direction);
@@ -367,6 +377,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       {state === "failed" && (
         <div className={styles.failedBanner}>
           Payment stopped at {stage.label} — status {payment?.status || "unknown"}.
+          {rejectionSummary(payment) && <> {rejectionSummary(payment)}</>}
         </div>
       )}
 
@@ -377,7 +388,18 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
       )}
 
       {!stage.reached ? (
-        <Body className={styles.muted}>{stage.label} — not reached yet.</Body>
+        <>
+          <Body className={styles.muted}>
+            {state === "failed"
+              ? `${stage.label}: the payment was rejected here, before settlement, so no settlement position was written.`
+              : `${stage.label} — not reached yet.`}
+          </Body>
+          {state === "failed" && (
+            <Card label="paymentEvents">
+              <StateEvents events={(payment?.lifecycle?.events || []).filter((e) => e.state === "REJECTED")} />
+            </Card>
+          )}
+        </>
       ) : (
         <>
         {/* Full width, straight under the stage header: the agent's analysis and the resolve
@@ -413,6 +435,11 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
           )}
           {stage.key === "g:Clearing & Settlement" && (
             <>
+              <CoverSettlement
+                payment={payment}
+                position={stage.children?.find((c) => c.key === "settlementConfirm")?.data?.coverPosition}
+              />
+              <GpiTracker payment={payment} lens={lens} compact />
               <FundsFlow payment={payment} position={settlementPosition} />
               <SettlementOutcomes position={settlementPosition} direction={payment?.direction} />
             </>
@@ -437,6 +464,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
                       <StageDetailBody
                         stage={{ ...c, intro: undefined, exceptions: [] }}
                         payment={payment}
+                        lens={lens}
                         {...actions}
                       />
                     </div>
@@ -445,7 +473,7 @@ function StagePane({ stage, state, payment, trace, lens, onApprove, onResolve, o
               </Tabs>
             </>
           ) : (
-            <StageDetailBody stage={{ ...stage, intro: undefined, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} {...actions} refreshKey={refreshKey} />
+            <StageDetailBody stage={{ ...stage, intro: undefined, exceptions: [], reversalEvent: undefined, reversalLegs: undefined }} payment={payment} lens={lens} {...actions} refreshKey={refreshKey} />
           )}
           </div>
           <div className={styles.paneRail}>
@@ -718,24 +746,28 @@ function ReconciliationTieOut({ data, payment }) {
 
   // The five rows Doina drew (L648-652). Each carries the amount that row represents and the
   // verdict for the leg that proves it.
+  const na = payment?.rail === "INTERNAL"
+    ? "N/A — book transfer"
+    : check.overallResult === "CLOSED_REJECTED" ? "N/A — rejected, nothing settled"
+    : check.overallResult === "CLOSED_RETURNED" ? "N/A — returned" : "N/A";
   const rows = [
     {
       label: "Payment order",
       amount: payment?.amount,
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Rail confirmation",
       amount: payment?.amount, // leg1 compares instruction == execution; the rail amount equals the instruction when MATCH
       leg: leg1,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Subledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "Settlement account",
@@ -745,15 +777,36 @@ function ReconciliationTieOut({ data, payment }) {
       // same figure as the ticked rows.
       amount: position?.actualAmount ?? position?.grossAmount,
       leg: leg2,
-      naText: "N/A — book transfer",
+      naText: na,
     },
     {
       label: "General ledger",
       amount: bookedAmount(leg3?.rightAmount),
       leg: leg3,
-      naText: "N/A — book transfer",
+      naText: na,
     },
   ];
+
+  // A COVER wire's pacs.009 funds get their own row. The ledger folds that check into leg 2
+  // (a MATCH there already means the cover settled first), so the verdict is derived here from
+  // the cover position, falling back to leg 2's result.
+  const coverPosition = data?.coverPosition;
+  if (payment?.paymentMethod === "COVER" && leg2 && leg2.result !== "NOT_APPLICABLE") {
+    const coverBad = coverPosition && (
+      coverPosition.settlementStatus !== "SETTLED" ||
+      Number(coverPosition.grossAmount) !== Number(payment.amount)
+    );
+    const coverResult = !coverPosition
+      ? (leg2.result === "MISMATCH" ? "MISMATCH" : "PENDING")
+      : coverBad ? "MISMATCH" : leg2.result;
+    rows.splice(4, 0, {
+      label: "Cover (pacs.009 COV)",
+      pendingText: "awaiting cover settlement",
+      amount: coverPosition?.grossAmount,
+      leg: { result: coverResult },
+      naText: na,
+    });
+  }
 
   const verdictVariant = (result) =>
     result === "MATCH" ? "green" : result === "MISMATCH" ? "red" : "blue";
@@ -780,9 +833,10 @@ function ReconciliationTieOut({ data, payment }) {
           const isPending = result === "PENDING";
           // Keyed on the leg's reason, never its detail text (plan A3).
           const pendingText =
-            r.leg?.reason === "AWAITING_STATEMENT"
+            r.pendingText ||
+            (r.leg?.reason === "AWAITING_STATEMENT"
               ? "awaiting the correspondent statement"
-              : "awaiting the GL batch";
+              : "awaiting the GL batch");
           return (
             <div className={styles.reconRow} key={r.label}>
               <span className={styles.reconLabel}>{r.label}</span>
@@ -797,9 +851,13 @@ function ReconciliationTieOut({ data, payment }) {
         })}
       </div>
       <div className={styles.reconVerdict}>
-        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "DISCREPANT" ? "red" : "blue"}>
+        <StatusPill family={overall === "RECONCILED" ? "green" : overall === "CLOSED_REJECTED" || overall === "CLOSED_RETURNED" ? "purple" : overall === "DISCREPANT" ? "orange" : "blue"}>
           {overall === "RECONCILED"
             ? "=> RECONCILED"
+            : overall === "CLOSED_REJECTED"
+              ? "=> CLOSED — rejected, nothing settled"
+            : overall === "CLOSED_RETURNED"
+              ? "=> CLOSED — returned, original and return net to zero"
             : overall === "DISCREPANT"
               ? "DISCREPANT — discrepancy flagged"
               : (check.legs || []).some((l) => l.reason === "AWAITING_STATEMENT")
@@ -829,6 +887,151 @@ function ReconciliationTieOut({ data, payment }) {
   );
 }
 
+const INITIATOR_LABEL = {
+  RECEIVING_BANK: "Receiving bank",
+  NETWORK_OR_INTERMEDIARY: "Network or intermediary",
+  OWN_COMPLIANCE: "Leafy Bank compliance",
+  BANK_VALIDATION: "Leafy Bank validation",
+};
+const INTERNAL_REJECTORS = ["OWN_COMPLIANCE", "BANK_VALIDATION"];
+
+// Plain-language reasons for a rejection raised by an external party on an outgoing wire, worded
+// so they do not suggest Leafy Bank's own validation fell short.
+const EXTERNAL_REASON = {
+  AC03: "The beneficiary bank rejected it because the beneficiary account number is invalid.",
+  RR03: "The beneficiary bank rejected it for insufficient creditor details.",
+  RC01: "The network or our correspondent bank rejected it because the bank identifier is incorrect.",
+  FF01: "The network or an intermediary bank rejected it because the message format was refused.",
+};
+
+/** One line of the structured reject record (`payments.rejection`) for the failed-stage banner:
+ *  the reason, who refused it, and what happened to the money. */
+function rejectionSummary(payment) {
+  const r = payment?.rejection;
+  if (!r) return null;
+  const outbound = payment?.direction !== "INBOUND";
+  const external = outbound && ["RECEIVING_BANK", "NETWORK_OR_INTERMEDIARY"].includes(r.initiator);
+  const stage = parseInt(r.originatingStage, 10);
+  const inbound = !outbound;
+  const money =
+    stage === 7 ? "The posted debit was reversed."
+    : stage <= 5 ? (inbound ? "Nothing was posted." : "Nothing was debited.")
+    : null;
+  if (external && EXTERNAL_REASON[r.reasonCode]) {
+    return [`${r.reasonCode}: ${EXTERNAL_REASON[r.reasonCode]}`, money].filter(Boolean).join(" ");
+  }
+  const reason = [r.reasonCode, r.reasonText].filter(Boolean).join(": ");
+  const by = INITIATOR_LABEL[r.initiator] ?? r.initiator;
+  return [reason && `${reason}.`, by && `Refused by ${by}.`, money].filter(Boolean).join(" ");
+}
+
+/** Wire returns: the original/return link, and the "return this settled payment" action.
+ *  A settled outgoing wire can be sent back once, in full (simulated pacs.004 from the beneficiary
+ *  bank); the customer is credited when the funds arrive. Incoming returns come from the UTA queue. */
+/** Header chip linking a returned original and its return payment, same glyphs as the list. */
+function ReturnLinkChip({ payment, onOpen }) {
+  const link = payment?.linkedReturn;
+  if (!link) return null;
+  const r = payment.return || payment.returnReason;
+  const isOriginal = link.role === "RETURN";
+  const text = `${isOriginal ? "Returned by" : "Return of"} ${link.paymentId}${r?.reasonCode ? ` · ${r.reasonCode}` : ""}`;
+  const detail = [r?.reasonText, r?.additionalText, link.status].filter(Boolean).join(" · ");
+  return (
+    <button
+      type="button"
+      className={styles.returnChip}
+      title={detail ? `${detail} · open ${link.paymentId}` : `Open ${link.paymentId}`}
+      onClick={() => onOpen?.(link.paymentId)}
+      disabled={!onOpen}
+    >
+      <Icon glyph={isOriginal ? "Link" : "Return"} size={14} />
+      <span>{text}</span>
+    </button>
+  );
+}
+
+// Returns are chosen at initiation (or forced by an EXCEPTION settlement); a wire without a
+// scheduled return is a happy path, so there is no manual return here — only the pending notice.
+function ReturnPanel({ payment }) {
+  const lever = payment?.simulatedReturn;
+  if (!lever || lever.refusedReason || payment.return || payment.linkedReturn) return null;
+  const label = OUTGOING_RETURN_REASONS.find(([code]) => code === lever.reasonCode)?.[1] ?? lever.reasonCode;
+  return (
+    <div className={styles.stageIntro} data-testid="return-panel">
+      <div className={styles.stageIntroLabel}>Return scheduled</div>
+      <div className={styles.muted}>
+        {label}
+        {lever.additionalText ? ` · ${lever.additionalText}` : ""} — the beneficiary bank&apos;s pacs.004
+        arrives shortly after settlement.
+      </div>
+    </div>
+  );
+}
+
+/** Key facts of a pacs.002 / pacs.004 record, for its ISO VIEW tab. */
+function statusMessageRows(r) {
+  const grp = Object.values(r.message?.Document ?? {})[0]?.GrpHdr;
+  const amt = r.messageType === "pacs.004" && r.amount != null
+    ? `${r.amount} ${r.currency ?? ""}`.trim() : null;
+  return filled([
+    ["Reason code", r.reasonCode],
+    ["Reason", r.railStatus?.reason],
+    ["From BIC", grp?.InstgAgt?.FinInstnId?.BICFI],
+    ["To BIC", grp?.InstdAgt?.FinInstnId?.BICFI],
+    ["Message ID", r.railStatus?.messageRef],
+    ["Answers message", r.originalMessageRef],
+    ["Answers attempt", r.originalPaymentExecutionId],
+    ["UETR", r.uetr],
+    ["Returned amount", amt],
+    ["Payment", r.paymentId],
+  ]);
+}
+
+/** ISO VIEW + XML tabs for pacs.002 status reports or pacs.004 returns. `xmlOnly` is for an
+ *  incoming payment, whose own ISO VIEW already is its pacs.002: only the XML is added. */
+function statusMessageTabs(label, records, { xmlOnly = false } = {}) {
+  if (!records?.length) return [];
+  const title = (r) =>
+    `${label} ${r.railStatus?.code ?? ""} — ${r.direction === "RECEIVED" ? "received" : "sent"}`;
+  const tabs = xmlOnly ? [] : [
+    <Tab key={`${label}-iso`} name={`${label.toUpperCase()} ISO VIEW`}>
+      <div className={styles.tabBody}>
+        {records.map((r) => (
+          <div key={r.paymentExecutionId}>
+            <div className={styles.detailBlockTitle}>{title(r)}</div>
+            <KeyValues rows={statusMessageRows(r)} />
+            <div className={styles.isoRows}>
+              {isoRowsOf(r.message).map((row) => (
+                <div key={row.element} className={styles.isoRow}>
+                  <span className={styles.isoElement}>{row.element}</span>
+                  <span className={styles.isoValue}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Tab>,
+  ];
+  if (records.some((r) => r.messageXml)) {
+    tabs.push(
+      <Tab key={`${label}-xml`} name={`${label.toUpperCase()} XML`}>
+        <div className={styles.tabBody}>
+          {records.filter((r) => r.messageXml).map((r) => (
+            <div key={r.paymentExecutionId}>
+              <div className={styles.detailBlockTitle}>{title(r)}</div>
+              <div className={styles.codeScroll}>
+                <Code language="xml" copyButtonAppearance="hover">{r.messageXml}</Code>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Tab>,
+    );
+  }
+  return tabs;
+}
+
 function StateEvents({ events }) {
   if (!events?.length) return <Body className={styles.muted}>No transitions recorded.</Body>;
   return (
@@ -842,6 +1045,21 @@ function StateEvents({ events }) {
               {e.actor ? ` · ${e.actor}` : ""}
               {e.actorType ? ` (${e.actorType})` : ""}
             </span>
+            {/* Refused inside Leafy Bank: no pacs.002 exists, so the event itself is the RJCT. */}
+            {e.rejection && INTERNAL_REJECTORS.includes(e.rejection.initiator) && (
+              <span className={styles.eventState}>
+                {" "}RJCT · {e.rejection.reasonCode} · {INITIATOR_LABEL[e.rejection.initiator]}
+              </span>
+            )}
+            {e.rejection && (
+              <span className={styles.eventReason}>
+                {" "}
+                {[e.rejection.reasonCode, e.rejection.reasonText].filter(Boolean).join(" — ")}
+                {e.rejection.initiator
+                  ? ` · ${INITIATOR_LABEL[e.rejection.initiator] ?? e.rejection.initiator}`
+                  : ""}
+              </span>
+            )}
           </div>
           <div className={styles.eventWhen}>{fmtWhen(e.at)}</div>
         </div>
@@ -1057,10 +1275,44 @@ const RJCT_EXAMPLE = {
   },
 };
 
+// One row per produced element of an ISO message, relative to its message root: pacs.008
+// (FIToFICstmrCdtTrf), pacs.009 (FICdtTrf) or pacs.002 (FIToFIPmtStsRpt).
+function isoRowsOf(iso) {
+  const body =
+    iso?.Document?.FIToFICstmrCdtTrf ??
+    iso?.Document?.FICdtTrf ??
+    iso?.Document?.FIToFIPmtStsRpt ??
+    iso?.Document?.PmtRtr ??
+    iso;
+  const rows = [];
+  Object.entries(body || {}).forEach(([group, children]) => {
+    (Array.isArray(children) ? children : [children]).forEach((child) => {
+      Object.entries(child || {}).forEach(([name, value]) => {
+        if (value == null) return;
+        rows.push({
+          element: `${group}/${name}`,
+          value: typeof value === "object" ? JSON.stringify(value) : String(value),
+        });
+      });
+    });
+  });
+  return rows;
+}
+
 function RailViews({ data, inbound }) {
   const business = data?.business;
   const iso = data?.iso;
   const xml = data?.xml;
+  // Inbound's own ISO VIEW already is its pacs.002, so only the XML of the sent report is added.
+  const statusTabs = [
+    ...statusMessageTabs("pacs.002", data?.statusReports, { xmlOnly: !!inbound }),
+    ...statusMessageTabs("pacs.004", data?.returnMessages),
+  ];
+
+  if (!iso && statusTabs.length) {
+    // A return payment has no pacs.008 of its own: its only stage-5 artifact is the pacs.004.
+    return <Tabs aria-label="Payment messages" setSelected={() => {}}>{statusTabs}</Tabs>;
+  }
 
   if (!iso) {
     return (
@@ -1099,22 +1351,13 @@ function RailViews({ data, inbound }) {
   // TxInfAndSts}` (pacs002.py MESSAGE_ROOT) — a different message root, same envelope
   // shape. Paths are shown relative to whichever message root is present — repeating the
   // wrapper on every row would be noise.
-  const isoBody =
-    iso?.Document?.FIToFICstmrCdtTrf ?? iso?.Document?.FIToFIPmtStsRpt ?? iso;
-  const isoRows = [];
-  Object.entries(isoBody).forEach(([group, children]) => {
-    (Array.isArray(children) ? children : [children]).forEach((child) => {
-      Object.entries(child || {}).forEach(([name, value]) => {
-        if (value == null) return;
-        isoRows.push({
-          element: `${group}/${name}`,
-          value: typeof value === "object" ? JSON.stringify(value) : String(value),
-        });
-      });
-    });
-  });
+  const isoRows = isoRowsOf(iso);
+  const cover = data?.cover;
+  const coverIso = cover?.execution?.message ?? null;
+  const coverRows = coverIso ? isoRowsOf(coverIso) : [];
 
   return (
+    <>
     <Tabs aria-label="Payment views" setSelected={() => {}}>
       <Tab name="BUSINESS VIEW">
         <div className={styles.tabBody}>
@@ -1168,6 +1411,47 @@ function RailViews({ data, inbound }) {
           schema exists in this workspace. Do not claim conformance in front of an audience
           that would know the difference — claim the mapping, which is what her L565 asks
           for. */}
+      {coverIso && (
+        <Tab name="COVER ISO VIEW">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              pacs.009 COV &rarr; {cover.execution.messageFormat}
+              {cover.message?.mappingVersion ? ` (mapping ${cover.message.mappingVersion})` : ""}
+              {cover.execution.simulated ? " \u00b7 SIMULATED rail" : ""}. Same UETR as the pacs.008;
+              the customer transfer rides in UndrlygCstmrCdtTrf.
+            </Body>
+            <div className={styles.isoRows}>
+              {coverRows.map((row) => (
+                <div key={row.element} className={styles.isoRow}>
+                  <span className={styles.isoElement}>{row.element}</span>
+                  <span className={styles.isoValue}>{row.value}</span>
+                </div>
+              ))}
+            </div>
+            <div className={styles.detailBlockTitle}>Cover message as sent</div>
+            <div className={styles.codeScroll}>
+              <Code language="json" copyButtonAppearance="hover">
+                {JSON.stringify(coverIso, null, 2)}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
+      {cover?.execution?.messageXml && (
+        <Tab name="COVER XML">
+          <div className={styles.tabBody}>
+            <Body className={styles.muted}>
+              ISO 20022 {cover.execution.messageFormat} COV through the correspondents (SIMULATED).
+              Well-formed and namespaced; not schema-validated.
+            </Body>
+            <div className={styles.codeScroll}>
+              <Code language="xml" copyButtonAppearance="hover">
+                {cover.execution.messageXml}
+              </Code>
+            </div>
+          </div>
+        </Tab>
+      )}
       {xml && (
         <Tab name="XML">
           <div className={styles.tabBody}>
@@ -1184,7 +1468,9 @@ function RailViews({ data, inbound }) {
           </div>
         </Tab>
       )}
+      {statusTabs}
     </Tabs>
+    </>
   );
 }
 
@@ -1325,6 +1611,9 @@ function summaryRows(stage, payment) {
       // The rest (message, network, status, attempt, ref, simulated) is in the key facts.
       const e = d?.execution;
       return [
+        ["Payment method", d?.paymentMethod],
+        ["Cover execution", d?.cover?.execution?.paymentExecutionId],
+        ["Cover message", d?.cover?.execution?.paymentMessageId],
         ["Rail status", d?.railStatus?.code ? `${d.railStatus.code} — ${d.railStatus.reason || ""}` : null],
         ["Network code", d?.clearing?.networkCode],
         ["Settlement date", d?.clearing?.settlementDate],
@@ -1412,6 +1701,8 @@ function summaryRows(stage, payment) {
       const clr = d?.clearing;
       const outcome = pos?.outcome;
       const rows = [
+        ["Payment method", payment?.paymentMethod],
+        ["Cover settled", d?.coverPosition ? `${d.coverPosition.batchRef} · ${fmtWhen(d.coverPosition.settledAt)}` : null],
         ["Settlement model", pos?.modelLabel],
         // FR-7.1 (Doina Sep 18) — the event is named to read as the external-settlement posting
         // (eventType: SETTLEMENT, distinct from the stage-6 PAYMENT_PRINCIPAL event).
@@ -1464,7 +1755,7 @@ function InitEnvelope({ payment }) {
       // Inbound arrives as a pacs.008 and is stored in the canonical format; the pain.001
       // identifier the backend stamps there describes an outbound customer instruction.
       ["Message definition", inbound ? "canonical payment format" : w.messageDefinitionIdentifier],
-      ["Payment method", w.paymentMethod],
+      ["ISO payment method (PmtMtd)", w.isoPaymentMethod],
       ["Wire type", w.wireType],
       ["Payment info id", w.paymentInformationId],
       ["Service level", w.paymentTypeInformation?.serviceLevel?.code],
@@ -1573,7 +1864,7 @@ function InitiationBody({ payment, initEvents }) {
   );
 }
 
-function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
+function StageDetailBody({ stage, payment, lens, onResolveException, onResolveUta, onLedgerAction, onAcknowledgeAgent, refreshKey = 0 }) {
   if (!stage) return null;
 
   if (!stage.reached) {
@@ -1684,6 +1975,8 @@ function StageDetailBody({ stage, payment, onResolveException, onResolveUta, onL
         {kind === "railExecution" && (
           <div className={styles.stageStack}>
             <RailFlow payment={payment} data={stage.data} />
+            {/* gpi reports start here: the full story lives at this stage, stage 7 shows the outcome. */}
+            <GpiTracker payment={payment} lens={lens} />
             <SummaryCard label="Rail response" rows={summaryRows(stage, payment)} />
             <Card
               label={inbound ? "Business view and pacs.002" : "Canonical payment to ISO 20022"}
@@ -1764,18 +2057,16 @@ const EXCEPTION_ACTIONS = {
   RECONCILIATION_MISSING: ["RECHECK", "LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT"],
   ORPHANED_SETTLEMENT: ["LINK_STATEMENT_ENTRY", "ESCALATE_TO_CORRESPONDENT", "DISMISS"],
   DUPLICATE_SIGNAL: ["DISMISS"],
-  // Inbound only (FR-9.IN2). Structurally different from every action above: REPAIR
-  // resumes the payment at stage 3 after an operator confirms the beneficiary, RETURN
-  // sends a pacs.004 back to the sender. They post to a different route (`/uta`) because
-  // each needs a field none of the outbound actions has.
-  UTA: ["REPAIR", "RETURN"],
+  // Inbound only (FR-9.IN2). RETURN sends a pacs.004 back to the sender and posts to `/uta`.
+  // REPAIR (resume at stage 3 after confirming the beneficiary) is out of the demo: no UTA
+  // queue, Dec 15. The backend route stays.
+  UTA: ["RETURN"],
 };
 const ACTION_LABELS = {
   RETRY_SETTLEMENT: "Retry settlement",
   RETURN_FUNDS: "Return funds",
   ACCEPT_DISCREPANCY: "Accept discrepancy",
   DISMISS: "Dismiss",
-  REPAIR: "Repair — confirm match",
   RETURN: "Return via pacs.004",
   RECHECK: "Re-check statement",
   LINK_STATEMENT_ENTRY: "Link statement line",
@@ -1827,15 +2118,18 @@ function withUnclaimedStatementLines(twins, open, payment) {
 
 // The UTA actions post to `/workflow/exceptions/{id}/uta`, not `/resolve`. Named here so
 // the panel routes by data rather than by a hardcoded category check at the call site.
-const UTA_ACTIONS = new Set(["REPAIR", "RETURN"]);
+const UTA_ACTIONS = new Set(["RETURN"]);
 
-// ISO 20022 ExternalReturnReason1Code — the subset the backend's pacs.004 builder accepts.
-// Mirrors `pacs004.RETURN_REASON_CODES`; an operator picks the reason the sender will see.
+// ISO 20022 ExternalReturnReason1Code. Mirrors `return_reasons` (backend): the three PDF reasons for a
+// return of either direction, plus AC01 which only an incoming (unable-to-apply) return uses.
+const OUTGOING_RETURN_REASONS = [
+  ["AC04", "AC04 — Closed beneficiary account"],
+  ["AC03", "AC03 — Invalid beneficiary account number"],
+  ["MS03", "MS03 — Unable to apply (needs text)"],
+];
 const RETURN_REASONS = [
+  ...OUTGOING_RETURN_REASONS,
   ["AC01", "AC01 — Incorrect account number"],
-  ["AC04", "AC04 — Closed account number"],
-  ["RR04", "RR04 — Regulatory reason"],
-  ["MS03", "MS03 — No reason specified"],
 ];
 const SEVERITY_LABEL = {
   ACTION_REQUIRED: "Action required",
@@ -1874,8 +2168,7 @@ const EXCEPTION_EXPLANATION = {
   UTA:
     "An incoming payment arrived that cannot be credited as instructed — the beneficiary " +
     "could not be confirmed, or acceptance was refused. The funds are held in the wire " +
-    "clearing account: confirm the correct beneficiary to apply them, or return them to " +
-    "the sending bank.",
+    "clearing account until they are returned to the sending bank.",
 };
 
 function exceptionDetailText(exc) {
@@ -1900,6 +2193,10 @@ function exceptionDetailText(exc) {
   return "—";
 }
 
+// Mirrors the categories reconciliation_agent.py is woken for.
+const RECONCILIATION_AGENT_CATEGORIES = new Set([
+  "RECONCILIATION_DISCREPANCY", "RECONCILIATION_MISSING", "ORPHANED_SETTLEMENT",
+]);
 // Mirrors payment_agent MAX_ERROR_ATTEMPTS.
 const MAX_AGENT_ATTEMPTS = 5;
 
@@ -1908,8 +2205,10 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // The Reconciliation Agent writes `exceptions.agent{}` asynchronously, after the exception
   // opens. Fetch it on a dedicated refresh so the operator sees the agent's findings appear
   // without waiting for the 10s batch tick to re-pull the whole workflow.
+  // Only the stage-8 reconciliation categories are the agent's: a UTA (stage 2), a cut-off or
+  // a settlement exception is never investigated, so polling for it would show "in progress" forever.
   const { agent: agentBlock, loading: agentLoading } = useReconciliationAgent(
-    baseOpen?.exceptionId,
+    RECONCILIATION_AGENT_CATEGORIES.has(baseOpen?.category) ? baseOpen.exceptionId : null,
     refreshKey
   );
   const open = baseOpen && agentBlock ? { ...baseOpen, agent: agentBlock } : baseOpen;
@@ -1923,12 +2222,9 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   // The approve route resumes the agent graph but persists nothing on the exception, so
   // track acknowledgement locally to stop the button being offered twice.
   const [acknowledged, setAcknowledged] = useState(() => new Set());
-  // UTA only. The account an operator confirms as the true beneficiary (Repair), and the
-  // ISO reason the sending bank will see (Return). Pre-filled from the exception's own
-  // `closestAccountId` so the common case — confirming the match the system already found —
-  // is one click, which is exactly what her demo panel shows.
-  const [repairAccount, setRepairAccount] = useState("");
+  // UTA only: the ISO reason the sending bank will see on the return (pacs.004).
   const [returnReason, setReturnReason] = useState("AC01");
+  const [returnText, setReturnText] = useState("");
   const [linkTarget, setLinkTarget] = useState("");
   const twinCandidates = useLinkCandidates(baseOpen?.category, refreshKey);
   const linkCandidates = withUnclaimedStatementLines(twinCandidates, baseOpen, payment);
@@ -1949,9 +2245,6 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   const canLink = actions.includes("LINK_STATEMENT_ENTRY");
   const needsOutcome = actions.includes("RETRY_SETTLEMENT");
   const isUta = open?.category === "UTA";
-  // The account the system found but could not confirm. Offered as the default so the
-  // operator confirms a specific suggestion rather than typing an id from memory.
-  const suggestedAccount = open?.detail?.closestAccountId || "";
 
   async function doResolve(action) {
     if (!open) return;
@@ -1979,9 +2272,8 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
       // Different route, different fields — see `UTA_ACTIONS`.
       if (onResolveUta) {
         err = await onResolveUta(open.exceptionId, action, {
-          matchedAccountId:
-            action === "REPAIR" ? repairAccount || suggestedAccount : undefined,
-          returnReasonCode: action === "RETURN" ? returnReason : undefined,
+          returnReasonCode: returnReason,
+          returnAdditionalText: returnReason === "MS03" ? returnText.trim() || undefined : undefined,
           note: note || undefined,
         });
       }
@@ -2022,20 +2314,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
           {isUta && (
             <>
               <div className={styles.calloutMuted}>
-                Confirm the beneficiary to apply the funds, or return them to the sending bank
-                with a pacs.004.
-              </div>
-              <div className={styles.resolveField}>
-                <label className={styles.resolveFieldLabel} htmlFor="uta-account">
-                  Beneficiary account to credit
-                </label>
-                <TextInput
-                  id="uta-account"
-                  size="small"
-                  placeholder={suggestedAccount || "Account id"}
-                  value={repairAccount}
-                  onChange={(e) => setRepairAccount(e.target.value)}
-                />
+                Return the funds to the sending bank with a pacs.004.
               </div>
               <div className={styles.resolveField}>
                 <label className={styles.resolveFieldLabel} htmlFor="uta-reason">
@@ -2055,6 +2334,9 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                   ))}
                 </Select>
               </div>
+              {returnReason === "MS03" && (
+                <TextInput label="Additional text (required for MS03)" value={returnText} onChange={(e) => setReturnText(e.target.value)} />
+              )}
             </>
           )}
           {canLink && (
@@ -2096,7 +2378,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                 <Option value="UNMATCHED">Unmatched — fail again</Option>
                 {/* DELAYED disabled — no external rail to wait on; re-enable with a re-query hook. */}
                 {/* <Option value="DELAYED">Delayed — hold again</Option> */}
-                <Option value="EXCEPTION">Exception — return</Option>
+                <Option value="EXCEPTION">Exception — return (domestic) or reject (cross-border)</Option>
               </Select>
             </div>
           )}
@@ -2117,11 +2399,8 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
                 size="small"
                 // See primaryAction: exactly one solid button in the panel.
                 variant={a === primaryAction ? "primary" : "default"}
-                // Repair needs an account: either the operator typed one or the system
-                // suggested one. Without this the button posts an empty id and 422s.
                 disabled={
                   busy ||
-                  (a === "REPAIR" && !repairAccount && !suggestedAccount) ||
                   (a === "LINK_STATEMENT_ENTRY" && !linkTarget) ||
                   (a === "ESCALATE_TO_CORRESPONDENT" && (open.awaitingCounterparty || open.awaitingCorrectedStatement))
                 }
@@ -2286,7 +2565,7 @@ function ExceptionsPanel({ exceptions, payment, onResolve, onResolveUta, onLedge
   );
 }
 
-export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataChanged }) {
+export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataChanged, onOpenPayment }) {
   // 2026-09-09 (Kiran): the step-up approval happens HERE, at stage 2, not at initiate. A held
   // payment is resumed from this view; `nudge` bumps into the hook's refresh key so the
   // lifecycle re-renders once the resume advances it past INITIATED.
@@ -2422,11 +2701,11 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
   // because REPAIR and RETURN carry fields none of the outbound actions has — see
   // `UTA_ACTIONS`. Same refresh discipline (defect 2026-09-28 B6): bump BOTH the detail's
   // nudge and the list's shared key, or hitting Back shows the stale OPEN row.
-  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, note } = {}) {
+  async function resolveUta(excId, action, { matchedAccountId, returnReasonCode, returnAdditionalText, note } = {}) {
     if (!excId) return;
     const { error: err } = await coreApi(
       `workflow/exceptions/${excId}/uta`,
-      { method: "POST", body: { action, matchedAccountId, returnReasonCode, note } }
+      { method: "POST", body: { action, matchedAccountId, returnReasonCode, returnAdditionalText, note } }
     );
     if (err) return err;
     setNudge((n) => n + 1);
@@ -2477,13 +2756,20 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
 
   // Group first so the stepper reads as Doina's 8 stages — stage 6 as one
   // "Accounting & Posting" node with the four panels nested — rather than ~12 nodes.
-  const stages = useMemo(
-    () => (payment ? groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction) : null),
-    [payment, trace]
-  );
+  const stages = useMemo(() => {
+    if (!payment) return null;
+    const grouped = groupLifecycleStages(buildLifecycleStages(payment, trace), payment.direction);
+    // An inbound payment refused at stage 4 never posts or settles: say so instead of leaving
+    // those two stages as unexplained empty circles.
+    if (payment.direction === "INBOUND" && payment.status === "REJECTED") {
+      return grouped.map((s) =>
+        (s.stage === 6 || s.stage === 7) && !s.meta ? { ...s, meta: "not applicable" } : s);
+    }
+    return grouped;
+  }, [payment, trace]);
   const states = useMemo(
-    () => nodeStates(stages, payment?.status),
-    [stages, payment?.status]
+    () => nodeStates(stages, payment?.status, payment?.rejection),
+    [stages, payment?.status, payment?.rejection]
   );
 
   // Research §3.4: a terminal failure auto-expands the failing stage so the red banner and
@@ -2551,7 +2837,10 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
           {payment?.status && (
             <StatusPill status={payment.status} />
           )}
-          <TrackingPill tracking={payment?.tracking} />
+          <ReturnLinkChip payment={payment} onOpen={onOpenPayment} />
+          {payment?.paymentMethod && (
+            <StatusPill family="gray" label={`Payment method: ${payment.paymentMethod === "COVER" ? "Cover" : "Serial"}`} />
+          )}
           <LensToggle lens={lens} onChange={setLens} />
         </div>
       </div>
@@ -2585,11 +2874,7 @@ export default function PaymentDeepDive({ paymentId, refreshKey, onBack, onDataC
               selectedKey={selectedKey}
               onSelect={setSelectedKey}
             />
-            {/* gpi reports are written at stage 5 (sent) and stage 7 (credited / rejected),
-                so the strip lives there; every other stage keeps the header pill only. */}
-            {GPI_STAGES.has((stages.find((s) => s.key === selectedKey) ?? stages[0])?.stage) && (
-              <GpiTracker payment={payment} lens={lens} />
-            )}
+            <ReturnPanel payment={payment} />
             <StagePane
               stage={stages.find((s) => s.key === selectedKey) ?? stages[0]}
               state={states[Math.max(0, stages.findIndex((s) => s.key === selectedKey))]}

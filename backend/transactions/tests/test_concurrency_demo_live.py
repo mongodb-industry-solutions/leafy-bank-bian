@@ -1,8 +1,8 @@
 """Live W1 run: three real wires race the persistent demo account through the saga.
 
-Requires MONGODB_URI (skips otherwise). Uses the app's database, as the endpoint does. The run
-upserts `ACC-acc10004` (owned by `CUST-abc10001`), resets the balance to $200, and leaves the wires in
-Payments, so this asserts outcomes only and cleans nothing up.
+Skipped unless RUN_LIVE_TESTS=1 and MONGODB_URI are set. Uses the app's database, as the endpoint
+does. The run upserts `ACC-acc10004` (owned by `CUST-abc10001`), resets the balance to $200, and
+leaves the wires in Payments, so this asserts outcomes only and cleans nothing up.
 """
 
 import os
@@ -21,6 +21,8 @@ DB_NAME = os.getenv("LEAFYBANK_DB_NAME") or _ENV.get("LEAFYBANK_DB_NAME") or "le
 
 
 def test_three_racing_wires_leave_two_reserved_and_one_refused():
+    if os.getenv("RUN_LIVE_TESTS") != "1":
+        pytest.skip("live test: set RUN_LIVE_TESTS=1 to run")
     if not MONGODB_URI:
         pytest.skip("MONGODB_URI not set")
 

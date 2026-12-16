@@ -282,6 +282,7 @@ def test_registry_covers_the_a3_collections(monkeypatch):
     monkeypatch.setattr(ensure_indexes, "_ensure",
                         lambda conn, db_name, coll, specs: seen.append(coll) or [])
     monkeypatch.setattr(ensure_indexes, "_ensure_payment_events", lambda *a, **kw: [])
+    monkeypatch.setattr(ensure_indexes, "_backfill_position_legs", lambda *a, **kw: None)
 
     ensure_indexes.ensure_transactions_indexes(FakeConnection(None), "db")
 

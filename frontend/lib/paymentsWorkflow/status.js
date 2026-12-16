@@ -96,18 +96,24 @@ export const pillFamily = (status) => {
     // Held for manual fraud review (FR-4.13 / DR-4.2) — needs an operator action, not yet authorised
     case "MANUAL_FRAUD_REVIEW":
       return "yellow";
-    // Failed or refused
-    case "FAILED":
+    // Refused before settlement (wire rejects plan R8): red, as it was before R8.
     case "REJECTED":
+    case "FAILED":
     case "CANCELLED":
+      return "red";
+    // Money came back after the payment had posted or settled: its own colour so it reads
+    // apart from a refusal. CLOSED_REJECTED is a rejected payment's reconciliation result.
     case "RETURNED":
     case "REVERSED":
     case "REFUNDED":
+    case "CLOSED_REJECTED":
+    case "CLOSED_RETURNED":
+      return "purple";
+    // Needs an operator: a reconciliation break, or an inbound Unable-to-Apply (FR-9.IN1),
+    // an arrived payment that cannot be credited.
     case "DISCREPANT":
-    // Inbound Unable-to-Apply (FR-9.IN1). An arrived payment that cannot be credited —
-    // action required, and red is what the other ACTION_REQUIRED categories use.
     case "UTA":
-      return "red";
+      return "orange";
     // Accepted but not yet executed. `RECEIVED` and `ACCEPTED` are the inbound peers of
     // INITIATED and SUBMITTED (DR-1.IN2 / DR-5.IN1) — the same thing to a reader ("in the
     // saga, money not yet applied"), so the same colour.

@@ -50,6 +50,7 @@ from shared.posting_rules import (
     decompose_settlement_adjustment,
 )
 from shared.refs import PREFIX_GROUP, PREFIX_LEDGER_EVENT, derive_ref
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 logger = logging.getLogger(__name__)
 
@@ -316,6 +317,10 @@ def process_settlement(
     payment_id = payment.get("paymentId")
     if not payment_id:
         raise ValueError("payment missing paymentId")
+    if (payment.get("returnOf") or {}).get("suspenseRelease"):
+        # A return of unapplied incoming funds pays out of suspense in ONE event (its principal,
+        # `Dr 2411 / Cr 1111`); there is no clearing leg to settle.
+        return
 
     # Find the clearing account from the transactions doc — by DIRECTION, because the two
     # directions put the clearing account on opposite sides of the same doc (her L1036: the
@@ -373,7 +378,7 @@ def process_settlement(
         # Plan A4 D2 — POST_ADJUSTMENT set this on the position so reconciliation waits for
         # the event instead of re-raising the discrepancy; the event now exists.
         connection.get_collection(db_name, "settlementPositions").update_many(
-            {"paymentId": payment_id, "adjustmentPending": True},
+            {"paymentId": payment_id, "adjustmentPending": True, **PRIMARY_LEG_FILTER},
             {"$set": {"adjustmentPending": False}},
         )
 

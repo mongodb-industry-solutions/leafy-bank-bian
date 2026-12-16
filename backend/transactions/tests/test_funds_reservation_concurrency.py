@@ -38,6 +38,8 @@ EXPECTED_WINNERS = int(OPENING_BALANCE // AMOUNT)  # 3
 
 @pytest.fixture
 def db():
+    if os.getenv("RUN_LIVE_TESTS") != "1":
+        pytest.skip("live test: set RUN_LIVE_TESTS=1 to run")
     if not MONGODB_URI:
         pytest.skip("MONGODB_URI not set")
     client = MongoClient(MONGODB_URI)

@@ -1456,5 +1456,59 @@
     "status": "ACTIVE",
     "subLedgerType": null,
     "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "_id": {
+      "$oid": "a24000000000000000002400"
+    },
+    "accountCode": "2400",
+    "accountName": "Suspense and Unapplied Funds",
+    "accountType": "LIABILITY",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "currency": "USD",
+    "description": "Funds held for others pending application or return",
+    "isPostingAccount": false,
+    "level": 2,
+    "normalBalance": "CREDIT",
+    "parentAccountCode": "2000",
+    "status": "ACTIVE",
+    "subLedgerType": null,
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "_id": {
+      "$oid": "a24100000000000000002410"
+    },
+    "accountCode": "2410",
+    "accountName": "Unapplied Funds — Control",
+    "accountType": "LIABILITY",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "currency": "USD",
+    "description": "Unapplied funds control",
+    "isPostingAccount": false,
+    "level": 3,
+    "normalBalance": "CREDIT",
+    "parentAccountCode": "2400",
+    "status": "ACTIVE",
+    "subLedgerType": null,
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "_id": {
+      "$oid": "a24110000000000000002411"
+    },
+    "accountCode": "2411",
+    "accountName": "Unapplied Incoming Funds",
+    "accountType": "LIABILITY",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "currency": "USD",
+    "description": "Incoming wire funds that cannot be applied; released on return or repair",
+    "isPostingAccount": true,
+    "level": 4,
+    "normalBalance": "CREDIT",
+    "parentAccountCode": "2410",
+    "status": "ACTIVE",
+    "subLedgerType": null,
+    "updatedAt": "2026-01-01T00:00:00.000Z"
   }
 ]

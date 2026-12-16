@@ -41,12 +41,22 @@ const BENEFICIARY_CURRENCIES = ["CAD", "USD", "EUR", "GBP"];
 
 const DEFAULT_BIC = { DOMESTIC: "CHASUS33", INTERNATIONAL: "DEUTDEFF" };
 
-// Scenario picker hidden for now: every generated wire is "Accept normally" (HAPPY, set in
-// INITIAL). Restore this list and the Select below to bring back the sanctions-hit path.
-// const SCENARIOS = [
-//   { value: "HAPPY", label: "Accept normally" },
-//   { value: "SANCTIONS", label: "Sanctions hit" },
-// ];
+// Wire rejects plan R6: the scenario picker is limited to the accept path, the three incoming
+// rejects and Unable to apply. Each reject answers the sender with a pacs.002 RJCT carrying the
+// ISO code and posts nothing. Mirrors `simulate.SCENARIOS`; the backend is the source of truth.
+// Rejects are cross-border only: a domestic wire arrives already settled, so the backend 422s
+// them. A domestic wire uses Unable to apply instead: the funds are held in suspense and the
+// wire is returned to the sender with a pacs.004 (no Repair path in the demo).
+// `wireTypes` limits where a scenario is offered; omitted means both.
+const SCENARIOS = [
+  { value: "HAPPY", label: "Accept normally" },
+  { value: "SANCTIONS", label: "Reject: sanctions hit (RR04)", wireTypes: ["INTERNATIONAL"] },
+  { value: "INVALID_ACCOUNT", label: "Reject: invalid account number (AC03)", wireTypes: ["INTERNATIONAL"] },
+  { value: "MISSING_CREDITOR", label: "Reject: missing creditor name or address (RR03)", wireTypes: ["INTERNATIONAL"] },
+  { value: "MISMATCH", label: "Unable to apply: beneficiary not matched", wireTypes: ["DOMESTIC"] },
+];
+
+const offeredFor = (wireType) => SCENARIOS.filter((s) => !s.wireTypes || s.wireTypes.includes(wireType));
 
 const INITIAL = {
   wireType: "INTERNATIONAL",
@@ -99,6 +109,7 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
     setForm((f) => ({
       ...f,
       wireType,
+      scenario: offeredFor(wireType).some((s) => s.value === f.scenario) ? f.scenario : "HAPPY",
       // A domestic wire has one currency: the beneficiary's wins, as on the backend.
       originatorCurrency: wireType === "DOMESTIC" ? f.beneficiaryCurrency : f.originatorCurrency,
       // Keep a typed BIC that still fits; otherwise fall back to the type's default sender.
@@ -143,7 +154,8 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
         </Select>
 
         <TextInput
-          label="Amount"
+          label={`Amount (${form.originatorCurrency})`}
+          description="The sender's amount, in the originator currency."
           value={form.amount}
           onChange={(e) => set({ amount: e.target.value })}
           inputMode="decimal"
@@ -180,10 +192,16 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
         {domestic && (
           <div className={styles.wireHint}>A domestic wire is sent and received in one currency.</div>
         )}
-        {fxExpected && (
+        {fxExpected && form.scenario === "HAPPY" && (
           <div className={styles.wireHint}>
             FX conversion expected: {form.originatorCurrency} to {form.beneficiaryCurrency} at
-            the simulated rate.
+            the simulated rate. The beneficiary is credited the converted amount, so it will
+            differ from the {form.originatorCurrency} amount above.
+          </div>
+        )}
+        {form.scenario !== "HAPPY" && form.scenario !== "MISMATCH" && (
+          <div className={styles.wireHint}>
+            This wire is rejected before posting, so nothing is credited.
           </div>
         )}
 
@@ -204,18 +222,29 @@ export default function GenerateIncomingWireModal({ open, onClose, onGenerated }
           ))}
         </datalist>
 
-        {/* Scenario picker hidden for now; see SCENARIOS above.
         <Select
           label="Scenario"
           value={form.scenario}
           onChange={(v) => set({ scenario: v })}
           allowDeselect={false}
         >
-          {SCENARIOS.map((s) => (
+          {offeredFor(form.wireType).map((s) => (
             <Option key={s.value} value={s.value}>{s.label}</Option>
           ))}
         </Select>
-        */}
+        {domestic && form.scenario === "HAPPY" && (
+          <div className={styles.wireHint}>
+            Domestic incoming wires arrive already settled, so they cannot be rejected. Use
+            Unable to apply to see one returned to the sender.
+          </div>
+        )}
+        {form.scenario === "MISMATCH" && (
+          <div className={styles.wireHint}>
+            The beneficiary is not matched, so the funds are held in suspense and an exception
+            opens in the Unable to apply queue. Resolve it with Return to send the wire back with a
+            pacs.004.
+          </div>
+        )}
 
         {error && <Banner variant="danger">{error}</Banner>}
       </div>

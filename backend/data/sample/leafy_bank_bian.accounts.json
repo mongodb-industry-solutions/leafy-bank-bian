@@ -814,5 +814,121 @@
     "updatedAt": {
       "$date": "2026-01-01T00:00:00.000Z"
     }
+  },
+  {
+    "_id": {
+      "$oid": "67600000000000000000c002"
+    },
+    "accountId": "ACC-NOSTRO-WIRE",
+    "accountNumber": "1111-WIRE-NOSTRO",
+    "accountIdentificationType": "AccountNumber",
+    "type": "NOSTRO",
+    "status": "ACTIVE",
+    "currency": "USD",
+    "productId": "PROD-NOSTRO-WIRE-USD",
+    "branchId": "BRANCH-DEFAULT-001",
+    "openedAt": "2026-01-01",
+    "linkedCardIds": [],
+    "linkedMandateIds": [],
+    "balance": {
+      "current": 0,
+      "available": 0,
+      "ledger": 0,
+      "hold": 0,
+      "overdraftLimit": 0,
+      "updatedAt": {
+        "$date": "2026-01-01T00:00:00.000Z"
+      }
+    },
+    "interest": {
+      "rate": 0.0,
+      "accrualMethod": "ACT_365",
+      "accrued": 0,
+      "lastAccrualAt": "2026-01-01",
+      "nextPaymentAt": null,
+      "paymentAccountId": "ACC-NOSTRO-WIRE"
+    },
+    "signatories": [],
+    "restrictions": [],
+    "statement": {
+      "frequency": "MONTHLY",
+      "deliveryChannel": "NONE",
+      "lastGeneratedAt": null,
+      "nextScheduledAt": null
+    },
+    "gl": {
+      "accountCode": "1111",
+      "costCenter": "CC-RETAIL-DEFAULT",
+      "profitCenter": "PC-RETAIL-DEFAULT"
+    },
+    "accountBank": "Leafy Bank",
+    "description": "Wire nostro account — settlement-account side of suspense holds and releases",
+    "maturesAt": null,
+    "closedAt": null,
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "createdBy": "SYSTEM-MIGRATION-2026-04",
+    "sourceSystem": "leafy-bank-legacy-migration",
+    "version": 1,
+    "updatedAt": {
+      "$date": "2026-01-01T00:00:00.000Z"
+    }
+  },
+  {
+    "_id": {
+      "$oid": "67600000000000000000c003"
+    },
+    "accountId": "ACC-SUSPENSE-WIRE",
+    "accountNumber": "2411-WIRE-SUSPENSE",
+    "accountIdentificationType": "AccountNumber",
+    "type": "GL_ACCOUNT",
+    "status": "ACTIVE",
+    "currency": "USD",
+    "productId": "PROD-SUSPENSE-WIRE-USD",
+    "branchId": "BRANCH-DEFAULT-001",
+    "openedAt": "2026-01-01",
+    "linkedCardIds": [],
+    "linkedMandateIds": [],
+    "balance": {
+      "current": 0,
+      "available": 0,
+      "ledger": 0,
+      "hold": 0,
+      "overdraftLimit": 0,
+      "updatedAt": {
+        "$date": "2026-01-01T00:00:00.000Z"
+      }
+    },
+    "interest": {
+      "rate": 0.0,
+      "accrualMethod": "ACT_365",
+      "accrued": 0,
+      "lastAccrualAt": "2026-01-01",
+      "nextPaymentAt": null,
+      "paymentAccountId": "ACC-SUSPENSE-WIRE"
+    },
+    "signatories": [],
+    "restrictions": [],
+    "statement": {
+      "frequency": "MONTHLY",
+      "deliveryChannel": "NONE",
+      "lastGeneratedAt": null,
+      "nextScheduledAt": null
+    },
+    "gl": {
+      "accountCode": "2411",
+      "costCenter": "CC-RETAIL-DEFAULT",
+      "profitCenter": "PC-RETAIL-DEFAULT"
+    },
+    "accountBank": "Leafy Bank",
+    "description": "Suspense account — incoming wire funds that cannot be applied",
+    "maturesAt": null,
+    "closedAt": null,
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "createdBy": "SYSTEM-MIGRATION-2026-04",
+    "sourceSystem": "leafy-bank-legacy-migration",
+    "version": 1,
+    "updatedAt": {
+      "$date": "2026-01-01T00:00:00.000Z"
+    }
   }
 ]

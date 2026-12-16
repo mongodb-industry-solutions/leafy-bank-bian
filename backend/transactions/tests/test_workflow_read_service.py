@@ -330,6 +330,16 @@ def test_list_projection_carries_all_three_status_axes():
         assert key in svc._LIST_PROJECTION, f"{key} dropped from the list projection"
 
 
+def test_the_list_projection_carries_the_gpi_pill_and_uetr():
+    for key in ("tracking.trackingStatus", "uetr"):
+        assert key in svc._LIST_PROJECTION, f"{key} dropped from the list projection"
+
+
+def test_the_list_projection_carries_the_return_link():
+    for key in ("refs.returnPaymentId", "returnOf.paymentId", "returnReason.reasonCode"):
+        assert key in svc._LIST_PROJECTION, f"{key} dropped from the list projection"
+
+
 # --- deep dive ----------------------------------------------------------------
 
 def test_get_payment_returns_lifecycle_events(conn):

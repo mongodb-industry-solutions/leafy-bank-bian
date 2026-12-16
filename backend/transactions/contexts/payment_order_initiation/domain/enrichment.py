@@ -44,6 +44,7 @@ from contexts.payment_order_initiation.domain import (
     checks,
     enrichment_plan,
     lifecycle,
+    reject_reasons,
 )
 from process.payment_context import PaymentContext
 
@@ -100,7 +101,12 @@ def run(ctx: PaymentContext) -> None:
         reason=_enriched_reason(plan, payment),
     )
 
-    _final_validate(ctx, now)
+    # A miss refuses only against a loaded directory; with none, it is our gap, not the caller's.
+    directory_miss = any(
+        name == "beneficiary_bank_resolved" and result == "WARN"
+        for name, result, _ in plan.outcomes
+    ) and ctx.reference_data.has_bank_directory()
+    _final_validate(ctx, now, directory_miss=directory_miss)
 
 
 def _enriched_reason(plan, payment: dict) -> str:
@@ -119,7 +125,7 @@ def _enriched_reason(plan, payment: dict) -> str:
     return f"Enriched {len(plan.resolved)} field(s): {fields}"
 
 
-def _final_validate(ctx: PaymentContext, now: datetime) -> None:
+def _final_validate(ctx: PaymentContext, now: datetime, *, directory_miss: bool = False) -> None:
     """Step 6 — re-assert, after enrichment, what enrichment was meant to supply.
 
     Two rules, both scoped to WIRE, and **only the first refuses**:
@@ -158,11 +164,11 @@ def _final_validate(ctx: PaymentContext, now: datetime) -> None:
         )
 
     def refuse(name: str, detail: str, *, field: str | None = None,
-               code: str | None = None) -> None:
+               code: str | None = None, exc: ValueError | None = None) -> None:
         record(name, checks.FAIL, detail, field=field, code=code)
         checks.stamp_validation_summary(payments, ctx.payment_oid, recorded)
         checks.append_checks(payments, ctx.payment_oid, recorded)
-        raise ValueError(detail)
+        raise exc or ValueError(detail)
 
     if payment.get("rail") != "WIRE":
         record(
@@ -184,6 +190,23 @@ def _final_validate(ctx: PaymentContext, now: datetime) -> None:
                 "after enrichment. The beneficiary bank could not be resolved.",
                 field=", ".join(f"{s}.bic" for s in missing),
                 code="WIRE_BIC_MISSING",
+            )
+
+        if directory_miss and ctx.is_external_creditor:
+            # A well-formed BIC passes the format check at stage 2, but a BIC that names no bank
+            # in the institution directory cannot be routed. Refused here, before anything is
+            # sent or posted, and reported as RC01 (incorrect bank identifier).
+            detail = (
+                f"Beneficiary bank {creditor.get('bic')} is not in the bank directory. "
+                "Incorrect bank identifier (RC01); nothing was sent or posted."
+            )
+            validation_reject = reject_reasons.leafy_validation_rc01()
+            refuse(
+                "beneficiary_bank_in_directory", detail,
+                field="creditor.bic", code=validation_reject.code,
+                exc=reject_reasons.PaymentRejected(
+                    detail, reason_code=validation_reject.code,
+                    initiator=validation_reject.initiator),
             )
 
         domestic = (

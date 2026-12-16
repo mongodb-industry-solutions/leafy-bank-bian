@@ -38,7 +38,7 @@ import logging
 
 from contexts.account_reconciliation import reconcile
 from contexts.financial_gateway.application import apply, receive, resolve, screen_and_accept
-from contexts.payment_order_initiation.domain import lifecycle
+from contexts.payment_order_initiation.domain import lifecycle, reject_reasons
 from process.payment_context import PaymentContext
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,9 @@ def _mark_rejected(ctx: PaymentContext, label: str, exc: ValueError) -> None:
         ctx.collections.payments,
         ctx.payment_oid,
         reason=f"Rejected at inbound stage {label.strip()}: {exc}",
+        reason_code=getattr(exc, "reason_code", None),
+        initiator=getattr(exc, "initiator", None) or reject_reasons.BANK_VALIDATION,
+        originating_stage=label.strip(),
     )
 
 

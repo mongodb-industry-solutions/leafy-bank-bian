@@ -416,19 +416,14 @@ def test_completion_on_a_clock_behind_the_hops_still_ends_last(service, db):
     assert gaps == {timedelta(seconds=gpi.HOP_SPACING_SECONDS)}, "forwards visibly spaced"
 
 
-def test_a_settlement_exception_is_a_pre_settlement_rejection(service, db):
-    """Nothing was credited, so the tracker reads REJECTED; the lifecycle stays RETURNED."""
+def test_a_cross_border_settlement_exception_is_not_a_gpi_rejection(service, db):
+    """Dec 15 extensions: a beneficiary-bank refusal is a return after settlement (pacs.004),
+    so a cross-border EXCEPTION is no longer a gpi RJCT."""
     _initiate_to_gb(service, settlement_outcome="EXCEPTION")
     payment = db["payments"].docs[0]
-    last = _gpi(db)[-1]
-    assert (last["gpiStatus"], last["outcome"], last["hop"]["role"]) == (
-        gpi.RJCT, gpi.REJECTED, "CREDITOR_AGENT")
-    assert last["reasonCode"] == payment["clearing"]["returnCode"], "the rail's own code"
-    assert last["reportable"] is True
-    assert gpi.ACCC not in {e["gpiStatus"] for e in _gpi(db)}
-    assert _tracking(db)["trackingStatus"] == gpi.REJECTED
-    assert _tracking(db)["hopsConfirmed"] == 3, "the refusing creditor agent is not counted"
-    assert payment["lifecycle"]["currentState"] == "RETURNED"
+    assert gpi.RJCT not in {e["gpiStatus"] for e in _gpi(db)}
+    assert "rejection" not in payment
+    assert payment["simulatedReturn"] == {"reasonCode": "AC04"}
 
 
 @pytest.mark.parametrize("creditor_bic,route", [
@@ -454,7 +449,7 @@ def test_a_non_usd_wire_has_no_sender_correspondent_end_to_end(service, db, cred
     assert [(h["role"], h["bic"]) for h in snapshot["route"]] == route
     body = pacs008.body(pacs008.build(db["payments"].docs[0], snapshot=snapshot))
     assert body["GrpHdr"]["InstdAgt"]["FinInstnId"]["BICFI"] == creditor_bic
-    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] != pacs008.SETTLEMENT_COVER
+    assert body["GrpHdr"]["SttlmInf"]["SttlmMtd"] != pacs008.SETTLEMENT_INSTRUCTED_AGENT
 
     settle.complete_due(FakeConnection(db), "db", delay_seconds=0)
     events = _gpi(db)

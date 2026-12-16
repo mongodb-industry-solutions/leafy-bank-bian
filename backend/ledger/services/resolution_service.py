@@ -29,6 +29,7 @@ from services.exceptions_service import (
     STATUS_OPEN,
     STATUS_RESOLVED,
 )
+from shared.settlement_legs import PRIMARY_LEG_FILTER
 
 _EXCEPTION_OUT = {"_id": 0, **READ_PROJECTION}
 
@@ -149,7 +150,8 @@ def link(connection: MongoDBConnection, db_name: str, exception_id: str, *,
         raise NotFound(f"Payment {payment_id} not found.")
     if not reconciliation_service.is_eligible(payment):
         raise Conflict(f"Payment {payment_id} is not awaiting reconciliation.")
-    position = positions.find_one({"paymentId": payment_id}, sort=[("createdAt", -1)])
+    position = positions.find_one({"paymentId": payment_id, **PRIMARY_LEG_FILTER},
+                                  sort=[("createdAt", -1)])
     if position is None:
         raise NotLegal(f"Payment {payment_id} has no settlement position to pair with.")
     if position.get("actualAmount") is not None:

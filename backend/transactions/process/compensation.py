@@ -35,11 +35,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from pymongo.errors import DuplicateKeyError
 
-from contexts.payment_order_initiation.domain import checks
+from contexts.payment_order_initiation.domain import checks, lifecycle
 from contexts.payment_rail import documents
 from process.exceptions import STATUS_OPEN, STATUS_RESOLVED, ExceptionConflict
 from process.payment_context import PaymentContext
@@ -57,6 +57,159 @@ def compensate(ctx: PaymentContext, failed_stage: str, error: Exception) -> None
     before the money move and fails after. Kept as the documented home for that path.
     """
     raise NotImplementedError("stage 9 saga compensation — plan §8, after paymentExecutions")
+
+
+class ReversalExists(ExceptionConflict):
+    """A compensating transaction already reverses this payment's boundary transaction."""
+
+
+class PostedReversal(NamedTuple):
+    reversal: dict
+    original_txn_id: str
+    debtor_id: str
+    clearing_id: str
+    amount: float
+
+
+def reverse_posting(collections: Any, payment: dict, *, session, now: datetime) -> PostedReversal:
+    """Move a payment's principal back: debtor up, clearing `1131` down, plus the compensating
+    `transactions` doc (`reversalOf` set) the ledger posts as swapped legs via CDC.
+
+    Joins the caller's `session`, so the caller owns the transaction and the idempotency
+    claim that precedes it (`return_of_funds` claims its exception; `reject_and_reverse`
+    claims the REJECTED transition). Raises `ReversalExists` when the payment was already
+    reversed, before any balance changes. Principal only: the fee is not reversed (the PDF is
+    silent on a fee refund; `compensating_transaction_doc` zeroes it).
+    """
+    c = collections
+    payment_id = payment["paymentId"]
+    original = c.transactions.find_one({"paymentId": payment_id})
+    if original is None:
+        raise ValueError(
+            f"reverse_posting: no transactions doc for {payment_id} — cannot reverse a "
+            "payment with no boundary document."
+        )
+
+    amount = original["amount"]
+    debtor_id = (original.get("payer") or {}).get("accountId")
+    clearing_id = (original.get("payee") or {}).get("accountId")
+    if not debtor_id or not clearing_id:
+        raise ValueError(f"reverse_posting: original txn {original.get('txnId')} missing payer/payee")
+    original_txn_id = original.get("txnId")
+
+    already = (
+        f"reverse_posting: a compensating transaction reversing {original_txn_id} "
+        "already exists — aborting to avoid double compensation."
+    )
+    if c.transactions.find_one({"reversalOf": original_txn_id}, {"_id": 1}, session=session):
+        raise ReversalExists(already)
+
+    # 1. Restore the debtor (+amount) and reduce the clearing account (-amount). Same
+    #    two `accounts` docs the original `_money_move` touched, inverted.
+    debtor_after = c.accounts.find_one_and_update(
+        {"accountId": debtor_id},
+        {
+            "$inc": {
+                "balance.current": amount,
+                "balance.available": amount,
+                "balance.ledger": amount,
+            },
+            "$set": {"balance.updatedAt": now, "updatedAt": now},
+        },
+        session=session,
+        return_document=True,
+    )
+    if debtor_after is None:
+        raise ValueError(f"reverse_posting: debtor account {debtor_id} not found")
+    clearing_after = c.accounts.find_one_and_update(
+        {"accountId": clearing_id},
+        {
+            "$inc": {
+                "balance.current": -amount,
+                "balance.available": -amount,
+                "balance.ledger": -amount,
+            },
+            "$set": {"balance.updatedAt": now, "updatedAt": now},
+        },
+        session=session,
+        return_document=True,
+    )
+    # The clearing account is the load-bearing counterparty of an external wire
+    # (execute.py seeds ACC-CLEARING-WIRE before the money move). A no-match means the
+    # debit committed and the credit did not — money destroyed. Abort, never silently
+    # succeed (the same invariant _money_move enforces).
+    if clearing_after is None:
+        raise ValueError(
+            f"reverse_posting: clearing account {clearing_id} not found — rolled back."
+        )
+
+    # 2. The compensating transactions doc — reversalOf set, same payer/payee/rail/amount.
+    rev_doc = documents.compensating_transaction_doc(
+        original_txn=original, debtor_after=debtor_after, now=now,
+    )
+    # The find_one guard above cannot stop two concurrent callers; idx_reversal_of_unique
+    # can. Raising here aborts the ACID txn, so the balance $incs above roll back too.
+    try:
+        c.transactions.insert_one(rev_doc, session=session)
+    except DuplicateKeyError as exc:
+        raise ReversalExists(already) from exc
+    return PostedReversal(rev_doc, original_txn_id, debtor_id, clearing_id, amount)
+
+
+def reject_and_reverse(
+    collections: Any,
+    payment: dict,
+    *,
+    reason: str,
+    reason_code: Optional[str] = None,
+    initiator: Optional[str] = None,
+    originating_stage: Optional[str] = None,
+    actor: str = "payment-settlement-service",
+) -> Optional[dict]:
+    """Reject a payment that is already posted and reverse its principal, atomically.
+
+    One ACID transaction: the REJECTED transition (with its structured reject record), the
+    reversing money move, and a `compensation_posted` check. Unlike `lifecycle.reject`, this
+    does not swallow errors: a reject recorded without its reversal, or the reverse, would
+    leave the books wrong.
+
+    Returns the updated payment, or None when the payment is not rejectable now (already
+    REJECTED, or SETTLED), in which case nothing is written. The second call is therefore a
+    no-op, and the funds hold, consumed at the debit, is not touched.
+    """
+    c = collections
+    now = datetime.now(timezone.utc)
+    rejection = lifecycle.build_rejection(
+        reason=reason, reason_code=reason_code, initiator=initiator,
+        originating_stage=originating_stage,
+    )
+
+    def callback(session) -> dict:
+        updated = lifecycle.advance(
+            c.payments, payment["_id"], lifecycle.REJECTED,
+            actor=actor, reason=reason, session=session, at=now,
+            allowed_from=lifecycle.rejectable_states(), rejection=rejection,
+        )
+        posted = reverse_posting(c, payment, session=session, now=now)
+        entry = checks.check(
+            STAGE, "compensation_posted", checks.PASS,
+            mode=checks.SYNC,
+            detail=(
+                f"Rejected after posting — debtor {posted.debtor_id} restored by "
+                f"{posted.amount}, clearing {posted.clearing_id} reduced by {posted.amount}. "
+                f"Reversal txn {posted.reversal['txnId']} (reversalOf {posted.original_txn_id}); "
+                "ledger posts Dr 1131 / Cr customer deposit via CDC."
+            ),
+            actor=actor, at=now,
+        )
+        checks.append_checks(c.payments, payment["_id"], [entry], session=session)
+        return updated
+
+    try:
+        with c.db.client.start_session() as session:
+            return session.with_transaction(callback)
+    except (lifecycle.IllegalTransition, ReversalExists):
+        return None
 
 
 def return_of_funds(
@@ -85,32 +238,19 @@ def return_of_funds(
     state, never a state change.
     """
     c = collections
-    payment_id = payment["paymentId"]
-    original = c.transactions.find_one({"paymentId": payment_id})
-    if original is None:
-        raise ValueError(
-            f"return_of_funds: no transactions doc for {payment_id} — cannot reverse a "
-            "payment with no boundary document."
-        )
-
-    amount = original["amount"]
-    debtor_id = (original.get("payer") or {}).get("accountId")
-    clearing_id = (original.get("payee") or {}).get("accountId")
-    if not debtor_id or not clearing_id:
-        raise ValueError(f"return_of_funds: original txn {original.get('txnId')} missing payer/payee")
-
     now = datetime.now(timezone.utc)
     exc_id = exception.get("exceptionId", "unknown")
-    original_txn_id = original.get("txnId")
-
+    if c.transactions.find_one({"paymentId": payment["paymentId"]}, {"_id": 1}) is None:
+        raise ValueError(
+            f"return_of_funds: no transactions doc for {payment['paymentId']} — cannot "
+            "reverse a payment with no boundary document."
+        )
     def callback(session) -> dict:
         # 0. Win the OPEN claim — conditional on status == OPEN, inside the ACID txn. This is
         #    the idempotency guard (B2): a concurrent resolver's conditional matches 0 once
         #    this commit flips the status, so its whole txn aborts before any money moves.
-        #    A prior reversal doc (e.g. a replay after a crash between this commit and the
-        #    response) is a second guard — the exception may already be RESOLVED but a
-        #    duplicate caller could still reach here if the status write raced, so the
-        #    reversal-existence check makes the money move itself idempotent.
+        #    `reverse_posting`'s own reversal-existence check is the second guard: a replay
+        #    that somehow bypassed the status check still cannot move the money twice.
         claim = c.db["exceptions"].find_one_and_update(
             {"_id": exception["_id"], "status": STATUS_OPEN},
             {"$set": {
@@ -130,64 +270,9 @@ def return_of_funds(
                 f"return_of_funds: exception {exc_id} is no longer OPEN — another resolver "
                 "already acted. Aborting before any balance change."
             )
-        if c.transactions.find_one({"reversalOf": original_txn_id}, {"_id": 1}, session=session):
-            raise ExceptionConflict(
-                f"return_of_funds: a compensating transaction reversing {original_txn_id} "
-                "already exists — aborting to avoid double compensation."
-            )
 
-        # 1. Restore the debtor (+amount) and reduce the clearing account (-amount). Same
-        #    two `accounts` docs the original `_money_move` touched, inverted.
-        debtor_after = c.accounts.find_one_and_update(
-            {"accountId": debtor_id},
-            {
-                "$inc": {
-                    "balance.current": amount,
-                    "balance.available": amount,
-                    "balance.ledger": amount,
-                },
-                "$set": {"balance.updatedAt": now, "updatedAt": now},
-            },
-            session=session,
-            return_document=True,
-        )
-        if debtor_after is None:
-            raise ValueError(f"return_of_funds: debtor account {debtor_id} not found")
-        clearing_after = c.accounts.find_one_and_update(
-            {"accountId": clearing_id},
-            {
-                "$inc": {
-                    "balance.current": -amount,
-                    "balance.available": -amount,
-                    "balance.ledger": -amount,
-                },
-                "$set": {"balance.updatedAt": now, "updatedAt": now},
-            },
-            session=session,
-            return_document=True,
-        )
-        # The clearing account is the load-bearing counterparty of an external wire
-        # (execute.py seeds ACC-CLEARING-WIRE before the money move). A no-match means the
-        # debit committed and the credit did not — money destroyed. Abort, never silently
-        # succeed (the same invariant _money_move enforces).
-        if clearing_after is None:
-            raise ValueError(
-                f"return_of_funds: clearing account {clearing_id} not found — rolled back."
-            )
-
-        # 2. The compensating transactions doc — reversalOf set, same payer/payee/rail/amount.
-        rev_doc = documents.compensating_transaction_doc(
-            original_txn=original, debtor_after=debtor_after, now=now,
-        )
-        # The find_one guard above cannot stop two concurrent callers; idx_reversal_of_unique
-        # can. Raising here aborts the ACID txn, so the balance $incs above roll back too.
-        try:
-            c.transactions.insert_one(rev_doc, session=session)
-        except DuplicateKeyError as exc:
-            raise ExceptionConflict(
-                f"return_of_funds: a compensating transaction reversing {original_txn_id} "
-                "already exists — aborting to avoid double compensation."
-            ) from exc
+        posted = reverse_posting(c, payment, session=session, now=now)
+        rev_doc = posted.reversal
 
         # 3. Evidence on the payment (append-only checks[]). The terminal state is NOT
         #    touched — FAILED stays FAILED (B4).
@@ -195,10 +280,10 @@ def return_of_funds(
             STAGE, "compensation_posted", checks.PASS,
             mode=checks.SYNC,
             detail=(
-                f"Return of funds posted for exception {exc_id} — debtor {debtor_id} "
-                f"restored by {amount}, clearing {clearing_id} reduced by {amount}. "
-                f"Reversal txn {rev_doc['txnId']} (reversalOf {original['txnId']}); "
-                "ledger posts Dr 1131 / Cr customer deposit via CDC."
+                f"Return of funds posted for exception {exc_id} — debtor {posted.debtor_id} "
+                f"restored by {posted.amount}, clearing {posted.clearing_id} reduced by "
+                f"{posted.amount}. Reversal txn {rev_doc['txnId']} (reversalOf "
+                f"{posted.original_txn_id}); ledger posts Dr 1131 / Cr customer deposit via CDC."
             ),
             actor="exceptions-service",
             at=now,

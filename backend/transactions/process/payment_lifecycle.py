@@ -39,7 +39,9 @@ from contexts.account_reconciliation import reconcile
 from contexts.fraud_evaluation import evaluate
 from contexts.party_authentication import authenticate
 from contexts.payment_order_initiation.application import capture, funds_reservation
-from contexts.payment_order_initiation.domain import enrichment, lifecycle, validation
+from contexts.payment_order_initiation.domain import (
+    enrichment, lifecycle, reject_reasons, validation,
+)
 from contexts.payment_order_initiation.domain.lifecycle import StepUpRequired
 from contexts.payment_orchestration import orchestrate
 from contexts.payment_rail import execute
@@ -96,6 +98,8 @@ def run(ctx: PaymentContext, *, start_index: int = 0) -> dict:
             return ctx.result
         except ValueError as exc:
             _mark_rejected(ctx, label, exc)
+            if isinstance(exc, reject_reasons.PaymentRejected) and ctx.payment_oid is not None:
+                exc.payment_id = ctx.payment_id
             raise
 
         if ctx.halt:
@@ -142,6 +146,9 @@ def _mark_rejected(ctx: PaymentContext, label: str, exc: ValueError) -> None:
         ctx.collections.payments,
         ctx.payment_oid,
         reason=f"Rejected at stage {label.strip()}: {exc}",
+        reason_code=getattr(exc, "reason_code", None),
+        initiator=getattr(exc, "initiator", None) or reject_reasons.BANK_VALIDATION,
+        originating_stage=label.strip(),
     )
     # Free the stage 3 funds hold; a no-op when none is ACTIVE (rejected before stage 3, or
     # after the debit).

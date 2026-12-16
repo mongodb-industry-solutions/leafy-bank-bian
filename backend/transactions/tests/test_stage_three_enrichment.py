@@ -512,3 +512,32 @@ def test_stage_three_checks_span_both_halves(service, db):
     _initiate(service)
     stages = {c["stage"] for c in _checks(db) if c["stage"].startswith("3 ")}
     assert stages == {"3 validate", "3 enrich", "3 final-validate"}
+
+
+def _with_directory(service, banks):
+    service.reference_data = _store(banks=banks)
+
+
+def test_an_external_wire_to_a_bic_missing_from_a_loaded_directory_is_refused_with_rc01(service, db):
+    """A well-formed BIC that names no bank in the directory is refused at stage 3, as RC01.
+
+    Nothing is sent or posted, and it is Leafy's own validation that refuses, not the rail.
+    """
+    _with_directory(service, [BARCLAYS])
+    with pytest.raises(ValueError, match="not in the bank directory"):
+        _initiate_external(service)
+
+    payment = joined(db, db["payments"].docs[-1])
+    assert payment["status"] == "REJECTED"
+    rejection = payment["rejection"]
+    assert (rejection["reasonCode"], rejection["initiator"]) == ("RC01", "BANK_VALIDATION")
+    assert rejection["originatingStage"] == "3 enrich"
+    assert db["transactions"].docs == []
+    assert "SUBMITTED" not in _states(db)
+    assert _one(db, "beneficiary_bank_in_directory")["result"] == "FAIL"
+
+
+def test_an_external_wire_to_a_bic_in_the_directory_is_not_refused(service, db):
+    _with_directory(service, [BARCLAYS, CHASE])
+    _initiate_external(service)
+    assert "FINAL_VALIDATED" in _states(db)

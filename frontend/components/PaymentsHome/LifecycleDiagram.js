@@ -25,7 +25,7 @@ const STAGES = [
     items: ["Build pacs.008", "Send to correspondent", "Receive pacs.002"] },
   { n: 6, title: "Accounting & Posting", sub: "Ledger events, sub-ledger, GL", tone: "blue", icon: "Diagram3",
     flow: ["Ledger Events (append-only)", "Sub-ledger (near real-time)", "General Ledger (batched)"] },
-  { n: 7, title: "Clearing & Settlement", sub: "Settlement and position updates", tone: "blue", icon: "University",
+  { n: 7, title: "Clearing & Settlement", sub: "External settlement confirmed, position updated", tone: "blue", icon: "University",
     items: ["Settlement position", "Value date", "Settlement ledger event"] },
   { n: 8, title: "Reconciliation", sub: "Match across systems and find discrepancies", tone: "purple", icon: "Sparkle", agent: true,
     items: ["Compare payment, rail, GL", "Identify mismatches", "Analyze root cause", "Recommend resolution"] },

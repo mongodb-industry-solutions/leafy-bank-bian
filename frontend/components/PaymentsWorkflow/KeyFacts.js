@@ -5,6 +5,8 @@ import styles from "./StageVisuals.module.css";
 export default function KeyFacts({ facts }) {
   if (facts.length < 2) return null;
   return (
+    <section aria-label="Key facts">
+    <h4 className={styles.factsHeading}>Key facts</h4>
     <dl className={styles.facts}>
       {facts.map(([label, value, tone]) => (
         <div className={styles.fact} key={label}>
@@ -15,5 +17,6 @@ export default function KeyFacts({ facts }) {
         </div>
       ))}
     </dl>
+    </section>
   );
 }
