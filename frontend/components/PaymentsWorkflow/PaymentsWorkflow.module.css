@@ -385,6 +385,93 @@
   color: var(--pw-faint);
 }
 
+/* Purple pairs the return glyph with the RETURNED badge. */
+.returnLinkIcon {
+  display: inline-flex;
+  line-height: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: #5b2a86; /* purple.dark2 */
+  cursor: pointer;
+}
+
+.returnLinkIcon:hover,
+.returnLinkIcon:focus-visible {
+  background: #e9d7fd; /* purple.light2 */
+}
+
+.statusHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.returnChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid #5b2a86; /* purple.dark2 */
+  border-radius: 11px;
+  background: none;
+  color: #5b2a86;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.returnChip:hover:not(:disabled),
+.returnChip:focus-visible {
+  background: #e9d7fd; /* purple.light2 */
+}
+
+.returnChip:disabled {
+  cursor: default;
+}
+
+.statusLegend {
+  display: inline-flex;
+  line-height: 0;
+  color: var(--pw-faint);
+  cursor: help;
+}
+
+.legendBody {
+  max-width: 380px;
+  font-size: 12px;
+  line-height: 16px;
+  text-transform: none;
+  font-weight: 400;
+  text-align: left;
+}
+
+.legendHeading {
+  font-weight: 600;
+  margin: 4px 0;
+}
+
+.legendList {
+  margin: 0 0 8px;
+}
+
+.legendList > div {
+  margin-bottom: 6px;
+}
+
+.legendList dt {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legendList dd {
+  margin: 0;
+}
+
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
@@ -582,6 +669,13 @@
   background: var(--pw-bg);
   color: var(--pw-faint);
   border-color: var(--pw-border);
+}
+
+/* Reconciliation of a rejected payment: finished, but not a success, so no green tick. */
+.miniClosed {
+  background: #e9d7fd;   /* purple.light2 */
+  color: #5b2a86;        /* purple.dark2 */
+  border-color: #5b2a86;
 }
 
 .miniLabel {
@@ -1686,6 +1780,12 @@
   color: #5b2a86;          /* purple.dark2 */
 }
 
+.pillOrange {
+  border-color: #a13d00;
+  background: #ffe1cc;
+  color: #a13d00;
+}
+
 /* Muted subline under the list's status pill — the posting + settlement axes (Doina
    Sep 17). Smaller and fainter than the pill so the primary `status` stays the lead,
    with the two lagging axes as supporting context ("posting pending · settlement —"). */
@@ -2042,6 +2142,83 @@
   color: var(--pw-muted);
   flex: 1 1 auto;
   min-width: 0;
+}
+.gpiUetr {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--pw-faint);
+  font-size: 12px;
+}
+.gpiTimeline {
+  list-style: none;
+  margin: 10px 0 4px;
+  padding: 0;
+}
+.gpiStep {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  padding: 0 0 12px 0;
+}
+.gpiStep:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 14px;
+  bottom: 0;
+  width: 2px;
+  background: var(--pw-card-border);
+}
+.gpiDot {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 50%;
+  background: var(--pw-bg);
+  border: 2px solid var(--pw-info-bar);
+}
+.gpiStepDone .gpiDot {
+  background: var(--pw-accent);
+  border-color: var(--pw-accent);
+}
+.gpiStepBad .gpiDot {
+  background: var(--pw-danger);
+  border-color: var(--pw-danger);
+}
+.gpiStepMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.gpiStepStatus {
+  font-weight: 600;
+  color: var(--pw-text);
+}
+.gpiStepBank {
+  color: var(--pw-muted);
+}
+.gpiStepMeta {
+  color: var(--pw-faint);
+  font-size: 12px;
+}
+.gpiCover {
+  margin: 2px 0 6px;
+  padding: 6px 10px;
+  border-left: 2px dashed var(--pw-info-bar);
+  color: var(--pw-text);
+}
+.gpiCoverLabel {
+  font-weight: 600;
+  margin-right: 4px;
+}
+.gpiActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 .gpiChain {
   display: flex;

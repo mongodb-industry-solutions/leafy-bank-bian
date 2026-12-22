@@ -25,6 +25,7 @@ from api_models import (
     ExceptionResolveRequest,
     ReconScenarioRequest,
     UtaResolveRequest,
+    WireReturnRequest,
 )
 from process.exceptions import ExceptionActionNotLegal, ExceptionConflict, ExceptionNotFound
 from routers._util import to_json_response
@@ -141,6 +142,7 @@ def resolve_uta(
             action=body.action,
             matched_account_id=body.matchedAccountId,
             return_reason_code=body.returnReasonCode,
+            return_additional_text=body.returnAdditionalText,
             note=body.note,
         )
         return to_json_response(updated)
@@ -161,6 +163,26 @@ def resolve_uta(
         import logging
         logging.error("resolve_uta failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal exception resolution error.")
+
+
+# Wire returns: send a settled outgoing wire back in full (simulated pacs.004 from the beneficiary
+# bank). Refusals are business outcomes: 409 (not settled / rejected / already returned), 422 (reason).
+@router.post("/payments/{payment_id}/return")
+def return_payment(request: Request, payment_id: str, body: WireReturnRequest) -> JSONResponse:
+    from contexts.payment_order_initiation.domain.return_reasons import ReturnReasonError
+    from contexts.payment_settlement.returns import ReturnRefused
+
+    svc = request.app.state.payments_service
+    try:
+        returned = svc.return_payment(
+            payment_id, reason_code=body.reasonCode, additional_text=body.additionalText)
+        return to_json_response(returned)
+    except ReturnRefused as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except ReturnReasonError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 400, detail=str(e))
 
 
 @router.get("/stats")

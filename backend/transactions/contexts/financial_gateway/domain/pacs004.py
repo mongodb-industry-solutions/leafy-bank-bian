@@ -122,6 +122,87 @@ def build(
     return {ROOT: {MESSAGE_ROOT: {"GrpHdr": group_header, "TxInf": [transaction]}}}
 
 
+def build_return(
+    *,
+    original: dict,
+    return_payment: dict,
+    direction: str,
+    reason_code: str,
+    additional_text: Optional[str] = None,
+    settlement_method: str,
+    clearing_system: Optional[str] = None,
+    original_message_ref: Optional[str] = None,
+    clearing_ref: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> dict:
+    """The pacs.004 for a settled wire's return, either direction. Pure.
+
+    `direction` is `OUTGOING` when the ORIGINAL left us (the beneficiary bank returns it and we
+    RECEIVE this message) or `INCOMING` when the original arrived (we return it and SEND this
+    message). The return chain always has debtor and creditor reversed relative to the original.
+    Settlement method and clearing system come from the caller (`clearing_systems`), because
+    only the caller knows whether the wire was domestic.
+    """
+    outgoing = direction == "OUTGOING"
+    o_debtor = original.get("debtor") or {}
+    o_creditor = original.get("creditor") or {}
+    sender = original.get("senderReferences") or {}
+
+    if outgoing:
+        refs = {
+            "msgId": original.get("msgId"), "endToEndId": original.get("endToEndId"),
+            "txId": original.get("txnId"), "instrId": original.get("instructionId"),
+        }
+        instructing = pacs002._agent(o_creditor.get("bic"), o_creditor.get("bankName"))
+        instructed = pacs002._agent(bank_identity.OUR_BIC, bank_identity.OUR_BANK_NAME)
+    else:
+        refs = {
+            "msgId": sender.get("msgId"), "endToEndId": sender.get("endToEndId"),
+            "txId": sender.get("txId"), "instrId": sender.get("instructionId"),
+        }
+        instructing = pacs002._agent(bank_identity.OUR_BIC, bank_identity.OUR_BANK_NAME)
+        instructed = pacs002._agent(o_debtor.get("bic"), o_debtor.get("bankName"))
+
+    return_id = f"RTN-{return_payment.get('paymentId')}"
+    settlement = {"SttlmMtd": settlement_method}
+    if clearing_system:
+        settlement["ClrSys"] = {"Cd": clearing_system}
+    reason: dict = {"Rsn": {"Cd": reason_code}}
+    if additional_text:
+        reason["AddtlInf"] = [additional_text]
+
+    transaction = {
+        "RtrId": return_id,
+        "OrgnlGrpInf": {"OrgnlMsgId": refs["msgId"], "OrgnlMsgNmId": pacs008.MESSAGE_FORMAT},
+        "OrgnlInstrId": refs["instrId"],
+        "OrgnlEndToEndId": refs["endToEndId"],
+        "OrgnlTxId": refs["txId"],
+        "OrgnlUETR": pacs008.iso_uetr(original.get("uetr")),
+        "OrgnlClrSysRef": clearing_ref,
+        "RtrdIntrBkSttlmAmt": {
+            f"{pacs008.ATTRIBUTE_PREFIX}Ccy": return_payment.get("currency"),
+            pacs008.TEXT_KEY: return_payment.get("amount"),
+        },
+        "RtrRsnInf": reason,
+        "RtrChain": {
+            "Dbtr": {"Pty": {"Nm": o_creditor.get("name")}},
+            "DbtrAgt": pacs002._agent(o_creditor.get("bic"), o_creditor.get("bankName")),
+            "Cdtr": {"Pty": {"Nm": o_debtor.get("name")}},
+            "CdtrAgt": pacs002._agent(o_debtor.get("bic"), o_debtor.get("bankName")),
+        },
+        "OrgnlTxRef": {"MsgRef": original_message_ref} if original_message_ref else None,
+    }
+    group_header = {
+        "MsgId": return_id,
+        "CreDtTm": now,
+        "NbOfTxs": _NB_OF_TXS,
+        "SttlmInf": settlement,
+        "InstgAgt": instructing,
+        "InstdAgt": instructed,
+    }
+    return {ROOT: {MESSAGE_ROOT: {"GrpHdr": group_header, "TxInf": [transaction]}}}
+
+
 def body(message: dict) -> dict:
     """The `PmtRtr` body, tolerating an already-unwrapped message."""
     return ((message or {}).get(ROOT) or {}).get(MESSAGE_ROOT) or message or {}

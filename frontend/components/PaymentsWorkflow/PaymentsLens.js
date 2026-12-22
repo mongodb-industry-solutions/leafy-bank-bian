@@ -6,6 +6,7 @@
 import { useState } from "react";
 import Button from "@leafygreen-ui/button";
 import Icon from "@leafygreen-ui/icon";
+import Tooltip from "@leafygreen-ui/tooltip";
 import Banner from "@leafygreen-ui/banner";
 import TextInput from "@leafygreen-ui/text-input";
 import { Select, Option } from "@leafygreen-ui/select";
@@ -326,6 +327,64 @@ function InboundTrigger({ onRefresh, onJump }) {
   );
 }
 
+const LEGEND_GLYPHS = [
+  ["Warning", "Open exception", "Needs an operator decision. The payment is parked until it is resolved."],
+  ["Checkmark", "Exception resolved", "An exception was raised and has been resolved or dismissed. This is not a status: the pill still shows where the payment is."],
+  ["Return", "Return of another payment", "This row is the return payment that sends an earlier wire's funds back. Click to open the original."],
+  ["Link", "Returned by another payment", "This row is the original wire that was returned. Click to open its return payment."],
+];
+
+const LEGEND_STAGES = [
+  ["Intake", "DRAFT, INITIATED (outgoing), RECEIVED (incoming)"],
+  ["Checks", "VALIDATED, ENRICHED, FINAL_VALIDATED, ROUTED"],
+  ["Authorisation", "AUTHORISED, APPROVED"],
+  ["Waiting on a person", "PENDING_APPROVAL, PENDING_FUNDS, CUTOFF_EXCEPTION, PENDING_SCREENING, MANUAL_FRAUD_REVIEW"],
+  ["Execution", "SUBMITTED (sent to the rail), ACCEPTED (incoming, pacs.002 sent back), IN_PROGRESS, POSTED, SETTLED"],
+  ["Done", "RECONCILED: books and rail statement agree. A wire with no icon went straight through."],
+  ["Stopped", "REJECTED (before settlement, nothing settled), FAILED, CANCELLED, REVERSED, REFUNDED"],
+  ["Returned", "RETURNED: settled, then sent back. The original stays RETURNED and nets to zero with its return payment, which reconciles as its own row."],
+];
+
+function StatusLegend() {
+  return (
+    <Tooltip
+      align="bottom"
+      justify="end"
+      trigger={
+        <span
+          className={styles.statusLegend}
+          role="img"
+          tabIndex={0}
+          aria-label="Status legend: what the status pills and icons mean"
+        >
+          <Icon glyph="InfoWithCircle" size={14} />
+        </span>
+      }
+    >
+      <div className={styles.legendBody}>
+        <div className={styles.legendHeading}>Status pill: where the payment is</div>
+        <dl className={styles.legendList}>
+          {LEGEND_STAGES.map(([name, text]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className={styles.legendHeading}>Icons beside the pill</div>
+        <dl className={styles.legendList}>
+          {LEGEND_GLYPHS.map(([glyph, name, text]) => (
+            <div key={glyph}>
+              <dt><Icon glyph={glyph} size={14} /> {name}</dt>
+              <dd>{text}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </Tooltip>
+  );
+}
+
 function PaymentsTable({ items, selectedPaymentId, onSelect }) {
   return (
     <div className={styles.tableWrap}>
@@ -345,7 +404,12 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
             <th>Created</th>
             <th className={styles.numeric}>Amount</th>
             <th>Rail</th>
-            <th>Status</th>
+            <th>
+              <span className={styles.statusHeader}>
+                Status
+                <StatusLegend />
+              </span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -407,7 +471,12 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                 <td className={`${styles.numeric} ${styles.cellAmount}`}>
                   {fmtAmount(p.amount, p.currency)}
                 </td>
-                <td><span className={styles.railTag}>{p.rail || "—"}</span></td>
+                <td>
+                  <span className={styles.railTag}>
+                    {p.rail || "—"}
+                    {p.paymentMethod === "COVER" && " · COVER"}
+                  </span>
+                </td>
                 <td>
                   <div className={styles.statusCell}>
                     <StatusPill status={p.status} />
@@ -426,13 +495,35 @@ function PaymentsTable({ items, selectedPaymentId, onSelect }) {
                     {p.exception && excClosed && (
                       <span
                         className={styles.exceptionIconResolved}
-                        title={resolvedLine(p.exception)}
-                        aria-label={resolvedLine(p.exception)}
+                        title={`Exception resolved · ${resolvedLine(p.exception)}`}
+                        aria-label="Exception resolved"
                         role="img"
                       >
                         <Icon glyph="Checkmark" size={16} />
                       </span>
                     )}
+                    {(p.refs?.returnPaymentId || p.returnOf?.paymentId) && (() => {
+                      const isReturn = Boolean(p.returnOf?.paymentId);
+                      const linkedId = isReturn ? p.returnOf.paymentId : p.refs.returnPaymentId;
+                      const code = p.returnReason?.reasonCode;
+                      const label = isReturn
+                        ? `Return of ${linkedId}${code ? ` · ${code}` : ""}`
+                        : `Returned by ${linkedId}`;
+                      return (
+                        <button
+                          type="button"
+                          className={styles.returnLinkIcon}
+                          title={`${label} · open`}
+                          aria-label={label}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelect(linkedId);
+                          }}
+                        >
+                          <Icon glyph={isReturn ? "Return" : "Link"} size={16} />
+                        </button>
+                      );
+                    })()}
                   </div>
                 </td>
               </tr>
@@ -489,6 +580,7 @@ export default function PaymentsLens({
           // also fires from inside the deep-dive right after a resolve/review/resume, so
           // the queue is fresh the moment the operator returns to it.
           onDataChanged={onRefresh}
+          onOpenPayment={onSelect}
           onBack={() => {
             if (onRefresh) onRefresh();
             onSelect(null);

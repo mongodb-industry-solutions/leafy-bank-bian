@@ -664,10 +664,15 @@ def test_an_international_wire_is_stamped_with_swift_and_a_correspondent(rich_se
 
 
 def test_the_saga_snapshot_carries_the_resolved_route(rich_service, rich_db):
-    """Hops resolved by value against the directory; a miss leaves the hop non-GPI."""
+    """Hops resolved by value against the directory; a non-GPI row leaves the hop non-GPI.
+
+    The beneficiary bank must be in the directory: an unknown BIC is refused at stage 3 (RC01).
+    """
     rich_db["correspondentBanks"] = FakeCollection([
         {"recordType": "BIC_DIRECTORY", "swiftCode": "CHASUS33",
          "bankName": "JPMorgan Chase Bank, N.A.", "country": "US", "gpiMember": True},
+        {"recordType": "BIC_DIRECTORY", "swiftCode": "ROYCCAT2",
+         "bankName": "Royal Bank of Canada", "country": "CA", "gpiMember": False},
     ], key="swiftCode")
     payment = _international(rich_service, instructed_amount=25_000.0)
     snap = rich_db["routingSnapshots"].docs[-1]
@@ -676,9 +681,9 @@ def test_the_saga_snapshot_carries_the_resolved_route(rich_service, rich_db):
     chase = snap["route"][1]
     assert (chase["bankName"], chase["country"], chase["gpiMember"]) == (
         "JPMorgan Chase Bank, N.A.", "US", True)
-    # ROYCCAT2 missed the directory: the decision stands, name falls back to the payment.
+    # ROYCCAT2 is in the directory but not a gpi member.
     assert snap["route"][2]["gpiMember"] is False
-    assert snap["route"][2]["bankName"] == payment["creditor"]["bankName"]
+    assert snap["route"][2]["bankName"] == "Royal Bank of Canada"
     assert snap["correspondent"]["bic"] == "ROYCCAT2"
 
 

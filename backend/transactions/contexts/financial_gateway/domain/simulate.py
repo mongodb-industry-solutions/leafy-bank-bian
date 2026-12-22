@@ -25,6 +25,8 @@ independent draws. The scenario then mutates ONE thing on purpose, and the mutat
 | `MISMATCH`  | the beneficiary name     | NO_MATCH -> the UTA queue                     |
 | `SANCTIONS`| the ORIGINATOR name      | a screening hit -> pacs.002 RJCT (RR04), REJECTED |
 | `FX`       | the instructed currency  | the inbound FX conversion (FR-3.IN2)          |
+| `INVALID_ACCOUNT`  | the creditor IBAN | bad check digits -> pacs.002 RJCT (AC03) |
+| `MISSING_CREDITOR` | the creditor name + address | none -> pacs.002 RJCT (RR03)  |
 
 `DUPLICATE` mutates nothing and is not built here at all: a duplicate is the SAME message
 sent twice, which the caller does by re-running one build's output — not a second build,
@@ -47,10 +49,14 @@ SCENARIO_MISMATCH = "MISMATCH"
 SCENARIO_SANCTIONS = "SANCTIONS"
 SCENARIO_FX = "FX"
 SCENARIO_DUPLICATE = "DUPLICATE"
+# Wire rejects R6: the incoming rejects bank validation raises. SANCTIONS is the RR04 one.
+SCENARIO_INVALID_ACCOUNT = "INVALID_ACCOUNT"     # AC03
+SCENARIO_MISSING_CREDITOR = "MISSING_CREDITOR"   # RR03
 
 SCENARIOS = (
     SCENARIO_HAPPY, SCENARIO_PARTIAL, SCENARIO_MISMATCH,
     SCENARIO_SANCTIONS, SCENARIO_FX, SCENARIO_DUPLICATE,
+    SCENARIO_INVALID_ACCOUNT, SCENARIO_MISSING_CREDITOR,
 )
 
 # One coherent originator per row (defect 2026-09-09): name, BIC, bank, country and account
@@ -191,6 +197,15 @@ def build_message(
     else:
         originator_name = sender["name"]
 
+    creditor_iban = beneficiary_identifier if identifier_is_iban else None
+    if scenario == SCENARIO_INVALID_ACCOUNT:
+        # Same country prefix, check digits 00 (never valid under mod-97): reads as a real
+        # IBAN with a typo, which is what AC03 is about.
+        creditor_iban = f"{(beneficiary_identifier or 'XX')[:2]}00{(beneficiary_identifier or '')[4:] or '0000'}"
+    missing_creditor = scenario == SCENARIO_MISSING_CREDITOR
+    if missing_creditor:
+        claimed_name = None
+
     payment = {
         "msgId": f"MSG-{uuid.uuid4().hex[:12].upper()}",
         "initiatedAt": now,
@@ -211,14 +226,15 @@ def build_message(
         },
         "creditor": {
             "name": claimed_name,
-            "accountNo": None if identifier_is_iban else beneficiary_identifier,
-            "iban": beneficiary_identifier if identifier_is_iban else None,
+            "accountNo": (
+                None if identifier_is_iban or creditor_iban else beneficiary_identifier),
+            "iban": creditor_iban,
             # The bank identity comes from `bank_identity` — the single definition — so the
             # simulator cannot disagree with it (guarded by
             # `test_our_bank_identity_has_exactly_one_definition`).
             "bic": bank_identity.OUR_BIC,
             "bankName": bank_identity.OUR_BANK_NAME,
-            "address": f"{bank_identity.OUR_BANK_COUNTRY}",
+            "address": None if missing_creditor else f"{bank_identity.OUR_BANK_COUNTRY}",
         },
         "remittance": {
             "unstructured": f"Invoice {random.randint(1000, 9999)}",

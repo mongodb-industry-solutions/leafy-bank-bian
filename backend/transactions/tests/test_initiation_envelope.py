@@ -70,7 +70,7 @@ def test_envelope_keys_match_the_spec(rail):
 def test_wire_constants_and_derived_ref():
     w = env.build_envelopes(rail="WIRE", payment_oid=OID)["wireDetails"]
     assert w["messageDefinitionIdentifier"] == "pain.001.001.09"
-    assert w["paymentMethod"] == "TRF"
+    assert w["isoPaymentMethod"] == "TRF"
     assert w["paymentInformationId"] == "PMTINF-7890abcd"
 
 

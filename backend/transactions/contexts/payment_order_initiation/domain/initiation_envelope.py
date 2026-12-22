@@ -11,7 +11,7 @@ Same contract as `payment_document.py`: pure, so the shape is testable with no d
 What stage 1 may derive, and what it may NOT
 --------------------------------------------
 Derived here (stage 1 genuinely knows these):
-  * `messageDefinitionIdentifier` / `paymentMethod` — constants for a
+  * `messageDefinitionIdentifier` / `isoPaymentMethod` — constants for a
     credit-transfer-initiated wire.
   * `paymentInformationId` — from the same ObjectId seed as every other ref.
   * `wireType` — DOMESTIC vs INTERNATIONAL is defined by the spec as a comparison of
@@ -94,7 +94,7 @@ def null_wire_details() -> dict:
         "wireType": None,
         "network": None,
         "paymentInformationId": None,
-        "paymentMethod": None,
+        "isoPaymentMethod": None,
         "paymentTypeInformation": None,
         "ultimateDebtor": None,
         "ultimateCreditor": None,
@@ -127,7 +127,7 @@ def build_wire_details(
         or derive_wire_type(debtor_bank_country, creditor_bank_country),
         "network": None,  # stage 4 (orchestration)
         "paymentInformationId": derive_ref("PMTINF", payment_oid),
-        "paymentMethod": _PAYMENT_METHOD,
+        "isoPaymentMethod": _PAYMENT_METHOD,
         "paymentTypeInformation": _payment_type_information(
             supplied.get("paymentTypeInformation")
         ),

@@ -6,6 +6,7 @@
 
 import { fmtAmount, fmtWhen } from "@/lib/paymentsWorkflow/status";
 import { legTotals } from "./lifecycleStages";
+import { TRACKING } from "./gpiLabels";
 import {
   paymentDoc, nonEmpty, position, statements, ledgerEvents, historyDocs,
 } from "../Showcase/stepWrites";
@@ -83,8 +84,8 @@ const COPY = {
   },
   "g:Clearing & Settlement": {
     both: {
-      business: "The money actually moves between banks and the books record the settlement.",
-      technical: "A settlementPositions document holds the expected amount; a change stream on the SETTLED flip writes the settlement ledger event.",
+      business: "Settlement happens outside Leafy Bank, between the banks. The books record it once the external settlement is confirmed.",
+      technical: "A settlementPositions document holds the expected amount; a change stream on the SETTLED flip writes the settlement ledger event. The ledger follows the external event; it does not cause it.",
       why: "The expected and actual amounts live on one document, so a shortfall is visible without a join.",
     },
   },
@@ -205,6 +206,18 @@ const WRITES = {
     W("ledgerEvents", "insert", "Fee event, idempotencyKey {paymentId}-FEE", ledgerEvents(["FEE"]),
       "Ledger service, change stream on transactions"),
   ],
+  reversalLedgerEvent: [
+    W("ledgerEvents", "insert", "Reversal event {paymentId}-REV: the original posting with its legs swapped",
+      ledgerEvents(["REV"]), "Ledger service, change stream on transactions"),
+  ],
+  reversalSubLedger: [
+    W("subLedgerEntries", "insert", "The reversal's debit and credit entries",
+      ({ trace }) => nonEmpty(trace?.reversalSubLedgerEntries)),
+  ],
+  reversalGeneralLedger: [
+    W("journalEntries", "insert", "The balanced journal that posts the reversal",
+      ({ trace }) => nonEmpty(trace?.reversalJournalEntry)),
+  ],
   subLedger: [
     ...inTxn(TXN.subLedger,
       W("subLedgerEntries", "insert", "One entry per debit and credit side of each event",
@@ -226,7 +239,7 @@ const WRITES = {
   ],
   settlementConfirm: [
     W("settlementPositions", "insert", "Expected amount, window and settled status", position),
-    history({ states: ["SETTLED"], stages: ["7"] }),
+    history({ states: ["SETTLED", "REJECTED"], stages: ["7"] }),
   ],
   settlementPosting: [
     W("ledgerEvents", "insert", "Settlement event {paymentId}-SETTLEMENT: clearing account to Nostro/Central Bank Cash",
@@ -497,6 +510,14 @@ function factsFor(stage, payment) {
         ["Charge bearer", d?.chargeBearer],
         ["Execution date", d?.requestedExecutionDate],
         ["Channel", d?.initiation?.channel],
+        // Wire-only payment-level facts; initiation is the summary every reader opens first.
+        ...(payment?.rail === "WIRE"
+          ? [
+              ["Payment method", { SERIAL: "Serial", COVER: "Cover" }[payment.paymentMethod] || payment.paymentMethod],
+              ["UETR", payment.uetr],
+              ["gpi tracking status", TRACKING[payment.tracking?.trackingStatus]?.label],
+            ]
+          : []),
       ];
     case "authentication": {
       if (stage.kind === "beneficiaryResolution") {

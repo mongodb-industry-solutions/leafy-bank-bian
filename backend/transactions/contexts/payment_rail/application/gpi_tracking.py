@@ -57,8 +57,8 @@ def route_of(payments, payment: dict) -> list:
     ref = (payment.get("refs") or {}).get("routingSnapshotId")
     if not ref:
         return []
-    snapshot = payments.database["routingSnapshots"].find_one({"routingSnapshotId": ref})
-    return list((snapshot or {}).get("route") or [])
+    snapshot = payments.database["routingSnapshots"].find_one({"routingSnapshotId": ref}) or {}
+    return gpi.path_of(snapshot.get("route"), snapshot.get("clearingNetwork"))
 
 
 def emit(payments, payment: dict, steps: list, *, now: datetime, direction: str,

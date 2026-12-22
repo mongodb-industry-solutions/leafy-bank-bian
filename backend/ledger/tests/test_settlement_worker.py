@@ -386,3 +386,19 @@ def test_the_stream_still_needs_a_settled_update():
     assert not _passes({"operationType": "insert", "fullDocument": _SETTLED})
     assert not _passes({"operationType": "update", "fullDocument": {},
                         "updateDescription": {"updatedFields": {"x": 1}}})
+
+
+def test_a_return_paying_out_of_suspense_has_no_settlement_event():
+    """Wire returns D5: the release is the return's one principal event (Dr 2411 / Cr 1111), so the
+    settlement worker must not build a clearing leg for it (and must not even look for a txn)."""
+    from tests._fakedb import FakeConnection
+    from workers.settlement_worker import process_settlement
+
+    c = FakeConnection()
+    payment = {"paymentId": "PAY-ret", "direction": "OUTBOUND",
+               "returnOf": {"paymentId": "PAY-orig", "suspenseRelease": True},
+               "clearing": {"settlementAccountCode": "1111"}}
+
+    process_settlement(payment, c, "db", coa=None)
+
+    assert c.get_collection("db", "ledgerEvents").docs == []

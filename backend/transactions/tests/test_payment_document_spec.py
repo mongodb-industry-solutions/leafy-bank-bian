@@ -148,6 +148,10 @@ _KNOWN_EXTRAS = {
     # 2026-09-30 (reconciliation plan A1): the correspondent-statement lever, persisted for
     # the same hold-and-resume reason as the settlement lever above. None = CLEAN.
     "simulatedStatementOutcome",
+    # Wire rejects plan D3: the rejection lever, persisted for the same hold-and-resume reason.
+    "simulatedRejection",
+    # Wire returns plan D7: the return lever, persisted for the same hold-and-resume reason.
+    "simulatedReturn",
     # (The FOURTEENTH, `enableEnrichmentAgent`, was retired 2026-09-29 with the Enrichment
     # Agent — Doina struck it from the agentic design. Ordinals below are kept as written.)
     # 2026-09-28 (incoming wire): the three fields the inbound flow adds. Argued for in
@@ -169,6 +173,9 @@ _KNOWN_EXTRAS = {
     # initiation; `paymentEvents` (kind GPI) is the source of truth. Moves into the spec
     # with the `/bump-data-model` follow-up.
     "tracking",
+    # Wire cover plan D4: SERIAL | COVER on a WIRE, None on every other rail. Demo values,
+    # not SWIFT settlement method codes; it joins the spec with the data-model bump (F7).
+    "paymentMethod",
 }
 
 # Written only on a demo-clock (tagged) payment — cutoff plan A1/A2. Asserted on tagged
@@ -268,13 +275,13 @@ def test_a_wire_always_carries_its_pain001_mandatory_envelope_fields():
 
     Enforced HERE, not as a collection-schema non-null: `wireDetails` is the discriminated
     envelope — `initiation_envelope.null_wire_details()` writes `paymentInformationId: None`
-    / `paymentMethod: None` for internal / ACH / CARD / RTP — so a schema-level `required` +
+    / `isoPaymentMethod: None` for internal / ACH / CARD / RTP — so a schema-level `required` +
     `bsonType: "string"` on those two fields would reject every non-wire. The wire builder
     always populates them (`build_wire_details`), so the wire case is pinned here instead.
     """
     doc = payment_document.build(_ctx(payment_rail="WIRE"))
     assert doc["wireDetails"]["paymentInformationId"]
-    assert doc["wireDetails"]["paymentMethod"] == "TRF"
+    assert doc["wireDetails"]["isoPaymentMethod"] == "TRF"
 
 
 def _enum_fields(schema, prefix=""):

@@ -123,6 +123,9 @@ export function buildLifecycleStages(payment, trace) {
   const le = trace?.ledgerEvent ?? null;
   const sls = trace?.subLedgerEntries ?? [];
   const jn = trace?.journalEntry ?? null;
+  const reversalEvent = trace?.reversalEvent ?? null;
+  const reversalSls = trace?.reversalSubLedgerEntries ?? [];
+  const reversalJn = trace?.reversalJournalEntry ?? null;
   const names = trace?.accountNames ?? {};
   const events = payment?.lifecycle?.events ?? [];
   const checks = payment?.checks ?? [];
@@ -156,8 +159,18 @@ export function buildLifecycleStages(payment, trace) {
   // Stage 7 — settlement event and position (doc 21 step 8).
   const se = trace?.settlementEvent ?? null;
   const positions = payment?.settlementPositions ?? [];
-  const position = positions.length ? positions[0] : null;
+  // The API lists the PRIMARY position first; a record without `leg` predates it and is PRIMARY.
+  const position = positions.find((p) => !p.leg || p.leg === "PRIMARY") ?? null;
   const clearing = payment?.clearing ?? {};
+  // A COVER wire's funds settle on their own position before the beneficiary credit.
+  const coverPosition = positions.find((p) => p.leg === "COVER") ?? null;
+  // A COVER wire's pacs.009 COV: the same attempt as the pacs.008, listed apart so "the last
+  // attempt" stays the customer message. null for a SERIAL wire.
+  const coverExecution = (payment?.coverExecutions ?? [])[0] ?? null;
+  const coverMessage = coverExecution
+    ? (payment?.messages ?? []).find((m) => m.paymentMessageId === coverExecution.paymentMessageId) ?? null
+    : null;
+  const coverChain = (payment?.routingSnapshot?.route ?? []).filter((h) => h.role === "COVER_INTERMEDIARY");
 
   const reached = (...states) => events.some((e) => states.includes(e.state));
   const bookTransfer = payment?.rail === "INTERNAL";
@@ -434,7 +447,7 @@ export function buildLifecycleStages(payment, trace) {
       status: inbound ? undefined : (execution?.status ?? tx?.transactionStatus),
       meta: inbound
         ? (payment?.refs?.statusResponseMessageId
-            ? `pacs.002 ${rejectedAtStage4 ? "RJCT" : "ACCP"}`
+            ? `pacs.002 ${rejectedAtStage4 ? "RJCT sent" : "ACCP"}`
             : "stage 5")
         : stageFiveMeta(payment, reached, execution, tx),
       // Her L938: outbound "executes" by transforming the canonical payment into an
@@ -452,7 +465,9 @@ export function buildLifecycleStages(payment, trace) {
           "stage 6; an RJCT closes the payment as rejected and nothing is posted."
         : "Transforms the canonical payment into a rail-specific message at the rail boundary — a " +
           "pacs.008 for a wire — submits it to the network, and records the execution and its " +
-          "acknowledgement. A book transfer reaches no rail and is recorded as exactly that.",
+          "acknowledgement. A cover wire also sends a linked pacs.009 COV through the " +
+          "correspondents with the same UETR. A book transfer reaches no rail and is recorded " +
+          "as exactly that.",
       kind: "railExecution",
       // The stage did its job: the RJCT status report went out. The stepper must not paint it
       // as a failure (it would read "Payment stopped at Execution") — the payment's own
@@ -462,6 +477,16 @@ export function buildLifecycleStages(payment, trace) {
         events: inbound ? eventsFor("ACCEPTED", "REJECTED") : eventsFor("SUBMITTED", "IN_PROGRESS"),
         execution,
         attempts: executions,
+        // pacs.002 status reports (received from the rail, or sent about an incoming payment),
+        // kept apart from the attempts so "the last attempt" stays an attempt.
+        statusReports: payment?.statusReports ?? [],
+        // pacs.004 returns — on the return payment and on the original it sends back.
+        returnMessages: payment?.returnMessages ?? [],
+        // The pacs.009 COV of a COVER wire, with the correspondents that carry its funds.
+        cover: coverExecution
+          ? { execution: coverExecution, message: coverMessage, chain: coverChain }
+          : null,
+        paymentMethod: payment?.paymentMethod ?? null,
         // BUSINESS VIEW (her L550-553) and ISO VIEW (L555-563) — the two tabs. Outbound's
         // business view is the pacs.008 payload (`message.payload`, shaped by
         // `execution_documents.canonical_payload`). Inbound's `message` is the pacs.002
@@ -626,6 +651,77 @@ export function buildLifecycleStages(payment, trace) {
           }
         : null,
     },
+    // The reversal of a payment rejected after posting (or returned): compensating entries, shown
+    // beside the original posting so the books visibly net to zero. Absent unless a `-REV` event exists.
+    ...(reversalEvent ? [
+      {
+        key: "reversalLedgerEvent",
+        label: "Reversal ledger event",
+        icon: "Copy",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: true,
+        status: "COMPLETED",
+        meta: "debit reversed",
+        intro:
+          "The posted debit was reversed. A compensating event, idempotencyKey {paymentId}-REV, " +
+          "swaps the legs of the original posting (Dr Wire Clearing / Cr Customer Deposit) so the " +
+          "clearing account nets back to zero. The original event is left unchanged.",
+        kind: "ledgerEvent",
+        data: reversalEvent,
+        legs: {
+          currency: reversalEvent.debitLeg?.currency || reversalEvent.creditLeg?.currency || "USD",
+          debits: reversalEvent.debitLeg ? [eventLeg(reversalEvent.debitLeg, names)] : [],
+          credits: reversalEvent.creditLeg ? [eventLeg(reversalEvent.creditLeg, names)] : [],
+        },
+      },
+      {
+        key: "reversalSubLedger",
+        label: "Reversal sub-ledger",
+        icon: "List",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: reversalSls.length > 0,
+        status: reversalSls.length ? "COMPLETED" : null,
+        meta: reversalSls.length ? `${reversalSls.length} entries` : null,
+        intro:
+          "The paired sub-ledger entries for the reversal: the original debit and credit, reversed.",
+        kind: "subLedger",
+        data: reversalSls,
+        legs: reversalSls.length
+          ? {
+              currency: reversalSls[0]?.currency || "USD",
+              debits: reversalSls.filter((e) => e.side === "DEBIT")
+                .map((e) => leg(e.controlAccountCode, names[e.controlAccountCode] || e.subLedgerType || "", e.amount)),
+              credits: reversalSls.filter((e) => e.side === "CREDIT")
+                .map((e) => leg(e.controlAccountCode, names[e.controlAccountCode] || e.subLedgerType || "", e.amount)),
+            }
+          : null,
+      },
+      {
+        key: "reversalGeneralLedger",
+        label: "Reversal journal",
+        icon: "Building",
+        stage: 6,
+        group: "Accounting & Posting",
+        reached: !!reversalJn,
+        status: reversalJn?.status,
+        meta: reversalJn?.periodCode,
+        intro:
+          "The reversal's sub-ledger entries aggregated into a posted journal entry, once the GL batch runs.",
+        kind: "journal",
+        data: reversalJn,
+        legs: reversalJn
+          ? {
+              currency: reversalJn.currency || "USD",
+              debits: (reversalJn.entries || []).filter((e) => e.side === "DEBIT")
+                .map((e) => leg(e.accountCode, names[e.accountCode] || e.accountName || "", e.amount)),
+              credits: (reversalJn.entries || []).filter((e) => e.side === "CREDIT")
+                .map((e) => leg(e.accountCode, names[e.accountCode] || e.accountName || "", e.amount)),
+            }
+          : null,
+      },
+    ] : []),
     // Stage 7 — Clearing & Settlement, split into two sub-steps so the rail shows the
     // progression Doina's A.1 describes: external settlement is CONFIRMED first (independent
     // of the GL batch), then the second accounting event is POSTED to the GL by the batch.
@@ -672,11 +768,12 @@ export function buildLifecycleStages(payment, trace) {
       meta: position?.modelLabel || (clearing.settledAt ? "settled" : "pending"),
       intro:
         "Simulates the external settlement response and confirms the outcome — matched, " +
-        "unmatched, delayed, or exception. The settlement status advances here, independently " +
+        "unmatched, delayed, or exception. Settlement itself happens outside Leafy Bank; this " +
+        "step records the confirmation. The settlement status advances here, independently " +
         "of the GL batch: once external settlement is confirmed, the second accounting event " +
         "posts.",
       kind: "legs",
-      data: { position, clearing, event: se },
+      data: { position, clearing, event: se, coverPosition },
     },
     {
       // Sub-step 7b: the settlement accounting event (Dr Wire Clearing / Cr Nostro or Central
@@ -732,6 +829,10 @@ export function buildLifecycleStages(payment, trace) {
         : (trace?.reconciliation?.overallResult || undefined),
       meta: rejectedAtStage4
         ? "not applicable"
+        : trace?.reconciliation?.overallResult === "CLOSED_RETURNED" ||
+          (payment?.lifecycle?.reconciliationStatus === "RECONCILED" &&
+            (payment?.refs?.returnPaymentId || payment?.returnOf))
+        ? "Reconciled as returned — original and return net to zero"
         : payment?.lifecycle?.reconciliationStatus === "RECONCILED"
         ? (trace?.reconciliation?.overallResult === "DISCREPANT"
             ? "discrepancy accepted"
@@ -739,7 +840,9 @@ export function buildLifecycleStages(payment, trace) {
         : trace?.reconciliation
           ? (trace.reconciliation.overallResult === "RECONCILED"
               ? "reconciled"
-              : trace.reconciliation.overallResult === "DISCREPANT"
+              : trace.reconciliation.overallResult === "CLOSED_REJECTED"
+                ? "closed as rejected"
+                : trace.reconciliation.overallResult === "DISCREPANT"
                 ? "discrepancy"
                 : (payment?.exceptions || []).some(
                       (e) => e.category === "RECONCILIATION_MISSING" && e.status === "OPEN")
@@ -759,6 +862,7 @@ export function buildLifecycleStages(payment, trace) {
         check: trace?.reconciliation ?? null,
         events: eventsFor("RECONCILED"),
         position,
+        coverPosition,
       },
     },
   ]
@@ -806,16 +910,21 @@ const ACCOUNTING_INTRO =
   "outgoing's posting.";
 
 const SETTLEMENT_INTRO_INBOUND =
-  "For incoming wires, Leafy Bank is the party receiving external settlement, not sending " +
-  "it. expectedPosition is derived from the inbound message's instructed amount. Once " +
-  "external settlement is confirmed, a second, separate ledger event debits the settlement " +
-  "account (Nostro/Central Bank Cash) and credits the Wire Clearing Account. The cash lands " +
-  "in the bank's own account, and the clearing position from Stage 6 is cleared.";
+  "For incoming wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
+  "system or at the correspondent, and the funds arrive in Leafy Bank's settlement account. " +
+  "Leafy Bank is the party receiving external settlement, not sending it. The expected " +
+  "settlement position is derived from the inbound message's interbank settlement amount. " +
+  "Once external settlement is confirmed, a second, separate ledger event debits the " +
+  "settlement account (Nostro or central bank cash) and credits the Wire Clearing Account. " +
+  "The clearing balance created at Stage 6 is released.";
 
 const SETTLEMENT_INTRO_OUTBOUND =
-  "For outgoing wires, Leafy Bank sends external settlement. Once external settlement is " +
-  "confirmed, a second, separate ledger event debits the Wire Clearing Account and credits " +
-  "the settlement account (Nostro/Central Bank Cash), clearing the position from Stage 6.";
+  "For outgoing wires, settlement happens outside Leafy Bank, in the clearing and settlement " +
+  "system or at the correspondent, and the funds leave Leafy Bank's settlement account. The " +
+  "expected settlement position is derived from the outbound message's interbank settlement " +
+  "amount. Once external settlement is confirmed, a second, separate ledger event debits the " +
+  "Wire Clearing Account and credits the settlement account (Nostro or central bank cash). " +
+  "The ledger follows the external event; it does not cause it.";
 
 function groupIntro(label, direction) {
   if (label === "Clearing & Settlement") {

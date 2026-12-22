@@ -105,6 +105,12 @@ class MongoReferenceData:
             }
         )
 
+    def has_bank_directory(self) -> bool:
+        return bool(self._find_one(
+            self._collection("correspondentBanks"), {"recordType": BIC_DIRECTORY},
+            {"_id": 1}, "correspondentBanks",
+        ))
+
     def _bank(self, query: dict) -> Optional[BankRecord]:
         doc = self._find_one(
             self._collection("correspondentBanks"), query, _BANK_FIELDS,

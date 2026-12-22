@@ -27,6 +27,10 @@ DEFAULT_CHARGE = 25.0  # camt053.CORRESPONDENT_CHARGE; used when the corresponde
 MAX_CANDIDATES = 5
 _DATE_SLACK = timedelta(days=1)
 
+# A payment's own settlement position; cover and return legs are further rows. Rows written
+# before `leg` existed carry none and read as PRIMARY. Mirrors the ledger's copy.
+_PRIMARY_LEG_FILTER = {"leg": {"$in": ["PRIMARY", None]}}
+
 SCORE_EXACT = 1.0
 SCORE_PREFIX = 0.8      # TRUNC16+SUFFIX: the id's core, upper-cased, cut to 16 with a suffix
 SCORE_TOKEN = 0.5
@@ -101,7 +105,7 @@ def _correspondent(db: Any, bic: Optional[str]) -> Optional[dict]:
 
 
 def _latest_position(db: Any, payment_id: str) -> Optional[dict]:
-    rows = list(db["settlementPositions"].find({"paymentId": payment_id}, {"_id": 0})
+    rows = list(db["settlementPositions"].find({"paymentId": payment_id, **_PRIMARY_LEG_FILTER}, {"_id": 0})
                 .sort("createdAt", -1).limit(1))
     return rows[0] if rows else None
 
@@ -174,6 +178,7 @@ def _payments_for_line(db: Any, exc: dict) -> tuple[list[dict], Optional[str]]:
     pipeline = [
         {"$match": {"settlementAccountCode": (stmt.get("statement") or {}).get("accountCode"),
                     "actualAmount": None,
+                    **_PRIMARY_LEG_FILTER,
                     "expectedAmount": {"$gte": amount - tolerance, "$lte": amount + tolerance}}},
         {"$lookup": {"from": "payments", "localField": "paymentId", "foreignField": "paymentId",
                      "as": "payment",

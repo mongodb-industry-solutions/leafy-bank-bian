@@ -82,6 +82,11 @@ class ReferenceData(Protocol):
     def purpose_code(self, code: str) -> Optional[PurposeCodeRecord]:
         ...
 
+    def has_bank_directory(self) -> bool:
+        """Whether the bank directory is loaded and readable. A miss only means "no such bank"
+        when this is true; otherwise it means "no directory", which must never refuse a wire."""
+        ...
+
 
 class NullReferenceData:
     """Resolves nothing. The safe default when no store is configured.
@@ -102,6 +107,9 @@ class NullReferenceData:
 
     def purpose_code(self, code: str) -> Optional[PurposeCodeRecord]:
         return None
+
+    def has_bank_directory(self) -> bool:
+        return False
 
 
 class InMemoryReferenceData:
@@ -147,3 +155,6 @@ class InMemoryReferenceData:
         if not code:
             return None
         return self._purpose.get(code.upper())
+
+    def has_bank_directory(self) -> bool:
+        return bool(self._by_bic)

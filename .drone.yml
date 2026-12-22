@@ -252,7 +252,7 @@ steps:
 
 ---
 ########################
-# DEV PREVIEW (branch: integrate-payment-flow) — MULTICONTAINER single pod
+# DEV PREVIEW (branch: integrate-payment-flow-cover-returns) — MULTICONTAINER single pod
 #
 # One pod: frontend (main, port 8080) + accounts/transactions/ledger sidecars on
 # localhost ports 8001/8002/8003. Single Helm release `leafy-bank-bian-dev`,
@@ -262,7 +262,7 @@ steps:
 #
 # No path filtering: all four images publish + the one pod redeploys on every push
 # to the branch so the dev link always reflects the branch tip. Triggered on
-# integrate-payment-flow only — can never fire from staging or main.
+# integrate-payment-flow-cover-returns only — can never fire from staging or main.
 #
 # Port collision note: the three backends all default to 8080 in their Dockerfiles,
 # but a pod shares one network namespace. Each sidecar therefore sets PORT
@@ -275,7 +275,7 @@ name: staging-dev
 
 trigger:
   branch:
-    - integrate-payment-flow
+    - integrate-payment-flow-cover-returns
   event:
     - push
 
