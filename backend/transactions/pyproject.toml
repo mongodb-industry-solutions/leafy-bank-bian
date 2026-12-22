@@ -7,9 +7,9 @@ readme = "README.md"
 
 [tool.poetry.dependencies]
 python = ">=3.10,<4.0"
-pymongo = "^4.10.1"
-python-dotenv = "^1.0.1"
-fastapi = "^0.115.4"
+pymongo = "^4.18.3"
+python-dotenv = "^1.2.2"
+fastapi = "^0.162.5"
 uvicorn = "^0.32.0"
 # BIAN PartyAuthentication (SD 38917) — the accounts service signs an assessment token,
 # the transactions service verifies it. A dependency rather than 40 lines of stdlib HMAC:
@@ -21,7 +21,7 @@ pyjwt = "^2.9.0"
 tzdata = ">=2024.1"
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^8.3.3"
+pytest = "^9.0.3"
 
 [tool.pytest.ini_options]
 # Put backend/transactions (the rootdir) on sys.path so tests can import services/, shared/, etc.
