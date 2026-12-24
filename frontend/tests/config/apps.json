@@ -1,0 +1,20 @@
+{
+  "leaf-bank-bian": {
+    "name": "Leafy Bank Core Banking",
+    "local": {
+      "frontend": "http://localhost:3000"
+    },
+    "staging": {
+      "frontend": "http://leafy-bank-bian-ui-web-app:80"
+    }
+  },
+  "leaf-bank-open-banking": {
+    "name": "Leafy Bank Open Banking Advisor",
+    "local": {
+      "frontend": "http://localhost:3000"
+    },
+    "staging": {
+      "frontend": "http://leafy-bank-bian-ui-web-app:80"
+    }
+  }
+}
