@@ -14,8 +14,8 @@ import { EnvironmentHelper } from './utils/environment-helper.js';
  * agent behind /api/openfinance-chat). The chatbot's welcome message and
  * suggestion chips are static (no backend), so FS-LBO-01..04 are frontend-only.
  * FS-LBO-05 sends a message and asserts the streaming-started signal — that
- * needs the chatbot backend (same process as the ledger on :8003), so it's gated
- * on a /api/backend/pipeline/health probe and skipped when that backend is down.
+ * needs the chatbot backend (OPENFINANCE_CHATBOT_BACKEND_URL), so it's gated
+ * on a /api/openfinance-chat probe and skipped when that backend is unreachable.
  *
  * Locators: the login "Bank Customer" card is a LeafyGreen <Card onClick> (a div,
  * no role) → clicked by exact title text. The Open Banking card IS a real
@@ -34,17 +34,17 @@ test.describe('Leafy Bank (Open Banking Advisor) - E2E User Workflows', () => {
     const envName = process.env.ENV_NAME || 'local';
     frontendUrl = EnvironmentHelper.getFrontendUrl(appName, envName);
 
-    // The Open Banking chatbot backend (OPENFINANCE_CHATBOT_BACKEND_URL) defaults
-    // to the ledger service on :8003, which also serves /pipeline/health. Probe
-    // it through the frontend proxy; non-OK / throw => skip the AI test.
+    // The chatbot is its own service (OPENFINANCE_CHATBOT_BACKEND_URL) with no
+    // GET proxy, so POST a path it doesn't serve: any status below 500 means the
+    // proxy reached it, without starting an agent run.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const res = await fetch(
-        `${frontendUrl.replace(/\/$/, '')}/api/backend/pipeline/health`,
-        { signal: controller.signal }
+        `${frontendUrl.replace(/\/$/, '')}/api/openfinance-chat/health`,
+        { method: 'POST', signal: controller.signal }
       );
-      backendReady = res.ok;
+      backendReady = res.status < 500;
     } catch {
       backendReady = false;
     } finally {
@@ -169,7 +169,7 @@ test.describe('Leafy Bank (Open Banking Advisor) - E2E User Workflows', () => {
   });
 
   test('FS-LBO-05: Sending a Message Starts the Streaming Agent', async ({ page }) => {
-    test.skip(!backendReady, 'Chatbot backend not reachable — FS-LBO-05 needs the :8003 ledger/chatbot service.');
+    test.skip(!backendReady, 'Chatbot backend not reachable — FS-LBO-05 needs the Open Banking chatbot service.');
     test.setTimeout(60_000);
 
     await loginAsBankCustomer(page);

@@ -26,9 +26,10 @@ and a Send button.
 
 The agent itself is a LangGraph react agent streamed via
 `/api/openfinance-chat/chat/stream`; the chatbot backend
-(`OPENFINANCE_CHATBOT_BACKEND_URL`) defaults to the ledger service on `:8003`,
-which also serves `/pipeline/health` — that endpoint is the probe FS-LBO-05 uses
-to decide whether the AI test can run.
+(`OPENFINANCE_CHATBOT_BACKEND_URL`) is its own service in staging and prod
+(`openfinance-chatbot-web-app`). FS-LBO-05 POSTs `/api/openfinance-chat/health`,
+an unserved path: any status below 500 means the chatbot is reachable, and no
+agent run starts.
 
 The welcome message and suggestion chips are static, so FS-LBO-01..04 are
 frontend-only and pass without any backend. FS-LBO-05 (streaming) is skipped
@@ -128,7 +129,7 @@ Routes under test:
 
 ### FS-LBO-05: Sending a Message Starts the Streaming Agent
 
-**Pre-conditions**: Advisor modal open AND the chatbot backend reachable (`/api/backend/pipeline/health` OK — i.e. the :8003 ledger/chatbot service is up). Skipped otherwise.
+**Pre-conditions**: Advisor modal open AND the chatbot backend reachable (a POST to `/api/openfinance-chat/health` returns a status below 500). Skipped otherwise.
 
 **Steps**:
 

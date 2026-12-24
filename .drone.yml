@@ -301,7 +301,7 @@ steps:
         from_secret: staging_kubernetes_token
     commands:
       - |
-        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --insecure-skip-tls-verify --namespace=industrysolutions"
+        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --namespace=industrysolutions"
         if ! $K rollout status deployment/leafy-bank-bian-ui-web-app --timeout=300s; then
           echo "❌ Staging rollout did not complete"
           $K get pods -l app.kubernetes.io/instance=leafy-bank-bian-ui -o wide || true
@@ -334,14 +334,14 @@ steps:
       - sed "s/__BUILD_NUMBER__/${DRONE_BUILD_NUMBER}/g" environment/qa-test-batchjob.yaml > /tmp/job.yaml
       - >-
         kubectl delete job leafy-bank-bian-qatest
-        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --insecure-skip-tls-verify --namespace=industrysolutions
+        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --namespace=industrysolutions
         --ignore-not-found
       - >-
         kubectl apply -f /tmp/job.yaml
-        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --insecure-skip-tls-verify --namespace=industrysolutions
+        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --namespace=industrysolutions
       - |
         echo "Waiting for leafy-bank-bian-qatest job to complete."
-        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --insecure-skip-tls-verify --namespace=industrysolutions"
+        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --namespace=industrysolutions"
         for i in $(seq 1 60); do            # 60 x 20s = 20 min timeout
           S=$($K get job leafy-bank-bian-qatest -o jsonpath='{.status.succeeded}')
           F=$($K get job leafy-bank-bian-qatest -o jsonpath='{.status.failed}')
