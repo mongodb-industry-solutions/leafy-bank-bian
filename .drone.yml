@@ -2,15 +2,17 @@
 # Leafy Bank Core Banking — consolidated monorepo pipeline
 #
 # staging / staging-dev / production: ONE multicontainer pod per environment
-# (frontend + backend sidecars); every push publishes all images and redeploys
-# the pod. No path filtering — the pod references all five images by commit tag.
+# (frontend + backend sidecars).
 #
-# The PR validation pipeline still path-filters its build checks so a PR only
-# builds the images it touches:
-#   frontend     → frontend/**  Dockerfile.frontend
-#   accounts     → backend/accounts/**  Dockerfile.accounts
-#   transactions → backend/transactions/**  Dockerfile.transactions
-#   ledger       → backend/ledger/**  Dockerfile.ledger
+# Flow: PR to staging/main -> secret scan + dependency scan + build checks
+#       staging push -> build -> deploy staging -> Playwright QA Job -> quality gate
+#       -> build the prod-configured frontend -> retag as prod-tree-<tree hash>
+#       main push -> find the images for main's tree hash -> deploy prod
+#       (none found: fail). Production never builds images.
+#
+# The frontend bakes BIAN_MODEL_URL and NEXT_PUBLIC_CHARTS_ENV at build time, so
+# prod gets its own frontend build of the tested commit. The four backends are
+# promoted byte-for-byte.
 ####################################################################
 
 ---
@@ -39,7 +41,7 @@ steps:
         - pull_request
 
   - name: dependency-scan
-    image: ghcr.io/aquasecurity/trivy:0.69.3
+    image: ghcr.io/aquasecurity/trivy:0.77.0
     commands:
       - trivy fs --severity CRITICAL --exit-code 1 .
     when:
@@ -72,6 +74,7 @@ steps:
         include:
           - "frontend/**"
           - "Dockerfile.frontend"
+          - ".dockerignore"
 
   - name: build-check-accounts
     image: plugins/kaniko-ecr
@@ -87,6 +90,7 @@ steps:
         include:
           - "backend/accounts/**"
           - "Dockerfile.accounts"
+          - ".dockerignore"
 
   - name: build-check-transactions
     image: plugins/kaniko-ecr
@@ -102,6 +106,7 @@ steps:
         include:
           - "backend/transactions/**"
           - "Dockerfile.transactions"
+          - ".dockerignore"
 
   - name: build-check-ledger
     image: plugins/kaniko-ecr
@@ -117,6 +122,39 @@ steps:
         include:
           - "backend/ledger/**"
           - "Dockerfile.ledger"
+          - ".dockerignore"
+
+  - name: build-check-payment-agent
+    image: plugins/kaniko-ecr
+    settings:
+      no_push: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-payment-agent
+      dockerfile: Dockerfile.payment_agent
+    when:
+      event:
+        - pull_request
+      paths:
+        include:
+          - "backend/payment_agent/**"
+          - "Dockerfile.payment_agent"
+          - ".dockerignore"
+
+  - name: build-check-qatest
+    image: plugins/kaniko-ecr
+    settings:
+      no_push: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-qa-test
+      dockerfile: Dockerfile.test
+    when:
+      event:
+        - pull_request
+      paths:
+        include:
+          - "frontend/**"
+          - "Dockerfile.test"
+          - ".dockerignore"
 
 ---
 ########################
@@ -127,12 +165,17 @@ steps:
 # release `leafy-bank-bian-ui` (kept so the public staging URL is unchanged); sidecar
 # name/port/env/resources come from environment/staging.yaml.
 #
-# No path filtering: the pod references all five images by commit tag, so every
-# push publishes all five and redeploys the one pod.
+# No path filtering: every commit changes the tree hash, so every commit needs
+# its own tested images or the release to main finds none.
 ########################
 kind: pipeline
 type: kubernetes
 name: staging
+
+# One staging run at a time: runs share one staging release, one QA Job name
+# and the :latest QA image, so overlapping runs would test each other's code.
+concurrency:
+  limit: 1
 
 trigger:
   branch:
@@ -149,7 +192,7 @@ steps:
       registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
       repo: industrysolutions/leafy-bank-bian-ui
       tags:
-        - git-${DRONE_COMMIT_SHA:0:7}
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}
         - latest
       dockerfile: Dockerfile.frontend
       build_args:
@@ -167,7 +210,7 @@ steps:
       registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
       repo: industrysolutions/leafy-bank-bian-accounts
       tags:
-        - git-${DRONE_COMMIT_SHA:0:7}
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}
         - latest
       dockerfile: Dockerfile.accounts
       access_key:
@@ -182,7 +225,7 @@ steps:
       registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
       repo: industrysolutions/leafy-bank-bian-transactions
       tags:
-        - git-${DRONE_COMMIT_SHA:0:7}
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}
         - latest
       dockerfile: Dockerfile.transactions
       access_key:
@@ -197,7 +240,7 @@ steps:
       registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
       repo: industrysolutions/leafy-bank-bian-ledger
       tags:
-        - git-${DRONE_COMMIT_SHA:0:7}
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}
         - latest
       dockerfile: Dockerfile.ledger
       access_key:
@@ -212,7 +255,7 @@ steps:
       registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
       repo: industrysolutions/leafy-bank-bian-payment-agent
       tags:
-        - git-${DRONE_COMMIT_SHA:0:7}
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}
         - latest
       dockerfile: Dockerfile.payment_agent
       access_key:
@@ -232,7 +275,7 @@ steps:
       values_files: ["environment/staging.yaml"]
       values:
         # Main container = frontend (port 8080, the ingress target)
-        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}"
+        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
         - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ui"
         - "ingress.enabled=true"
         - "ingress.hosts[0]=leafy-bank-bian-ui.industrysolutions.staging.corp.mongodb.com"
@@ -242,13 +285,189 @@ steps:
         - "resources.requests.cpu=100m"
         - "resources.requests.memory=256Mi"
         # Sidecar images, by index into staging.yaml sidecarContainers[].
-        - "sidecarContainers[0].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-accounts:git-${DRONE_COMMIT_SHA:0:7}"
-        - "sidecarContainers[1].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-transactions:git-${DRONE_COMMIT_SHA:0:7}"
-        - "sidecarContainers[2].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ledger:git-${DRONE_COMMIT_SHA:0:7}"
-        - "sidecarContainers[3].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-payment-agent:git-${DRONE_COMMIT_SHA:0:7}"
+        - "sidecarContainers[0].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-accounts:git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
+        - "sidecarContainers[1].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-transactions:git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
+        - "sidecarContainers[2].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ledger:git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
+        - "sidecarContainers[3].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-payment-agent:git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
       api_server: https://api.staging.corp.mongodb.com
       kubernetes_token:
         from_secret: staging_kubernetes_token
+
+  # Block until the new pods serve traffic, so QA never tests the previous build.
+  - name: wait-for-staging-rollout
+    image: alpine/k8s:1.31.5
+    environment:
+      STAGING_KUBE_TOKEN:
+        from_secret: staging_kubernetes_token
+    commands:
+      - |
+        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --insecure-skip-tls-verify --namespace=industrysolutions"
+        if ! $K rollout status deployment/leafy-bank-bian-ui-web-app --timeout=300s; then
+          echo "❌ Staging rollout did not complete"
+          $K get pods -l app.kubernetes.io/instance=leafy-bank-bian-ui -o wide || true
+          $K get events --sort-by=.lastTimestamp | tail -30 || true
+          exit 1
+        fi
+        echo "✅ Staging rollout complete"
+
+  # ---------- QA against staging ----------
+  - name: publish-qatest
+    image: plugins/kaniko-ecr
+    settings:
+      create_repository: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-qa-test
+      dockerfile: Dockerfile.test
+      tags:
+        - latest
+      access_key:
+        from_secret: ecr_access_key
+      secret_key:
+        from_secret: ecr_secret_key
+
+  - name: kubectl-apply
+    image: alpine/k8s:1.31.5
+    environment:
+      STAGING_KUBE_TOKEN:
+        from_secret: staging_kubernetes_token
+    commands:
+      - sed "s/__BUILD_NUMBER__/${DRONE_BUILD_NUMBER}/g" environment/qa-test-batchjob.yaml > /tmp/job.yaml
+      - >-
+        kubectl delete job leafy-bank-bian-qatest
+        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --insecure-skip-tls-verify --namespace=industrysolutions
+        --ignore-not-found
+      - >-
+        kubectl apply -f /tmp/job.yaml
+        --server=https://api.staging.corp.mongodb.com --token="$STAGING_KUBE_TOKEN" --insecure-skip-tls-verify --namespace=industrysolutions
+      - |
+        echo "Waiting for leafy-bank-bian-qatest job to complete."
+        K="kubectl --server=https://api.staging.corp.mongodb.com --token=$STAGING_KUBE_TOKEN --insecure-skip-tls-verify --namespace=industrysolutions"
+        for i in $(seq 1 60); do            # 60 x 20s = 20 min timeout
+          S=$($K get job leafy-bank-bian-qatest -o jsonpath='{.status.succeeded}')
+          F=$($K get job leafy-bank-bian-qatest -o jsonpath='{.status.failed}')
+          echo "succeeded=$S failed=$F"
+          if [ "$${S:-0}" -ge 1 ]; then echo "✅ Test job completed"; exit 0; fi
+          if [ "$${F:-0}" -ge 1 ]; then
+            echo "❌ Test job failed. The quality gate decides from the report."
+            $K logs job/leafy-bank-bian-qatest -c qatest --tail=200 || true
+            exit 0
+          fi
+          sleep 20
+        done
+        echo "❌ Timed out waiting for leafy-bank-bian-qatest"
+        exit 1
+
+  # Gate promotion on QA results
+  - name: quality-gate
+    image: alpine
+    environment:
+      BUCKET: ist-e2e-test-results
+      AWS_ACCESS_KEY_ID:
+        from_secret: s3_access_key
+      AWS_SECRET_ACCESS_KEY:
+        from_secret: s3_secret_key
+    commands:
+      - apk add --no-cache jq aws-cli
+      - |
+        aws s3 cp "s3://$BUCKET/qa-test/leafy-bank-bian/staging/${DRONE_BUILD_NUMBER}/results.json" results.json
+        PASSED=$(jq -e '.stats.expected'   results.json)
+        FAILED=$(jq -e '.stats.unexpected' results.json)
+        FLAKY=$(jq -e '.stats.flaky'       results.json)
+        SKIPPED=$(jq -e '.stats.skipped'   results.json)
+        ERRORS=$(jq -e '.errors | length'  results.json)
+        THRESHOLD=2
+        echo "Passed: $PASSED  Failed: $FAILED  Flaky: $FLAKY  Skipped: $SKIPPED  Errors: $ERRORS  Threshold: $THRESHOLD"
+
+        # Fail closed on anything unexpected
+        for v in "$PASSED" "$FAILED" "$FLAKY" "$ERRORS"; do
+          case "$v" in ''|*[!0-9]*) echo "❌ Could not parse results"; exit 1;; esac
+        done
+        # Errors outside any test (e.g. a spec file that fails to load) are not counted in stats
+        if [ "$ERRORS" -gt 0 ]; then
+          jq -r '.errors[].message' results.json
+          echo "❌ $ERRORS run-level errors — blocking prod promotion"; exit 1
+        fi
+        # The threshold must not promote a run where nothing passed
+        if [ "$PASSED" -eq 0 ] && [ "$FLAKY" -eq 0 ]; then
+          echo "❌ No tests passed"; exit 1
+        fi
+
+        if [ "$FAILED" -gt "$THRESHOLD" ]; then
+          echo "❌ $FAILED failures exceeds threshold — blocking prod promotion"
+          jq -r '.. | objects | select(.status? == "unexpected") | .projectName? // empty' results.json >/dev/null || true
+          exit 1
+        fi
+        echo "✅ Within tolerance — promoting to prod"
+    when:
+      event:
+        - push
+
+  # Same commit as the tested frontend, built with the prod values.
+  - name: publish-frontend-prod
+    image: plugins/kaniko-ecr
+    settings:
+      create_repository: true
+      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
+      repo: industrysolutions/leafy-bank-bian-ui
+      tags:
+        - git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}-prodcfg
+      dockerfile: Dockerfile.frontend
+      build_args:
+        - BIAN_MODEL_URL=https://leafy-bank-bian-model.industrysolutions.prod.corp.mongodb.com
+        - NEXT_PUBLIC_CHARTS_ENV=prod
+      access_key:
+        from_secret: ecr_access_key
+      secret_key:
+        from_secret: ecr_secret_key
+
+  # The tree hash survives the merge into main, so production derives the same tag.
+  - name: compute-prod-tag
+    image: alpine/git:latest
+    commands:
+      - |
+        set -eu
+        # Assign first: inside echo, a git failure would be ignored.
+        TREE=$(git rev-parse 'HEAD^{tree}')
+        echo "prod-tree-$TREE" > .image-tag
+        cat .image-tag
+
+  - name: retag-image-for-prod
+    image: amazon/aws-cli:latest
+    environment:
+      AWS_ACCESS_KEY_ID:
+        from_secret: ecr_access_key
+      AWS_SECRET_ACCESS_KEY:
+        from_secret: ecr_secret_key
+      AWS_DEFAULT_REGION: us-east-1
+    commands:
+      - |
+        set -e
+        PROD_TAG=$(cat .image-tag)
+
+        for COMP in ui accounts transactions ledger payment-agent; do
+          NAME="industrysolutions/leafy-bank-bian-$COMP"
+          SOURCE_TAG="git-${DRONE_COMMIT_SHA:0:7}-${DRONE_BUILD_NUMBER}"
+          if [ "$COMP" = "ui" ]; then SOURCE_TAG="$SOURCE_TAG-prodcfg"; fi
+          MANIFEST=$(aws ecr batch-get-image --repository-name "$NAME" --image-ids imageTag="$SOURCE_TAG" --query 'images[0].imageManifest' --output text)
+          if [ -z "$MANIFEST" ] || [ "$MANIFEST" = "None" ]; then
+            echo "❌ Image $NAME:$SOURCE_TAG not found in ECR"
+            exit 1
+          fi
+          if ! OUT=$(aws ecr put-image --repository-name "$NAME" --image-tag "$PROD_TAG" --image-manifest "$MANIFEST" 2>&1); then
+            case "$OUT" in
+              *AlreadyExistsException*) echo "⚠️  $NAME:$PROD_TAG already exists, checking its digest" ;;
+              *) echo "$OUT"; exit 1 ;;
+            esac
+          fi
+          # With immutable tags, an existing prod tag can point to an earlier build of this tree.
+          SOURCE_DIGEST=$(aws ecr batch-get-image --repository-name "$NAME" --image-ids imageTag="$SOURCE_TAG" --query 'images[0].imageId.imageDigest' --output text)
+          PROD_DIGEST=$(aws ecr batch-get-image --repository-name "$NAME" --image-ids imageTag="$PROD_TAG" --query 'images[0].imageId.imageDigest' --output text)
+          if [ "$PROD_DIGEST" != "$SOURCE_DIGEST" ]; then
+            echo "❌ $NAME:$PROD_TAG is $PROD_DIGEST, but this build produced $SOURCE_DIGEST"
+            exit 1
+          fi
+          echo "✅ Retagged $NAME:$SOURCE_TAG as $PROD_TAG"
+        done
 
 ---
 ########################
@@ -394,13 +613,9 @@ steps:
 ########################
 # PRODUCTION (branch: main) — MULTICONTAINER single pod
 #
-# Same shape as staging: one pod, frontend (main, port 8080) + accounts /
-# transactions / ledger / payment_agent sidecars on localhost 8001-8004. Single Helm
-# release `leafy-bank-bian-ui` (kept so the public prod URL is unchanged); sidecar
-# name/port/env/resources come from environment/production.yaml.
-#
-# No path filtering: the pod references all five images by commit tag, so every
-# push publishes all five and redeploys the one pod.
+# Deploys the images that passed staging QA for this exact tree. Same shape and
+# release name `leafy-bank-bian-ui` as staging; env and resources come from
+# environment/production.yaml.
 #
 # Cutover: the old per-service releases (leafy-bank-bian-accounts, -transactions,
 # -ledger) are NOT removed by this pipeline. Uninstall them after the first
@@ -410,91 +625,60 @@ kind: pipeline
 type: kubernetes
 name: production
 
+# One release at a time, so an older one cannot finish after a newer one.
+concurrency:
+  limit: 1
+
 trigger:
   branch:
     - main
   event:
     - push
+  paths:
+    exclude:
+      - README.md
+      - .gitignore
 
 steps:
-  # ---------- publish (one image per container) ----------
-  - name: publish-frontend-prod
-    image: plugins/kaniko-ecr
-    settings:
-      create_repository: true
-      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
-      repo: industrysolutions/leafy-bank-bian-ui
-      tags:
-        - git-${DRONE_COMMIT_SHA:0:7}-prod
-        - prod-latest
-      dockerfile: Dockerfile.frontend
-      build_args:
-        - BIAN_MODEL_URL=https://leafy-bank-bian-model.industrysolutions.prod.corp.mongodb.com
-        - NEXT_PUBLIC_CHARTS_ENV=prod
-      access_key:
-        from_secret: ecr_access_key
-      secret_key:
-        from_secret: ecr_secret_key
+  # Edit production.yaml in the build workspace only; it is never committed.
+  - name: set-prod-image
+    image: alpine/git:latest
+    commands:
+      - apk add --no-cache yq
+      - |
+        set -eu
+        TAG="prod-tree-$(git rev-parse 'HEAD^{tree}')"
+        echo "$TAG" > .image-tag
+        export TAG
+        REG="795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions"
+        yq -i '.image.tag = strenv(TAG)' environment/production.yaml
+        yq -i "(.sidecarContainers[] | select(.name == \"accounts\")).image = \"$REG/leafy-bank-bian-accounts:\" + strenv(TAG)" environment/production.yaml
+        yq -i "(.sidecarContainers[] | select(.name == \"transactions\")).image = \"$REG/leafy-bank-bian-transactions:\" + strenv(TAG)" environment/production.yaml
+        yq -i "(.sidecarContainers[] | select(.name == \"ledger\")).image = \"$REG/leafy-bank-bian-ledger:\" + strenv(TAG)" environment/production.yaml
+        yq -i "(.sidecarContainers[] | select(.name == \"payment-agent\")).image = \"$REG/leafy-bank-bian-payment-agent:\" + strenv(TAG)" environment/production.yaml
 
-  - name: publish-accounts-prod
-    image: plugins/kaniko-ecr
-    settings:
-      create_repository: true
-      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
-      repo: industrysolutions/leafy-bank-bian-accounts
-      tags:
-        - git-${DRONE_COMMIT_SHA:0:7}-prod
-        - prod-latest
-      dockerfile: Dockerfile.accounts
-      access_key:
+  # Stop before Helm if any image never passed QA.
+  - name: verify-prod-image
+    image: amazon/aws-cli:latest
+    environment:
+      AWS_ACCESS_KEY_ID:
         from_secret: ecr_access_key
-      secret_key:
+      AWS_SECRET_ACCESS_KEY:
         from_secret: ecr_secret_key
-
-  - name: publish-transactions-prod
-    image: plugins/kaniko-ecr
-    settings:
-      create_repository: true
-      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
-      repo: industrysolutions/leafy-bank-bian-transactions
-      tags:
-        - git-${DRONE_COMMIT_SHA:0:7}-prod
-        - prod-latest
-      dockerfile: Dockerfile.transactions
-      access_key:
-        from_secret: ecr_access_key
-      secret_key:
-        from_secret: ecr_secret_key
-
-  - name: publish-ledger-prod
-    image: plugins/kaniko-ecr
-    settings:
-      create_repository: true
-      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
-      repo: industrysolutions/leafy-bank-bian-ledger
-      tags:
-        - git-${DRONE_COMMIT_SHA:0:7}-prod
-        - prod-latest
-      dockerfile: Dockerfile.ledger
-      access_key:
-        from_secret: ecr_access_key
-      secret_key:
-        from_secret: ecr_secret_key
-
-  - name: publish-payment-agent-prod
-    image: plugins/kaniko-ecr
-    settings:
-      create_repository: true
-      registry: 795250896452.dkr.ecr.us-east-1.amazonaws.com
-      repo: industrysolutions/leafy-bank-bian-payment-agent
-      tags:
-        - git-${DRONE_COMMIT_SHA:0:7}-prod
-        - prod-latest
-      dockerfile: Dockerfile.payment_agent
-      access_key:
-        from_secret: ecr_access_key
-      secret_key:
-        from_secret: ecr_secret_key
+      AWS_DEFAULT_REGION: us-east-1
+    commands:
+      - |
+        set -eu
+        TAG=$(cat .image-tag)
+        for COMP in ui accounts transactions ledger payment-agent; do
+          NAME="industrysolutions/leafy-bank-bian-$COMP"
+          DIGEST=$(aws ecr batch-get-image --repository-name "$NAME" --image-ids imageTag="$TAG" --query 'images[0].imageId.imageDigest' --output text)
+          if [ -z "$DIGEST" ] || [ "$DIGEST" = "None" ]; then
+            echo "❌ No QA-passed image $NAME:$TAG. Check the staging pipeline, then restart this build."
+            exit 1
+          fi
+          echo "✅ $NAME:$TAG $DIGEST"
+        done
 
   # ---------- deploy (one combined pod) ----------
   - name: deploy-production-combined
@@ -508,8 +692,6 @@ steps:
       values_files: ["environment/production.yaml"]
       values:
         # Main container = frontend (port 8080, the ingress target)
-        - "image.tag=git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "image.repository=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ui"
         - "ingress.enabled=true"
         - "ingress.hosts[0]=leafy-bank-bian-ui.industrysolutions.prod.corp.mongodb.com"
         - "mesh.enabled=true"
@@ -517,11 +699,23 @@ steps:
         - "resources.limits.memory=512Mi"
         - "resources.requests.cpu=150m"
         - "resources.requests.memory=256Mi"
-        # Sidecar images, by index into production.yaml sidecarContainers[].
-        - "sidecarContainers[0].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-accounts:git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "sidecarContainers[1].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-transactions:git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "sidecarContainers[2].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-ledger:git-${DRONE_COMMIT_SHA:0:7}-prod"
-        - "sidecarContainers[3].image=795250896452.dkr.ecr.us-east-1.amazonaws.com/industrysolutions/leafy-bank-bian-payment-agent:git-${DRONE_COMMIT_SHA:0:7}-prod"
       api_server: https://api.prod.corp.mongodb.com
       kubernetes_token:
         from_secret: prod_kubernetes_token
+
+  # Helm returns before the pods are ready, so a green build needs this wait.
+  - name: wait-for-prod-rollout
+    image: alpine/k8s:1.31.5
+    environment:
+      PROD_KUBE_TOKEN:
+        from_secret: prod_kubernetes_token
+    commands:
+      - |
+        K="kubectl --server=https://api.prod.corp.mongodb.com --token=$PROD_KUBE_TOKEN --namespace=industrysolutions"
+        if ! $K rollout status deployment/leafy-bank-bian-ui-web-app --timeout=300s; then
+          echo "❌ Production rollout did not complete"
+          $K get pods -l app.kubernetes.io/instance=leafy-bank-bian-ui -o wide || true
+          $K get events --sort-by=.lastTimestamp | tail -30 || true
+          exit 1
+        fi
+        echo "✅ Production rollout complete"

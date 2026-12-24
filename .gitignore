@@ -209,3 +209,7 @@ AGENTIC-PAYMENTS-RESEARCH.md
 payment-limits-report.txt
 backend/data/analyze_payment_limits.js
 backend/data/analyze_payment_limits.sh
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
